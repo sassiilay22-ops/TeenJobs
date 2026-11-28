@@ -1724,19 +1724,38 @@ html,body{overflow-x:clip}.hz{position:relative;isolation:isolate}
 .pf span{font-weight:800;font-size:.95rem}
 .pf-note{margin:8px 4px 0;font-size:.82rem;color:var(--mut);font-weight:600}
 @media(max-width:760px){.pf{grid-template-columns:1fr 1fr}.pf div{flex-direction:column;gap:6px;border-inline-start:0;border-top:2px dashed var(--soft)}.pf div:nth-child(-n+2){border-top:0}.pf div:nth-child(even){border-inline-start:2px dashed var(--soft)}}
+/* 5.4: footer stays at the bottom on tall screens, no phone-only padding on desktop, two-panel sign-in */
+body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
+main{flex:1 0 auto;width:100%}
+footer{padding-bottom:34px}
+.authw{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.85fr);gap:24px;max-width:900px;margin:40px auto;align-items:stretch}
+.authw h1{margin-bottom:6px}.authw .sub{margin:0 0 18px;font-weight:600}
+.authside{border:var(--bw) solid #1A1530;border-radius:var(--r);padding:28px;background:var(--n);color:#1A1530;box-shadow:5px 5px 0 #1A1530;display:flex;flex-direction:column;justify-content:center}
+.authside b{font-size:1.6rem;font-weight:900;line-height:1.15;margin-bottom:18px}
+.authside ul{list-style:none;padding:0;margin:0;display:grid;gap:12px}
+.authside li{display:flex;gap:10px;align-items:center;font-weight:800;background:#fff;border:2px solid #1A1530;border-radius:12px;padding:10px 12px}
+.authside .i{color:#d6294f;flex:none}
+[data-theme=dark] .authside{border-color:#FFF4E8;box-shadow:5px 5px 0 #FFF4E8}
+@media(max-width:760px){footer{padding-bottom:110px}.authw{grid-template-columns:minmax(0,1fr);margin:20px auto}.authside{padding:22px}.authside b{font-size:1.3rem}}
 @view-transition{navigation:auto}
 """
 
 # ===================== תבניות =====================
 T = {}
-T["auth"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>{{ 'הרשמה' if reg else 'התחברות' }}</h1>
+T["auth"] = """{% extends 'base' %}{% block c %}<div class="authw"><div class="card"><h1>{{ 'הרשמה' if reg else 'התחברות' }}</h1>
+<p class="mut sub">{{ 'חשבון אחד לחיפוש עבודה ולפרסום משרות.' if reg else 'אחרי הסיסמה נשלח קוד חד-פעמי לאימייל.' }}</p>
 <form class="f" method="post">{% if reg %}<fieldset class="roles"><legend>מה אתם מחפשים?</legend>
 <label class="role"><input type="radio" name="role" value="teen"{{ ' checked' if role != 'employer' }}><span><svg class="i"><use href="#i-search"/></svg><b>אני מחפש עבודה</b><small>מציאת משרות, שמירת מועדפים ומעקב אחר מועמדויות.</small></span></label>
 <label class="role"><input type="radio" name="role" value="employer"{{ ' checked' if role == 'employer' }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>אני מעסיק</b><small>פרסום משרות, קבלת מועמדויות וניהול עובדים.</small></span></label></fieldset>
-<div><label>שם (או כינוי – לא חובה שם מלא)</label><input name="name" required minlength="2" maxlength="40" pattern="[A-Za-z\u0590-\u05FF][A-Za-z\u0590-\u05FF'׳\\- ]*[A-Za-z\u0590-\u05FF'׳.]" title="אותיות בלבד, 2–40 תווים"></div>{% endif %}
-<div><label>אימייל</label><input type="email" name="email" required></div><div><label>סיסמה</label><input type="password" name="pw" required></div>
-<button class="btn">{{ 'יצירת חשבון' if reg else 'כניסה' }}</button></form>
-<p class="mut">{% if reg %}יש כבר חשבון? <a href="/login"><u>התחברות</u></a>{% else %}חדשים כאן? <a href="/register"><u>הרשמה</u></a> · <a href="/forgot"><u>שכחתי סיסמה</u></a>{% endif %}</p></div>{% endblock %}"""
+<div><label for="u-n">שם (או כינוי – לא חובה שם מלא)</label><input id="u-n" name="name" autocomplete="nickname" required minlength="2" maxlength="40" pattern="[A-Za-z\u0590-\u05FF][A-Za-z\u0590-\u05FF'׳\\- ]*[A-Za-z\u0590-\u05FF'׳.]" title="אותיות בלבד, 2–40 תווים"></div>{% endif %}
+<div><label for="u-e">אימייל</label><input id="u-e" type="email" name="email" dir="ltr" autocomplete="email" required></div><div><label for="u-p">סיסמה</label><input id="u-p" type="password" name="pw" autocomplete="{{ 'new-password' if reg else 'current-password' }}" required></div>
+<button class="btn lg">{{ 'יצירת חשבון' if reg else 'כניסה' }}</button></form>
+<p class="mut">{% if reg %}יש כבר חשבון? <a href="/login"><u>התחברות</u></a>{% else %}חדשים כאן? <a href="/register"><u>הרשמה</u></a> · <a href="/forgot"><u>שכחתי סיסמה</u></a>{% endif %}</p></div>
+<aside class="authside"><b>{{ 'למה להצטרף?' if reg else 'טוב לראות אותך שוב' }}</b><ul>
+<li><svg class="i"><use href="#i-shield"/></svg> כל משרה נבדקת לפני פרסום</li>
+<li><svg class="i"><use href="#i-clock"/></svg> שכר, שעות וגיל ברורים מראש</li>
+<li><svg class="i"><use href="#i-lock"/></svg> הטלפון והכתובת שלכם לא מוצגים באתר</li>
+<li><svg class="i"><use href="#i-briefcase"/></svg> מעסיקים: פרסום משרה בכמה דקות</li></ul></aside></div>{% endblock %}"""
 
 T["forgot"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>איפוס סיסמה</h1>
 <p class="mut">הזינו את האימייל שנרשמתם איתו, ונשלח אליו קישור לבחירת סיסמה חדשה.</p>
@@ -1979,7 +1998,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 5.3 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 5.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -2187,6 +2206,13 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+חשבון אחד לחיפוש עבודה ולפרסום משרות. => One account for finding work and posting jobs.
+אחרי הסיסמה נשלח קוד חד-פעמי לאימייל. => After your password we will email you a one-time code.
+למה להצטרף? => Why join?
+טוב לראות אותך שוב => Good to see you again
+שכר, שעות וגיל ברורים מראש => Pay, hours and age are clear up front
+הטלפון והכתובת שלכם לא מוצגים באתר => Your phone number and address are never shown on the site
+מעסיקים: פרסום משרה בכמה דקות => Employers: post a job in a few minutes
 סוגי עבודה => Job types
 משרה פתוחה באתר => Open job on the site
 עסק הצטרף => Business joined
