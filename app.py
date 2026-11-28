@@ -1316,6 +1316,9 @@ def pay_page():
     uid = session["uid"]
     emp = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     if not emp: flash("קודם יוצרים פרופיל עסקי."); return redirect("/employer")
+    if PAY_ON and is_admin():      # המנהל פטור מתשלום – מסבירים במקום להחזיר בשקט
+        flash("אתה מחובר כמנהל, ולכן פטור מתשלום ולא תתבקש לשלם. כדי לנסות תשלום אמיתי, התחבר עם אימייל אחר שאינו מנהל.")
+        return redirect("/admin/pay-preview")
     if biz_paid(uid): return redirect("/employer")
     pend = q("SELECT 1 FROM payments WHERE user_id=? AND status='PENDING'", (uid,), True)
     return render_template("pay", emp=emp, price=price_now(), list_price=LIST_PRICE, launch=launch_on(), until=LAUNCH_UNTIL,
@@ -3208,6 +3211,7 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 """.strip().splitlines()))
 EX.update(dict(l.split(" => ") for l in """
 שים לב: אתה מחובר כמנהל, ולכן לא התבקשת לשלם. כדי לראות את התשלום כמו לקוח, התחבר עם חשבון שאינו מנהל. => Note: you are logged in as admin, so you were not asked to pay. To see payment as a customer, log in with a non-admin account.
+אתה מחובר כמנהל, ולכן פטור מתשלום ולא תתבקש לשלם. כדי לנסות תשלום אמיתי, התחבר עם אימייל אחר שאינו מנהל. => You are logged in as admin, so you are exempt from payment and won't be asked to pay. To try a real payment, log in with a different, non-admin email.
 הכניסה החינמית בוטלה (עסק שכבר נרשם נשאר פטור; אפשר לסמן אותו כלא שילם). => Free entry removed (a business that already registered stays exempt; you can mark it unpaid).
 חולון => Holon
 בת ים => Bat Yam
