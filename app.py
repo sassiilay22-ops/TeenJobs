@@ -50,7 +50,8 @@ def launch_on(): return date.today() <= LAUNCH_UNTIL and PRICE < LIST_PRICE
 def price_now(): return PRICE if launch_on() else LIST_PRICE
 if PG:
     import psycopg2, psycopg2.extras
-MIN_WAGE = 34.3           # שכר מינימום לשעה (בדקו ועדכנו לפי החוק העדכני)
+MIN_WAGE = 35.40          # שכר מינימום לשעה לבגירים, מ-1.4.2026 (לעדכן כשמשתנה)
+YOUTH_HOURLY = {15: 26.07, 16: 27.94, 17: 30.92}   # שכר מינימום לנוער לשעה מ-1.4.2026: מתחת ל-16, גיל 16, גיל 17
 CITY_TOP = ['תל אביב-יפו', 'ירושלים', 'חיפה', 'ראשון לציון', 'פתח תקווה', 'אשדוד', 'נתניה', 'באר שבע', 'בני ברק', 'רמת גן', 'הרצליה', 'רעננה', 'כפר סבא', 'מודיעין', 'אור יהודה']      # הערים הגדולות: מוצגות בדף הבית
 CITIES = CITY_TOP + ['אבן יהודה', 'אום אל-פחם', 'אופקים', 'אור עקיבא', 'אילת', 'אלעד', 'אריאל', 'אשקלון', 'באקה אל-גרבייה', 'באר יעקב', 'בית שאן', 'בית שמש', 'ביתר עילית', 'בת ים', 'גבעת שמואל', 'גבעתיים', 'גדרה', 'גני תקווה', 'דימונה', 'הוד השרון', 'זכרון יעקב', 'חדרה', 'חולון', 'טבריה', 'טייבה', 'טירה', 'טירת כרמל', 'טמרה', 'יבנה', 'יהוד-מונוסון', 'יקנעם', 'ירוחם', 'כפר יונה', 'כפר קאסם', 'כרמיאל', 'להבים', 'לוד', 'מגדל העמק', 'מודיעין עילית', 'מיתר', 'מעלה אדומים', 'מעלות-תרשיחא', 'מצפה רמון', 'נהריה', 'נוף הגליל', 'נס ציונה', 'נצרת', 'נשר', 'נתיבות', "סח'נין", 'עומר', 'עכו', 'עפולה', 'ערד', 'פרדס חנה-כרכור', 'צפת', 'קדימה-צורן', 'קיסריה', 'קלנסווה', 'קצרין', 'קריית אונו', 'קריית אתא', 'קריית ביאליק', 'קריית גת', 'קריית ים', 'קריית מוצקין', 'קריית מלאכי', 'קריית שמונה', 'ראש העין', 'רהט', 'רחובות', 'רמלה', 'רמת השרון', 'שדרות', 'שוהם', 'שלומי', 'שפרעם', 'תל מונד'] + ['יישוב אחר בצפון', 'יישוב אחר במרכז', 'יישוב אחר באזור ירושלים', 'יישוב אחר בדרום']     # רשימה סגורה – אין הקלדה חופשית של עיר
 TYPES = ["בייביסיטר ועזרה לילדים", "דוג ווקר וטיפול בחיות", "שיעורים פרטיים (מתמטיקה, אנגלית...)",
@@ -157,8 +158,7 @@ JOB_SQL = """SELECT j.*, e.business, e.verified, e.ai_ok,
 
 # ===================== לוגיקה: חוקי עבודת נוער =====================
 def wage_floor(age):
-    f = 0.7 if age < 16 else 0.75 if age == 16 else 0.82 if age == 17 else 1
-    return round(MIN_WAGE * f, 2)
+    return MIN_WAGE if age >= 18 else YOUTH_HOURLY[min(max(age, 15), 17)]
 
 def dpw_of(f):
     try: d = int(f.get("days_per_week", 3))
@@ -311,7 +311,7 @@ def validate_job(f):
     if age > 21: err.append("האתר מיועד לגילאי 14–21, ולכן הגיל המינימלי למשרה לא יכול לעלות על 21.")
     if not (0 <= s < e <= 24): err.append("שעות העבודה אינן תקינות.")
     elif e - s > 8: err.append("משמרת של נוער לא יכולה לעלות על 8 שעות ביום.")
-    elif age < 16 and (s < 6 or e > 20): err.append("מתחת לגיל 16 אסור לעבוד בין 20:00 ל-06:00.")
+    elif age < 16 and (s < 8 or e > 20): err.append("מתחת לגיל 16 אסור לעבוד בין 20:00 ל-08:00.")
     elif s < 6 or e > 22: err.append("עד גיל 18 אסור לעבוד בין 22:00 ל-06:00.")
     tmin = TYPE_MIN_AGE.get(f.get("jtype"), 14)
     if age < tmin: err.append(f"בעבודה מסוג זה הגיל המינימלי באתר הוא {tmin}.")
@@ -399,11 +399,12 @@ def inject():
 # ===================== אבטחה, שפה וברקוד =====================
 # ---------- SEO: כותרת ותיאור לכל דף (מה שגוגל מציג בתוצאות החיפוש) ----------
 GSV = os.environ.get("GOOGLE_SITE_VERIFICATION", "")   # קוד האימות מ-Google Search Console
-SEO_DESC = "לוח משרות לבני נוער בגילאי 14–21: בייביסיטר, דוג ווקר, מסעדות, חנויות ועוד. מעסיקים מאומתים, משרות שנבדקות והגשת מועמדות בקליק."
-SEO = {"home": ("עבודות לבני נוער בישראל", SEO_DESC),
+SEO_DESC = "עבודה לנוער ולבני נוער בגילאי 14–21: בייביסיטר, מסעדות, חנויות, עבודות קיץ ועוד, ליד הבית. כל משרה נבדקת לפני פרסום, וההגשה בחינם."
+SEO = {"home": ("עבודה לנוער – משרות לבני נוער ליד הבית", SEO_DESC),
        "jobs": ("חיפוש משרות לבני נוער", "כל המשרות הפתוחות לבני נוער: סינון לפי עיר, גיל, שכר ושעות. מגישים מועמדות אונליין בחינם."),
-       "employers": ("פרסום משרה לבני נוער – למעסיקים", "מחפשים עובדים צעירים? מפרסמים משרה בחינם, היא נבדקת לפי חוק עבודת הנוער, ומקבלים מועמדים בגילאי 14–21."),
-       "faq": ("שאלות נפוצות על עבודה לבני נוער", "מאיזה גיל מותר לעבוד, כמה שעות, מה השכר המינימלי לנוער ואיך מגישים מועמדות למשרה.")}
+       "employers": ("פרסום משרה לבני נוער – למעסיקים", "מחפשים עובדים צעירים? מפרסמים משרה, היא נבדקת לפי חוק עבודת הנוער, ומקבלים מועמדים בגילאי 14–21 עם התראה במייל."),
+       "faq": ("שאלות נפוצות על עבודה לבני נוער", "מאיזה גיל מותר לעבוד, כמה שעות, מה השכר המינימלי לנוער ואיך מגישים מועמדות למשרה."),
+       "guides": ("מדריכים לבני נוער: שכר, שעות וזכויות בעבודה", "שכר מינימום לנוער, מאיזה גיל מותר לעבוד, כמה שעות מותר ועבודה בחופש הגדול: מדריכים קצרים לפי חוק עבודת הנוער.")}
 LEGAL_T = {"terms": "תנאי שימוש", "privacy": "מדיניות פרטיות", "support": "תמיכה ויצירת קשר"}
 PRIVATE = {"/me", "/employer", "/choose", "/verify", "/account", "/admin", "/qr", "/login", "/register", "/forgot"}   # דפים שלא אמורים להופיע בגוגל
 # דפי נחיתה: כתובת נקייה לכל עיר ולכל תחום, למשל /jobs/city/תל-אביב-יפו
@@ -421,7 +422,7 @@ def render_template(name, **kw):
     t, d = SEO.get(name, ("", SEO_DESC))
     if name == "legal": t = LEGAL_T.get(kw.get("page"), "")
     t = kw.get("title") or t
-    kw["title"] = f"{t} | {BRAND}" if t and name != "home" else f"{BRAND} – {SEO['home'][0]}"
+    kw["title"] = f"{t} | {BRAND}" if t else BRAND
     kw.setdefault("desc", d)
     p = request.path
     kw.setdefault("noindex", name == "err" or p in PRIVATE or p.startswith(("/employer/", "/reset/", "/admin/")))
@@ -497,6 +498,130 @@ def qr_page():
     if not u.startswith(("http://", "https://")): u = "https://" + u
     return render_template("qr", svg=make_qr(u), url=u, auto=False)
 
+# ===================== מדריכים לבני נוער (תוכן לגוגל) =====================
+# מבוסס על "כל זכות" (kolzchut.org.il), נבדק בנובמבר 2026. כשהחוק או שכר המינימום מתעדכנים – לעדכן כאן וב-YOUTH_HOURLY.
+GUIDE_UPDATED = {"he": "נובמבר 2026", "en": "November 2026"}
+KZ = "https://www.kolzchut.org.il/he/"
+GUIDES = {
+ "youth-minimum-wage": {"cta_type": None, "src": [("כל זכות – שכר מינימום לנוער", "Kol Zchut – Youth minimum wage", KZ + "שכר_מינימום_לנוער"), ("כל זכות – זכותון נוער עובד", "Kol Zchut – Working youth rights guide", KZ + "זכותון_נוער_עובד")],
+  "he": {"title": "שכר מינימום לנוער 2026 – טבלה לפי גיל", "h1": "שכר מינימום לנוער 2026",
+         "desc": "כמה צריך להרוויח נער או נערה לשעה? טבלת שכר המינימום לנוער לפי גיל, בתוקף מ-1.4.2026, ומה עוד מגיע לכם מעבר לשכר.",
+         "intro": "בני נוער עד גיל 18 זכאים לשכר מינימום לנוער, שתלוי בגיל. הסכומים בטבלה בתוקף מ-1 באפריל 2026.",
+         "sections": [
+           {"h": "שכר מינימום לפי גיל", "table": {"head": ["גיל", "לשעה", "לחודש (משרה מלאה)"],
+             "rows": [["מתחת לגיל 16", "26.07 ₪", "4,510.70 ₪"], ["גיל 16", "27.94 ₪", "4,832.89 ₪"], ["גיל 17", "30.92 ₪", "5,348.40 ₪"], ["18 ומעלה", "35.40 ₪", "6,443.85 ₪"]]},
+            "p": ["כשיש לכם יום הולדת, השכר עולה לשיעור של הגיל החדש. מגיל 18 מגיע לכם שכר המינימום הרגיל."]},
+           {"h": "מה מגיע לכם מעבר לשכר", "ul": ["תלוש שכר על כל חודש עבודה.", "החזר הוצאות נסיעה בתחבורה ציבורית, בנוסף לשכר.",
+             "תשלום על כל שעה, כולל הדרכה, ימי ניסיון והכנה למשמרת.", "הודעה בכתב על תנאי העבודה בתוך 7 ימים מתחילת העבודה.",
+             "מי שעובד רק בחופשות מקבל תוספת של 4% לשכר במקום ימי חופשה."]},
+           {"h": "משהו לא בסדר?", "p": ["אם משלמים לכם פחות משכר המינימום, לא נותנים תלוש או לא משלמים על הדרכה, אפשר לפנות ליחידה לאכיפת חוקי עבודה (‎*2570) או להסתדרות הנוער העובד והלומד (‎*1121)."]}],
+         "cta": "מחפשים עבודה שמשלמת כמו שצריך?", "cta_btn": "לחיפוש משרות"},
+  "en": {"title": "Youth minimum wage in Israel 2026 – table by age", "h1": "Youth minimum wage 2026",
+         "desc": "How much should a teen earn per hour? The youth minimum wage table by age, valid from 1.4.2026, and what else you are entitled to.",
+         "intro": "Teens under 18 are entitled to a youth minimum wage that depends on their age. The amounts in the table are valid from 1 April 2026.",
+         "sections": [
+           {"h": "Minimum wage by age", "table": {"head": ["Age", "Per hour", "Per month (full time)"],
+             "rows": [["Under 16", "₪26.07", "₪4,510.70"], ["16", "₪27.94", "₪4,832.89"], ["17", "₪30.92", "₪5,348.40"], ["18 and over", "₪35.40", "₪6,443.85"]]},
+            "p": ["When you have a birthday, your pay rises to the rate for your new age. From 18 you are entitled to the regular minimum wage."]},
+           {"h": "What you get on top of your pay", "ul": ["A payslip for every month of work.", "Reimbursement of public transport costs, on top of your pay.",
+             "Pay for every hour, including training, trial days and preparing for a shift.", "Written notice of your employment terms within 7 days of starting.",
+             "If you only work during vacations, you get 4% added to your pay instead of vacation days."]},
+           {"h": "Something wrong?", "p": ["If you are paid less than the minimum wage, get no payslip or are not paid for training, you can contact the Labor Law Enforcement Unit (*2570) or the Working and Studying Youth union (*1121)."]}],
+         "cta": "Looking for a job that pays properly?", "cta_btn": "Search jobs"}},
+ "working-age": {"cta_type": None, "src": [("כל זכות – גיל העסקת נוער", "Kol Zchut – Minimum working age", KZ + "גיל_העסקת_נוער"), ("כל זכות – אישור רפואי לנוער עובד", "Kol Zchut – Medical certificate for working youth", KZ + "בדיקות_רפואיות_ואישור_רפואי_לנוער_עובד")],
+  "he": {"title": "מאיזה גיל מותר לעבוד בישראל? המדריך לבני נוער", "h1": "מאיזה גיל מותר לעבוד?",
+         "desc": "מגיל 14 בחופשות, מגיל 15 בשנת הלימודים: מה חוק עבודת הנוער קובע, ומה צריך לסדר לפני שמתחילים לעבוד.",
+         "intro": "חוק עבודת הנוער קובע מאיזה גיל מותר לעבוד ומתי. הכלל תלוי בשאלה אם עכשיו שנת לימודים או חופשה.",
+         "sections": [
+           {"h": "בקצרה", "ul": ["בחופשות הרשמיות של בית הספר: מגיל 14, בעבודה קלה בלבד.", "בשנת הלימודים: מגיל 15, בתנאים שהחוק קובע.",
+             "גילאי 16–18 יכולים לעבוד מחוץ לשעות הלימודים, אם בית הספר מסר למעסיק את מערכת השעות.", "מגיל 18 חלים עליכם כללי העבודה הרגילים."]},
+           {"h": "לפני שמתחילים לעבוד", "ul": ["אישור רפואי מרופא המשפחה הוא חובה. המעסיק מפנה אתכם לקופת החולים, והזמן של הבדיקה נחשב זמן עבודה.",
+             "המעסיק צריך עותק של תעודת הזהות שלכם, או של ההורה שבה אתם רשומים.", "יש עבודות שאסור או מוגבל להעסיק בהן בני נוער, בעיקר עבודות מסוכנות."]},
+           {"h": "ומה עם ההורים?", "p": ["באתר שלנו בני נוער מתחת לגיל 18 משתמשים בידיעת ההורים. כדאי לספר להורים על כל עבודה חדשה ולפני כל ראיון."]},
+           {"h": "הופעות ופרסומות", "p": ["מתחת לגיל 15 אפשר להשתתף בהופעות או בפרסומות רק בהיתר מיוחד של משרד העבודה ובהסכמת ההורים."]}],
+         "cta": "מצאו משרה שמתאימה לגיל שלכם", "cta_btn": "לחיפוש משרות"},
+  "en": {"title": "What age can you start working in Israel? A guide for teens", "h1": "What age can you start working?",
+         "desc": "From 14 during vacations, from 15 during the school year: what the youth employment law says, and what to arrange before you start.",
+         "intro": "The youth employment law sets the age at which you may work, and when. The rule depends on whether it is the school year or a vacation.",
+         "sections": [
+           {"h": "In short", "ul": ["During official school vacations: from 14, in light work only.", "During the school year: from 15, under the conditions set by law.",
+             "Ages 16–18 may work outside school hours, if the school gave the employer their timetable.", "From 18 the regular employment rules apply."]},
+           {"h": "Before you start", "ul": ["A medical certificate from your family doctor is required. The employer refers you to your health fund, and the exam time counts as work time.",
+             "The employer needs a copy of your ID card, or of the parent's ID card that lists you.", "Some jobs are banned or restricted for teens, mainly dangerous work."]},
+           {"h": "What about parents?", "p": ["On our site, teens under 18 use the site with their parents' knowledge. Tell your parents about every new job and before every interview."]},
+           {"h": "Performances and ads", "p": ["Under 15 you may take part in performances or advertising only with a special permit from the Labor Ministry and your parents' consent."]}],
+         "cta": "Find a job that fits your age", "cta_btn": "Search jobs"}},
+ "work-hours": {"cta_type": None, "src": [("כל זכות – שעות עבודה לנוער", "Kol Zchut – Working hours for youth", KZ + "יום_עבודה_ושעות_עבודה_לנוער"), ("כל זכות – עבודת לילה לנוער", "Kol Zchut – Night work for youth", KZ + "איסור_העסקת_נוער_בעבודת_לילה"), ("כל זכות – הפסקות לנוער", "Kol Zchut – Breaks for youth", KZ + "הפסקות_בעבודה_לנוער"), ("כל זכות – מנוחה שבועית לנוער", "Kol Zchut – Weekly rest for youth", KZ + "מנוחה_שבועית_לנוער_עובד")],
+  "he": {"title": "כמה שעות מותר לנוער לעבוד? שעות, לילה והפסקות", "h1": "כמה שעות מותר לנוער לעבוד?",
+         "desc": "עד כמה שעות ביום ובשבוע, עד איזו שעה בלילה, ואילו הפסקות מגיעות לכם: הכללים לבני נוער עובדים.",
+         "intro": "לבני נוער יש הגבלות על שעות העבודה, על עבודה בלילה ועל המנוחה, כדי שהעבודה לא תפגע בלימודים ובבריאות.",
+         "sections": [
+           {"h": "שעות ביום ובשבוע", "ul": ["מתחת לגיל 16: עד 8 שעות ביום.", "גילאי 16–18: עד 8 שעות ביום, או עד 9 במקום עבודה עם שבוע של 5 ימים.",
+             "לכל הגילאים: עד 40 שעות בשבוע, ועד 7 שעות ביום שלפני המנוחה השבועית או חג.", "שעות נוספות אסורות. אם בכל זאת עבדתם יותר, מגיע לכם תשלום על שעות נוספות."]},
+           {"h": "עבודה בלילה", "ul": ["מתחת לגיל 16: אסור לעבוד בין 20:00 ל-08:00.", "גילאי 16–18: אסור לעבוד בין 22:00 ל-06:00.",
+             "בחופשה, גילאי 16–18 יכולים לעבוד עד 01:00, אם למחרת אין לימודים.", "אם העבודה מסתיימת אחרי 23:00, המעסיק חייב להסיע אתכם הביתה."],
+            "p": ["יש חריגים בהיתר מיוחד של משרד העבודה. הפרטים המלאים בקישורים למטה."]},
+           {"h": "הפסקות ומנוחה", "ul": ["ביום של 6 שעות ומעלה: הפסקה של 45 דקות, שמתוכן לפחות 30 דקות ברצף.",
+             "מנוחה שבועית: לפחות 36 שעות רצופות, כולל יום המנוחה. אסור להעסיק בני נוער במנוחה השבועית."]},
+           {"h": "ובאתר שלנו", "p": ["אי אפשר לפרסם אצלנו משרה שלא עומדת בכללי השעות לפי הגיל המינימלי שלה."]}],
+         "cta": "משרות עם שעות שמתאימות לנוער", "cta_btn": "לחיפוש משרות"},
+  "en": {"title": "How many hours can teens work? Hours, nights and breaks", "h1": "How many hours can teens work?",
+         "desc": "How many hours a day and a week, how late at night, and which breaks you get: the rules for working teens.",
+         "intro": "Teens have limits on working hours, night work and rest, so that work does not hurt their studies or health.",
+         "sections": [
+           {"h": "Hours per day and week", "ul": ["Under 16: up to 8 hours a day.", "Ages 16–18: up to 8 hours a day, or up to 9 at a workplace with a 5-day week.",
+             "All ages: up to 40 hours a week, and up to 7 hours on the day before the weekly rest day or a holiday.", "Overtime is not allowed. If you worked more anyway, you are owed overtime pay."]},
+           {"h": "Night work", "ul": ["Under 16: no work between 20:00 and 08:00.", "Ages 16–18: no work between 22:00 and 06:00.",
+             "During vacations, ages 16–18 may work until 01:00 if there is no school the next day.", "If work ends after 23:00, the employer must drive you home."],
+            "p": ["There are exceptions with a special permit from the Labor Ministry. Full details are in the links below."]},
+           {"h": "Breaks and rest", "ul": ["On a day of 6 hours or more: a 45-minute break, of which at least 30 minutes in a row.",
+             "Weekly rest: at least 36 hours in a row, including the weekly rest day. Teens may not be employed during weekly rest."]},
+           {"h": "On our site", "p": ["A job that does not meet the hour rules for its minimum age cannot be posted here."]}],
+         "cta": "Jobs with hours that suit teens", "cta_btn": "Search jobs"}},
+ "summer-jobs": {"cta_type": "summer", "src": [("כל זכות – זכותון נוער עובד", "Kol Zchut – Working youth rights guide", KZ + "זכותון_נוער_עובד"), ("כל זכות – גיל העסקת נוער", "Kol Zchut – Minimum working age", KZ + "גיל_העסקת_נוער")],
+  "he": {"title": "עבודה בחופש הגדול לבני נוער – רעיונות וזכויות", "h1": "עבודה בחופש הגדול",
+         "desc": "רעיונות לעבודות קיץ לבני נוער, מה מותר מגיל 14, ואיך לא ליפול בפח: המדריך לעבודה הראשונה בחופש.",
+         "intro": "החופש הגדול הוא זמן מצוין לעבודה ראשונה: יש יותר זמן ויותר משרות, ומגיל 14 כבר מותר לעבוד בעבודה קלה.",
+         "sections": [
+           {"h": "עבודות שמתאימות לחופש", "ul": ["בייביסיטר ועזרה לילדים", "הדרכה בקייטנות ובחוגים", "דוג ווקר וטיפול בחיות", "אירועים", "חנויות ומסעדות (באתר: מגיל 15)"]},
+           {"h": "מה חשוב לדעת", "ul": ["גם בחופש חלות ההגבלות על שעות ועל עבודה בלילה.", "מי שעובד רק בחופשות מקבל תוספת של 4% לשכר במקום ימי חופשה.",
+             "מגיע לכם תלוש שכר ושכר מינימום לפי הגיל, גם בעבודה של כמה שבועות."]},
+           {"h": "איך לא ליפול בפח", "ul": ["מעסיק אמיתי לא מבקש מכם כסף כדי לקבל עבודה.", "אל תמסרו פרטים אישיים רגישים לפני שאתם בטוחים במעסיק.",
+             "ספרו להורים איפה אתם עובדים ועם מי.", "משהו נראה חשוד? דווחו על המשרה באתר."]}],
+         "cta": "משרות לחופשת הקיץ", "cta_btn": "לעבודות קיץ"},
+  "en": {"title": "Summer jobs for teens – ideas and rights", "h1": "Summer jobs for teens",
+         "desc": "Summer job ideas for teens, what is allowed from 14, and how to avoid scams: a guide to your first summer job.",
+         "intro": "The summer vacation is a great time for a first job: more free time, more jobs, and from 14 you may already do light work.",
+         "sections": [
+           {"h": "Jobs that suit the summer", "ul": ["Babysitting and childcare", "Instructing at camps and clubs", "Dog walking and pet care", "Events", "Shops and restaurants (on our site: from 15)"]},
+           {"h": "What to know", "ul": ["The limits on hours and night work apply during vacations too.", "If you only work during vacations, you get 4% added to your pay instead of vacation days.",
+             "You are entitled to a payslip and the minimum wage for your age, even for a job of a few weeks."]},
+           {"h": "How to avoid scams", "ul": ["A real employer never asks you for money to get a job.", "Do not share sensitive personal details until you are sure about the employer.",
+             "Tell your parents where you work and with whom.", "Something looks suspicious? Report the job on the site."]}],
+         "cta": "Summer vacation jobs", "cta_btn": "Summer jobs"}},
+}
+
+def guide_items():
+    lg = "en" if session.get("lang") == "en" else "he"
+    return [(s, g[lg]) for s, g in GUIDES.items()]
+
+@app.route("/guides")
+def guides():
+    return render_template("guides", items=guide_items(), title=L("מדריכים לבני נוער: שכר, שעות וזכויות בעבודה", "Guides for teens: pay, hours and rights at work"),
+                           desc=L("שכר מינימום לנוער, מאיזה גיל מותר לעבוד, כמה שעות מותר ועבודה בחופש הגדול: מדריכים קצרים לפי חוק עבודת הנוער.",
+                                  "Youth minimum wage, working age, allowed hours and summer jobs: short guides based on the youth employment law."))
+
+@app.route("/guides/<slug>")
+def guide(slug):
+    G = GUIDES.get(slug) or abort(404)
+    lg = "en" if session.get("lang") == "en" else "he"; gd = G[lg]
+    cta_url = TYPE_URL.get(TYPES[11], "/jobs") if G["cta_type"] == "summer" else "/jobs"
+    src = [(en_ if lg == "en" else he, url) for he, en_, url in G["src"]]
+    ld = [{"@context": "https://schema.org", "@type": "Article", "headline": gd["title"], "description": gd["desc"], "inLanguage": lg,
+           "dateModified": "2026-11-28", "mainEntityOfPage": site() + "/guides/" + slug, "publisher": {"@type": "Organization", "name": BRAND}}]
+    return render_template("guide", gd=gd, src=src, updated=GUIDE_UPDATED[lg], cta_url=cta_url, title=gd["title"], desc=gd["desc"], ld=ld,
+                           others=[(s, x[lg]) for s, x in GUIDES.items() if s != slug])
+
 @app.route("/robots.txt")
 def robots():
     txt = ("User-agent: *\nDisallow: /admin\nDisallow: /account\nDisallow: /verify\nDisallow: /reset/\nDisallow: /lang/\nDisallow: /qr\n"
@@ -507,7 +632,8 @@ def robots():
 def sitemap():
     """מפת אתר לגוגל: דפים קבועים, דפי עיר ותחום שיש בהם משרות, וכל משרה פעילה."""
     live = "FROM jobs WHERE active=1 AND approved=1"
-    urls = [("/", ""), ("/jobs", ""), ("/employers", ""), ("/faq", ""), ("/terms", ""), ("/privacy", ""), ("/support", "")]
+    urls = [("/", ""), ("/jobs", ""), ("/employers", ""), ("/faq", ""), ("/guides", "")] + [("/guides/" + s, "2026-11-28") for s in GUIDES]
+    urls += [("/terms", ""), ("/privacy", ""), ("/support", "")]
     urls += [(CITY_URL[r["city"]], "") for r in q("SELECT DISTINCT city " + live) if r["city"] in CITY_URL]
     urls += [(TYPE_URL[r["jtype"]], "") for r in q("SELECT DISTINCT jtype " + live) if r["jtype"] in TYPE_URL]
     urls += [("/job/%d" % r["id"], str(r["created"])[:10]) for r in q("SELECT id, created " + live + " ORDER BY id DESC LIMIT 5000")]
@@ -669,7 +795,7 @@ def home():
     cats = {r["jtype"]: r["c"] for r in q("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
     ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": BRAND, "url": site() + "/", "inLanguage": "he"},
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/"}]
-    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, pay_on=PAY_ON, price=price_now())
+    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, pay_on=PAY_ON, price=price_now(), guides=guide_items())
 
 def search_jobs(a):
     sql = JOB_SQL; p = []
@@ -1752,6 +1878,22 @@ footer{padding-bottom:34px}
 .authside .i{color:#d6294f;flex:none}
 [data-theme=dark] .authside{border-color:#FFF4E8;box-shadow:5px 5px 0 #FFF4E8}
 @media(max-width:760px){footer{padding-bottom:110px}.authw{grid-template-columns:minmax(0,1fr);margin:20px auto}.authside{padding:22px}.authside b{font-size:1.3rem}}
+/* 5.6: מדריכים */
+.gsec{margin-top:70px}
+.ggrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin:18px 0 24px}
+.gcard{display:flex;flex-direction:column;gap:8px;padding:20px;border:var(--bw) solid var(--line);border-radius:20px;background:var(--sf);box-shadow:4px 4px 0 var(--line);transition:transform .15s,box-shadow .15s}
+.gcard:hover{transform:translate(-2px,-2px);box-shadow:7px 7px 0 var(--line)}
+.gcard b{font-size:1.1rem;font-weight:900;line-height:1.25}.gcard small{color:var(--mut);font-weight:600;line-height:1.5}
+.gdoc h2{margin:30px 0 10px}.gdoc ul{padding-inline-start:22px;line-height:1.8}.gdoc .lead{font-size:1.1rem}
+.crumbs{font-size:.88rem;font-weight:700;color:var(--mut);margin:0 0 8px}.crumbs a{border-bottom:2px solid var(--line)}
+.gtw{overflow-x:auto;margin:10px 0}
+.gt{width:100%;border-collapse:separate;border-spacing:0;border:var(--bw) solid var(--line);border-radius:16px;overflow:hidden;background:var(--sf)}
+.gt th,.gt td{padding:12px 14px;text-align:start;border-bottom:2px solid var(--soft)}.gt tr:last-child td{border-bottom:0}
+.gt th{background:var(--n);color:#1A1530;font-weight:900}.gt td:nth-child(2){font-weight:900}.gt td:not(:first-child){white-space:nowrap}
+@media(max-width:760px){.gt th,.gt td{padding:10px 8px;font-size:.9rem}}
+.gcta{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin:34px 0 10px;padding:20px 22px;border:var(--bw) solid #1A1530;border-radius:20px;background:var(--mint);color:#1A1530;box-shadow:5px 5px 0 #1A1530}
+.gcta b{font-size:1.2rem;font-weight:900}
+.gsrc a{border-bottom:2px solid var(--line);font-weight:700}
 @view-transition{navigation:auto}
 """
 
@@ -1833,7 +1975,7 @@ T["emp"] = """{% extends 'base' %}{% block c %}
 {% else %}<div class="card empty">עוד לא פרסמתם משרות</div>{% endfor %}{% endif %}{% endblock %}"""
 
 T["jobform"] = """{% extends 'base' %}{% block c %}<h1>{{ 'עריכת משרה' if jid else 'פרסום משרה חדשה' }}</h1>
-<div class="flash"> לפי חוק עבודת הנוער: מגיל 14, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–06:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</div>
+<div class="flash"> לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</div>
 <form class="card f" method="post"><div class="grid">
 <div><label>שם המשרה</label><input name="title" required minlength="3" maxlength="80" value="{{j.title}}"></div>
 <div><label>עיר</label>{{ sel('city', CITIES, j.city, j.city_other) }}</div>
@@ -1998,7 +2140,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
 <div id="ld"><span class="mark ld-m"><svg class="i"><use href="#i-bolt"/></svg></span></div>
 <header class="nav" id="nv"><a class="logo" href="/"><span class="mark"><svg class="i"><use href="#i-bolt"/></svg></span>{{BRAND}}</a>
-<nav class="links" id="lk"><a href="/jobs">חיפוש עבודה</a><a href="/#how">איך זה עובד?</a><a href="/employers">למעסיקים</a><a href="/faq">שאלות נפוצות</a></nav>
+<nav class="links" id="lk"><a href="/jobs">חיפוש עבודה</a><a href="/#how">איך זה עובד?</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/faq">שאלות נפוצות</a></nav>
 <div class="nav-r"><button class="ib" type="button" id="thm" aria-label="Theme"><svg class="i"><use href="#i-moon"/></svg></button>
 <a class="ib" href="/lang/{{ 'he' if lang=='en' else 'en' }}" title="Language"><svg class="i"><use href="#i-globe"/></svg></a>
 {% if me %}<div class="user"><button class="ubtn" type="button" onclick="this.parentNode.classList.toggle('open')"><span class="av">{{ (me.name or me.email)[0]|upper }}</span><b>{{ me.name or me.email.split('@')[0] }}</b>{% if is_admin %} <span class="crown">מנהל</span>{% endif %}</button>
@@ -2012,8 +2154,8 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% if is_admin and request.path != '/admin' %}<div class="adminbar"><span>שלום {{ (me.name if me and me.name else 'אדמין') }}, מה שלומך? אתה מחובר כ<b>מנהל האתר</b>{% if ast.pend %} · <b>{{ast.pend}}</b> משרות מחכות לאישור שלך{% endif %}{% if ast.reps %} · <b>{{ast.reps}}</b> משרות עם דיווחים{% endif %}</span><a href="/admin">ללוח הניהול</a></div>{% endif %}
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
-<footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 5.5 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+<footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
+{{BRAND}} © · גרסה 5.6 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -2062,6 +2204,7 @@ T["job"] = """{% extends 'base' %}{% block c %}
 <span class="stars">{{ stars(j.avg) }}</span> <span class="mut sm">{{ '%.1f (%d דירוגים)'|format(j.avg,j.cnt) if j.cnt else 'עדיין ללא דירוגים' }}</span></div>
 <h3>בקצרה</h3>
 <div class="facts"><div><small>שכר</small><b>{{ '%g'|format(j.wage) }} ₪ {{ per }}</b></div><div><small>איפה עובדים</small><b>{{j.city|tr}}</b></div><div><small>גיל מינימלי</small><b>{{j.min_age}}</b></div><div><small>שעות</small><b><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></b></div><div><small>ימים</small><b>{{ (j.days|days) or 'לפי תיאום' }}</b></div><div><small>תדירות</small><b>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</b></div><div><small>סוג</small><b>{{j.duration|tr}}</b></div><div><small>ניסיון</small><b>{{'לא נדרש' if j.no_exp else 'נדרש'}}</b></div></div>
+{% if j.min_age == 14 %}<p class="mut sm">בגיל 14 מותר לעבוד רק בחופשות הרשמיות של בית הספר, ובעבודה קלה. <a href="/guides/working-age">מה החוק אומר</a></p>{% endif %}
 <h3>מה עושים בעבודה?</h3><p style="white-space:pre-line">{{j.description}}</p>
 <h3>מה מחפשים?</h3><p style="white-space:pre-line">{{j.requirements or 'ללא דרישות מיוחדות'}}</p>
 <h3>על העסק</h3><p><b>{{j.business}}</b><br>{{emp.about or 'לא צוין'}}</p></div>
@@ -2087,7 +2230,7 @@ T["job"] = """{% extends 'base' %}{% block c %}
 <script>(()=>{const s=document.getElementById('share');if(s)s.onclick=()=>{if(navigator.share)navigator.share({title:document.title,url:location.href}).catch(()=>{});else if(navigator.clipboard)navigator.clipboard.writeText(location.href).then(()=>{s.lastChild.textContent=' '+s.dataset.done})}})()</script>{% endblock %}"""
 
 T["faq"] = """{% extends 'base' %}{% block c %}<div class="doc"><h1>שאלות נפוצות</h1><br>
-<details class="q"><summary>מאיזה גיל אפשר לעבוד?</summary><p>החוק בישראל מאפשר להעסיק בני נוער מגיל 14, בכפוף למגבלות על סוגי עבודה, שעות ושכר. מתחת לגיל 16 חלות מגבלות מחמירות יותר, והאחריות לעמוד בהן היא על המעסיק. באתר לא ניתן לפרסם משרות שלא מתאימות לגיל.</p></details>
+<details class="q"><summary>מאיזה גיל אפשר לעבוד?</summary><p>בחופשות הרשמיות של בית הספר מותר לעבוד מגיל 14, בעבודה קלה בלבד. בשנת הלימודים מותר מגיל 15, בתנאים שהחוק קובע. מתחת לגיל 18 חלות מגבלות על שעות, עבודת לילה וסוגי עבודה, והאחריות לעמוד בהן היא על המעסיק. באתר לא ניתן לפרסם משרות שלא מתאימות לגיל. <a href="/guides/working-age">למדריך המלא</a></p></details>
 <details class="q"><summary>איך מגישים מועמדות?</summary><p>נרשמים, ממלאים פרופיל קצר, פותחים משרה ולוחצים על "שליחת מועמדות". אפשר להוסיף הודעה קצרה למעסיק ולעקוב אחרי הסטטוס באזור האישי.</p></details>
 <details class="q"><summary>האם השימוש באתר בחינם?</summary><p>כן, ההרשמה וההגשה למשרות חינמיות לבני נוער.</p></details>
 <details class="q"><summary>איך אני יודע שהמעסיק אמין?</summary><p>מעסיקים שעברו אימות מסומנים בתג "מאומת". כל משרה נבדקת לפני פרסום, ועדיין חשוב לא למסור פרטים אישיים רגישים ולעדכן הורה לפני פגישה.</p></details>
@@ -2161,15 +2304,31 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <h2 class="rv">מה מעניין אותך?</h2><div class="tiles rv">{% for t in TYPES %}{% if t != OTHER %}<a class="tile" href="{{ TYPE_URL[t] }}"><span class="fi"><svg class="i"><use href="#i-{{ TICON.get(t,'briefcase') }}"/></svg></span><div><b>{{t|tr}}</b>{% if cats.get(t) %}<small>{{cats[t]}} משרות</small>{% endif %}</div></a>{% endif %}{% endfor %}</div>
 
 <section class="rv" id="faq"><h2>שאלות שכדאי לשאול</h2><div class="faqh">
-<details class="q"><summary>מאיזה גיל אפשר לעבוד?</summary><p>החוק בישראל מאפשר להעסיק בני נוער מגיל 14, בכפוף למגבלות על סוגי עבודה, שעות ושכר. מתחת לגיל 16 חלות מגבלות מחמירות יותר, והאחריות לעמוד בהן היא על המעסיק. באתר לא ניתן לפרסם משרות שלא מתאימות לגיל.</p></details>
+<details class="q"><summary>מאיזה גיל אפשר לעבוד?</summary><p>בחופשות הרשמיות של בית הספר מותר לעבוד מגיל 14, בעבודה קלה בלבד. בשנת הלימודים מותר מגיל 15, בתנאים שהחוק קובע. מתחת לגיל 18 חלות מגבלות על שעות, עבודת לילה וסוגי עבודה, והאחריות לעמוד בהן היא על המעסיק. באתר לא ניתן לפרסם משרות שלא מתאימות לגיל. <a href="/guides/working-age">למדריך המלא</a></p></details>
 <details class="q"><summary>האם השירות בחינם?</summary><p>{{ 'לבני נוער כן: ההרשמה וההגשה למשרות בחינם. עסקים משלמים תשלום חד-פעמי על פרסום העסק.' if pay_on else 'כן, ההרשמה וההגשה למשרות חינמיות לבני נוער.' }}</p></details>
 <details class="q"><summary>איך מגישים מועמדות?</summary><p>נרשמים, ממלאים פרופיל קצר, פותחים משרה ולוחצים על "שליחת מועמדות". אפשר להוסיף הודעה קצרה למעסיק ולעקוב אחרי הסטטוס באזור האישי.</p></details>
 <details class="q"><summary>איך יודעים שהמשרה אמינה?</summary><p>מעסיקים שעברו אימות מסומנים בתג "מאומת". כל משרה נבדקת לפני פרסום, ועדיין חשוב לא למסור פרטים אישיים רגישים ולעדכן הורה לפני פגישה.</p></details>
 <details class="q"><summary>איך מפרסמים משרה?</summary><p>נרשמים ובוחרים "אני מעסיק", ממלאים את פרטי העסק ואת פרטי המשרה. המשרה עולה לאתר אחרי בדיקה.</p></details>
 <details class="q"><summary>האם צריך אישור הורים?</summary><p>לפי תנאי השימוש, בני נוער מתחת לגיל 18 משתמשים באתר בידיעת ההורים. לפני שמתחילים לעבוד, כדאי לברר עם המעסיק אילו מסמכים נדרשים לפי חוק עבודת הנוער.</p></details>
 </div><a class="btn white" href="/faq">לכל השאלות</a></section>
+<section class="rv gsec"><h2>מדריכים: מה החוק אומר</h2><div class="ggrid">{% for s, x in guides %}<a class="gcard" href="/guides/{{s}}"><span class="fi"><svg class="i"><use href="#i-book"/></svg></span><b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div></section>
 <h2 class="rv">עבודות לפי עיר</h2><div class="chips rv">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<a href="{{ CITY_URL[c] }}">{{ c|tr }}</a>{% endif %}{% endfor %}</div>
 {% endblock %}"""
+
+T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><h1>מדריכים לבני נוער</h1><p class="lead">כל מה שצריך לדעת לפני העבודה הראשונה: שכר, גיל, שעות וזכויות. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p>
+<div class="ggrid">{% for s, x in items %}<a class="gcard" href="/guides/{{s}}"><span class="fi"><svg class="i"><use href="#i-book"/></svg></span><b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div>
+<p class="mut sm">המידע כללי ואינו ייעוץ משפטי. במקרה של ספק, בדקו באתר "כל זכות" או פנו להסתדרות הנוער העובד והלומד.</p></div>{% endblock %}"""
+
+T["guide"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><p class="crumbs"><a href="/guides">מדריכים</a> › {{gd.h1}}</p><h1>{{gd.h1}}</h1>
+<p class="lead">{{gd.intro}}</p><p class="mut sm">עודכן: {{updated}}</p>
+{% for sec in gd.sections %}<h2>{{sec.h}}</h2>
+{% if sec.table %}<div class="gtw"><table class="gt"><thead><tr>{% for h in sec.table.head %}<th>{{h}}</th>{% endfor %}</tr></thead><tbody>{% for r in sec.table.rows %}<tr>{% for c in r %}<td>{{c}}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if sec.ul %}<ul>{% for li in sec.ul %}<li>{{li}}</li>{% endfor %}</ul>{% endif %}
+{% for p in sec.p or [] %}<p>{{p}}</p>{% endfor %}{% endfor %}
+<div class="gcta"><b>{{gd.cta}}</b><a class="btn" href="{{cta_url}}">{{gd.cta_btn}}</a></div>
+<h2>מקורות</h2><ul class="gsrc">{% for name, url in src %}<li><a href="{{url}}" target="_blank" rel="noopener">{{name}}</a></li>{% endfor %}</ul>
+<p class="mut sm">המידע כללי ואינו ייעוץ משפטי. החוק והסכומים מתעדכנים מדי פעם, ולכן כדאי לבדוק גם במקורות.</p>
+<h2>עוד מדריכים</h2><div class="ggrid">{% for s, x in others %}<a class="gcard" href="/guides/{{s}}"><span class="fi"><svg class="i"><use href="#i-book"/></svg></span><b>{{x.h1}}</b></a>{% endfor %}</div></article>{% endblock %}"""
 
 T["err"] = """{% extends 'base' %}{% block c %}<div class="card narrow empty"><h1 class="grad">{{code}}</h1><p>{{msg|tr}}</p><a class="btn" href="/">חזרה לדף הבית</a></div>{% endblock %}"""
 
@@ -2221,6 +2380,23 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+מדריכים => Guides
+שכר מינימום לנוער => Youth minimum wage
+למדריך המלא => Full guide
+מה החוק אומר => What the law says
+מדריכים: מה החוק אומר => Guides: what the law says
+מדריכים לבני נוער => Guides for teens
+כל מה שצריך לדעת לפני העבודה הראשונה: שכר, גיל, שעות וזכויות. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות". => Everything to know before your first job: pay, age, hours and rights. Based on the youth employment law and the Kol Zchut website.
+המידע כללי ואינו ייעוץ משפטי. במקרה של ספק, בדקו באתר "כל זכות" או פנו להסתדרות הנוער העובד והלומד. => This is general information, not legal advice. If in doubt, check Kol Zchut or contact the Working and Studying Youth union.
+המידע כללי ואינו ייעוץ משפטי. החוק והסכומים מתעדכנים מדי פעם, ולכן כדאי לבדוק גם במקורות. => This is general information, not legal advice. The law and amounts change from time to time, so check the sources too.
+עודכן: => Updated:
+מקורות => Sources
+עוד מדריכים => More guides
+בגיל 14 מותר לעבוד רק בחופשות הרשמיות של בית הספר, ובעבודה קלה. => At 14 you may work only during official school vacations, and in light work.
+מדריכים לבני נוער: שכר, שעות וזכויות בעבודה => Guides for teens: pay, hours and rights at work
+שכר מינימום לנוער, מאיזה גיל מותר לעבוד, כמה שעות מותר ועבודה בחופש הגדול: מדריכים קצרים לפי חוק עבודת הנוער. => Youth minimum wage, working age, allowed hours and summer jobs: short guides based on the youth employment law.
+עבודה לנוער – משרות לבני נוער ליד הבית => Youth jobs – jobs for teens near home
+עבודה לנוער ולבני נוער בגילאי 14–21: בייביסיטר, מסעדות, חנויות, עבודות קיץ ועוד, ליד הבית. כל משרה נבדקת לפני פרסום, וההגשה בחינם. => Jobs for teens aged 14–21: babysitting, restaurants, shops, summer jobs and more, near home. Every job is checked before it goes live, and applying is free.
 חשבון אחד לחיפוש עבודה ולפרסום משרות. => One account for finding work and posting jobs.
 אחרי הסיסמה נשלח קוד חד-פעמי לאימייל. => After your password we will email you a one-time code.
 למה להצטרף? => Why join?
@@ -2320,7 +2496,7 @@ Claude מחובר ובודק משרות => Claude is connected and reviewing job
 שאלות נפוצות על עבודה לבני נוער => FAQ about teen jobs
 לוח משרות לבני נוער בגילאי 14–21: בייביסיטר, דוג ווקר, מסעדות, חנויות ועוד. מעסיקים מאומתים, משרות שנבדקות והגשת מועמדות בקליק. => A job board for teens aged 14–21: babysitting, dog walking, restaurants, shops and more. Verified employers, reviewed jobs and one-click applications.
 כל המשרות הפתוחות לבני נוער: סינון לפי עיר, גיל, שכר ושעות. מגישים מועמדות אונליין בחינם. => All open jobs for teens: filter by city, age, pay and hours. Apply online for free.
-מחפשים עובדים צעירים? מפרסמים משרה בחינם, היא נבדקת לפי חוק עבודת הנוער, ומקבלים מועמדים בגילאי 14–21. => Looking for young workers? Post a job for free, it is checked against the youth employment law, and you receive applicants aged 14–21.
+מחפשים עובדים צעירים? מפרסמים משרה, היא נבדקת לפי חוק עבודת הנוער, ומקבלים מועמדים בגילאי 14–21 עם התראה במייל. => Looking for young workers? Post a job, it is checked against the youth employment law, and you receive applicants aged 14–21 with an email alert.
 מאיזה גיל מותר לעבוד, כמה שעות, מה השכר המינימלי לנוער ואיך מגישים מועמדות למשרה. => From what age you can work, how many hours, the minimum wage for teens and how to apply for a job.
 עבודות לפי עיר => Jobs by city
 עוד משרות באזור => More jobs in the area
@@ -2380,7 +2556,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 אזור מעסיקים => Employer area
 ממתינה לאישור => Pending approval
 עריכה => Edit
-לפי חוק עבודת הנוער: מגיל 14, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–06:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר. => Youth employment law: from age 14, up to 8 hours a day, no work 20:00-06:00 under 16 and 22:00-06:00 under 18, pay not below the legal minimum for the age, and for risky jobs (such as kitchen work and deliveries) the minimum age on the site is higher.
+לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר. => Youth employment law: from 14 only during vacations and in light work, from 15 also during the school year, up to 8 hours a day, no work 20:00-08:00 under 16 and 22:00-06:00 under 18, pay not below the legal minimum for the age, and for risky jobs (such as kitchen work and deliveries) the minimum age on the site is higher.
 שעה => Hour
 חודש => Month
 עבודה (סכום כולל) => Per job (total amount)
@@ -2442,7 +2618,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 שיתוף => Share
 אל תמסרו כתובת, טלפון או פרטים רגישים לפני שהמעסיק אומת. => Do not share your address, phone number or sensitive details before the employer is verified.
 מאיזה גיל אפשר לעבוד? => From what age can I work?
-החוק בישראל מאפשר להעסיק בני נוער מגיל 14, בכפוף למגבלות על סוגי עבודה, שעות ושכר. מתחת לגיל 16 חלות מגבלות מחמירות יותר, והאחריות לעמוד בהן היא על המעסיק. באתר לא ניתן לפרסם משרות שלא מתאימות לגיל. => Israeli law allows employing teens from age 14, subject to limits on job types, hours and pay. Under age 16 stricter limits apply, and the employer is responsible for meeting them. Jobs that are not suitable for the age cannot be posted on the site.
+בחופשות הרשמיות של בית הספר מותר לעבוד מגיל 14, בעבודה קלה בלבד. בשנת הלימודים מותר מגיל 15, בתנאים שהחוק קובע. מתחת לגיל 18 חלות מגבלות על שעות, עבודת לילה וסוגי עבודה, והאחריות לעמוד בהן היא על המעסיק. באתר לא ניתן לפרסם משרות שלא מתאימות לגיל. => During official school vacations you may work from age 14, in light work only. During the school year you may work from 15, under the conditions set by law. Under 18 there are limits on hours, night work and job types, and the employer is responsible for meeting them. Jobs that are not suitable for the age cannot be posted on the site.
 איך מגישים מועמדות? => How do I apply?
 נרשמים, ממלאים פרופיל קצר, פותחים משרה ולוחצים על "שליחת מועמדות". אפשר להוסיף הודעה קצרה למעסיק ולעקוב אחרי הסטטוס באזור האישי. => Sign up, fill in a short profile, open a job and click "Send application". You can add a short message to the employer and track the status in your account.
 האם השימוש באתר בחינם? => Is the site free to use?
@@ -2698,7 +2874,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 >דרישות< => >Requirements<
 שמירה ופרסום => Save and publish
 גיל מינימלי לסוג עבודה זה: => Minimum age for this job type:
- לפי חוק עבודת הנוער: מגיל 14, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–06:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר. =>  Youth employment law: from age 14, up to 8 hours a day, no work 20:00-06:00 under 16 and 22:00-06:00 under 18, pay not below the legal minimum for the age, and for risky jobs (such as kitchen and deliveries) the minimum age on the site is higher.
+ לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר. => Youth employment law: from 14 only during vacations and in light work, from 15 also during the school year, up to 8 hours a day, no work 20:00-08:00 under 16 and 22:00-06:00 under 18, pay not below the legal minimum for the age, and for risky jobs (such as kitchen work and deliveries) the minimum age on the site is higher.
 · גיל => · age
 כישורים: => Skills:
 הודעה: => Message:
@@ -2749,7 +2925,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 הדף פג תוקף – נסו שוב. => The page expired - please try again.
 גיל העסקה מינימלי בישראל הוא 14. => The minimum employment age in Israel is 14.
 משמרת של נוער לא יכולה לעלות על 8 שעות ביום. => A youth shift cannot exceed 8 hours a day.
-מתחת לגיל 16 אסור לעבוד בין 20:00 ל-06:00. => Under 16, work between 20:00 and 06:00 is not allowed.
+מתחת לגיל 16 אסור לעבוד בין 20:00 ל-08:00. => Under 16, work between 20:00 and 08:00 is not allowed.
 עד גיל 18 אסור לעבוד בין 22:00 ל-06:00. => Under 18, work between 22:00 and 06:00 is not allowed.
 שעות העבודה אינן תקינות. => Invalid working hours.
 יש למלא מספרים תקינים בגיל, שכר ושעות. => Please enter valid numbers for age, pay and hours.
