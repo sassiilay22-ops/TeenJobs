@@ -92,16 +92,29 @@ CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, job_id INTEGER, user_
 SCHEMA_PG = (SCHEMA.replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
              .replace("TEXT DEFAULT CURRENT_TIMESTAMP", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
              .replace(" REAL", " DOUBLE PRECISION"))
+# אינדקסים לשאילתות הנפוצות (רשימת משרות, משרות של מעסיק, מועמדים, דירוגים, דיווחים). IF NOT EXISTS: בטוח להריץ בכל הפעלה
+INDEXES = ["CREATE INDEX IF NOT EXISTS ix_jobs_live ON jobs(approved, active, id)",
+           "CREATE INDEX IF NOT EXISTS ix_jobs_employer ON jobs(employer_id)",
+           "CREATE INDEX IF NOT EXISTS ix_jobs_city ON jobs(city)",
+           "CREATE INDEX IF NOT EXISTS ix_jobs_type ON jobs(jtype)",
+           "CREATE INDEX IF NOT EXISTS ix_apps_job ON apps(job_id)",
+           "CREATE INDEX IF NOT EXISTS ix_ratings_job ON ratings(job_id)",
+           "CREATE INDEX IF NOT EXISTS ix_reports_job ON reports(job_id)",
+           "CREATE INDEX IF NOT EXISTS ix_favs_job ON favs(job_id)",
+           "CREATE INDEX IF NOT EXISTS ix_payments_user ON payments(user_id)"]
 
 def init_db():
     if PG:
         c = psycopg2.connect(DATABASE_URL); cur = c.cursor(); cur.execute(SCHEMA_PG)
-        cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS approved INTEGER DEFAULT 1"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS phone TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS address TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_verdict TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_ok INTEGER DEFAULT 0"); cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned INTEGER DEFAULT 0"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS paid INTEGER DEFAULT 1"); cur.execute("ALTER TABLE employers ALTER COLUMN paid SET DEFAULT 0"); c.commit(); c.close()
+        cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS approved INTEGER DEFAULT 1"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS phone TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS address TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_verdict TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_ok INTEGER DEFAULT 0"); cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned INTEGER DEFAULT 0"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS paid INTEGER DEFAULT 1"); cur.execute("ALTER TABLE employers ALTER COLUMN paid SET DEFAULT 0")
+        for s in INDEXES: cur.execute(s)
+        c.commit(); c.close()
     else:
         c = sqlite3.connect(DB); c.executescript(SCHEMA)
         for _t, _col in (("jobs", "approved INTEGER DEFAULT 1"), ("jobs", "phone TEXT"), ("jobs", "address TEXT"),("jobs", "ai_verdict TEXT"), ("jobs", "ai_note TEXT"), ("employers", "ai_note TEXT"), ("employers", "ai_ok INTEGER DEFAULT 0"), ("users", "banned INTEGER DEFAULT 0"), ("employers", "paid INTEGER DEFAULT 1")):
             try: c.execute("ALTER TABLE %s ADD COLUMN %s" % (_t, _col))
             except sqlite3.OperationalError: pass
+        for s in INDEXES: c.execute(s)
         c.commit(); c.close()
 init_db()
 
@@ -804,8 +817,10 @@ def mail_html(subject, text):
 
 def send_mail(to, subject, text):
     """שולח אימייל דרך Brevo (אם הוגדר BREVO_API_KEY) או Resend. מחזיר True אם נשלח."""
-    if DEV_MODE:
-        print(f" [מצב פיתוח] אימייל אל {to}: {subject}\n{text}"); return False
+    if DEV_MODE:      # בשרת אמיתי לא מדפיסים את תוכן המייל ללוג – הוא יכול לכלול קוד כניסה או קישור לאיפוס סיסמה
+        if PROD: print(" ⚠ שירות המייל לא מוגדר (חסר BREVO_API_KEY או RESEND_API_KEY) – אימייל לא נשלח.")
+        else: print(f" [מצב פיתוח] אימייל אל {to}: {subject}\n{text}")
+        return False
     if BREVO_API_KEY:
         m = re.fullmatch(r"\s*(.*?)\s*<([^<>]+)>\s*", EMAIL_FROM)
         sender = {"name": m.group(1) or BRAND, "email": m.group(2).strip()} if m else {"name": BRAND, "email": EMAIL_FROM.strip()}
@@ -837,8 +852,8 @@ def send_code(uid):
     session["pending"] = uid
     if send_mail(u["email"], tr(f"{BRAND} – קוד הכניסה שלך: {code}"),
                  tr(f"שלום!\nקוד האימות שלך ל-{BRAND} הוא: {code}\nהקוד תקף ל-10 דקות. אם לא ביקשת להתחבר – התעלמו מההודעה.")): return
-    if not DEV_MODE: flash("לא הצלחנו לשלוח את הקוד לאימייל. נסו שוב בעוד רגע או פנו לתמיכה.")
-    print(f" [קוד שלא נשלח במייל] קוד האימות עבור {u['email']}: {code}")
+    if not DEV_MODE or PROD: flash("לא הצלחנו לשלוח את הקוד לאימייל. נסו שוב בעוד רגע או פנו לתמיכה.")
+    if DEV_MODE and not PROD: print(f" [מצב פיתוח] קוד האימות עבור {u['email']}: {code}")      # רק בהרצה מקומית. בשרת הקוד לא נכתב ללוג
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -1998,7 +2013,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 5.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 5.5 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
