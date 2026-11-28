@@ -1709,6 +1709,21 @@ html,body{overflow-x:clip}.hz{position:relative;isolation:isolate}
 .hjobs .seal{inset-inline-end:-6px;top:-30px}.hj-head{padding-inline-end:70px}
 .mbar{display:flex;align-items:center;justify-content:space-between;gap:12px;position:fixed;inset-inline:0;bottom:calc(62px + env(safe-area-inset-bottom));z-index:59;background:var(--sf);border-top:var(--bw) solid var(--line);padding:10px 16px;font-weight:700}
 .mbar b{font-size:1.3rem;font-weight:900}.mbar-sp{display:block;height:70px}}
+/* 5.3: job card details, softer glow, proof strip, clickable categories */
+.hz::before{opacity:.45}
+.hj-top{justify-content:flex-start}.hj-v{margin-inline-start:auto}
+.hj-ic{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#fff;color:#1A1530;border:2px solid #1A1530;box-shadow:2px 2px 0 #1A1530;flex:none}.hj-ic .i{width:1.2em;height:1.2em}
+.hj-desc{font-size:.86rem;font-weight:600;opacity:.88;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.hjgrid.n1 .hj-desc,.hjgrid.n3 .hj:first-child .hj-desc{-webkit-line-clamp:2}
+.tape a{color:inherit;border-bottom:2px solid transparent;transition:border-color .15s}.tape a:hover,.tape a:focus-visible{border-color:currentColor}
+.tape:hover .tk,.tape:focus-within .tk{animation-play-state:paused}
+.proof{margin:44px 0 0}
+.pf{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));border:var(--bw) solid var(--line);border-radius:20px;background:var(--sf);box-shadow:var(--sh);overflow:hidden}
+.pf div{display:flex;align-items:baseline;gap:10px;padding:18px 22px;border-inline-start:2px dashed var(--soft)}.pf div:first-child{border-inline-start:0}
+.pf b{font-size:2.4rem;font-weight:900;line-height:1;box-shadow:inset 0 -.3em 0 var(--n)}.pf div:nth-child(2) b{box-shadow:inset 0 -.3em 0 var(--mint)}.pf div:nth-child(3) b{box-shadow:inset 0 -.3em 0 var(--v)}.pf div:nth-child(4) b{box-shadow:inset 0 -.3em 0 var(--b)}
+.pf span{font-weight:800;font-size:.95rem}
+.pf-note{margin:8px 4px 0;font-size:.82rem;color:var(--mut);font-weight:600}
+@media(max-width:760px){.pf{grid-template-columns:1fr 1fr}.pf div{flex-direction:column;gap:6px;border-inline-start:0;border-top:2px dashed var(--soft)}.pf div:nth-child(-n+2){border-top:0}.pf div:nth-child(even){border-inline-start:2px dashed var(--soft)}}
 @view-transition{navigation:auto}
 """
 
@@ -1964,7 +1979,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 5.2 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 5.3 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -2073,8 +2088,9 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <div class="hjobs rv in"><span class="seal" aria-hidden="true"><span><b><bdi dir="ltr">14–21</bdi></b>גילאי<br>נוער</span></span>
 {% if hero %}<div class="hj-head"><b>משרות פתוחות עכשיו</b><a href="/jobs">לכל המשרות <svg class="i"><use href="#i-chev"/></svg></a></div>
 <div class="hjgrid n{{ hero|length }}">{% for j in hero %}<a class="hj c{{ loop.index }}" href="/job/{{j.id}}">
-<span class="hj-top"><span class="hj-type">{{ j.jtype|tr }}</span>{% if j.verified %}<span class="hj-v"><svg class="i"><use href="#i-shield"/></svg> מעסיק מאומת</span>{% endif %}</span>
+<span class="hj-top"><span class="hj-ic" aria-hidden="true"><svg class="i"><use href="#i-{{ TICON.get(j.jtype, 'briefcase') }}"/></svg></span><span class="hj-type">{{ j.jtype|tr }}</span>{% if j.verified %}<span class="hj-v"><svg class="i"><use href="#i-shield"/></svg> מעסיק מאומת</span>{% endif %}</span>
 <b class="hj-t">{{j.title}}</b><span class="hj-biz">{{j.business}}</span>
+{% if j.description %}<span class="hj-desc">{{ j.description.split()|join(' ') }}</span>{% endif %}
 <span class="hj-pay"><b>{{ '%g'|format(j.wage) }} ₪</b> {{ {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') }}</span>
 <span class="hj-meta"><span><svg class="i"><use href="#i-pin"/></svg> {{j.city|tr}}</span><span>מגיל {{j.min_age}}</span><span><svg class="i"><use href="#i-clock"/></svg> <bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></span></span>
 <span class="hj-go">לצפייה במשרה <svg class="i"><use href="#i-chev"/></svg></span></a>{% endfor %}</div>
@@ -2082,7 +2098,8 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <p>כל משרה עוברת בדיקה לפני שהיא עולה לאתר, ולכן עדיין אין כאן משרות פתוחות. מעסיקים: פרסמו את המשרה הראשונה. בני נוער: הירשמו עכשיו, ותהיו מוכנים להגיש מועמדות.</p>
 <div class="cta"><a class="btn neon" href="{{ '/switch/employer' if me else '/register?role=employer' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}
 </div></section>
-<div class="tape" aria-hidden="true"><div class="tk">{% for k in range(2) %}{% for t in TYPES %}{% if t != OTHER %}<span>{{t|tr}}</span>{% endif %}{% endfor %}{% endfor %}</div></div>
+<nav class="tape" aria-label="סוגי עבודה"><div class="tk">{% for k in range(2) %}{% for t in TYPES %}{% if t != OTHER %}<span{% if k %} aria-hidden="true"{% endif %}><a href="{{ TYPE_URL[t] }}"{% if k %} tabindex="-1"{% endif %}>{{t|tr}}</a></span>{% endif %}{% endfor %}{% endfor %}</div></nav>
+{% if st.jobs or st.biz or st.users %}<section class="proof rv" aria-label="המספרים שלנו, בלי ניפוח"><div class="pf">{% if st.jobs %}<div><b>{{st.jobs}}</b><span>{{ 'משרה פתוחה באתר' if st.jobs == 1 else 'משרות פתוחות באתר' }}</span></div>{% endif %}{% if st.biz %}<div><b>{{st.biz}}</b><span>{{ 'עסק הצטרף' if st.biz == 1 else 'עסקים שהצטרפו' }}</span></div>{% endif %}{% if st.users %}<div><b>{{st.users}}</b><span>נרשמו לאתר</span></div>{% endif %}{% if st.filled %}<div><b>{{st.filled}}</b><span>משרות שאוישו</span></div>{% endif %}</div><p class="pf-note">נתונים אמיתיים מהאתר, שמתעדכנים לבד.</p></section>{% endif %}
 <form class="sbar rv" action="/jobs" role="search"><label class="fld"><svg class="i"><use href="#i-search"/></svg><input name="q" list="kw" placeholder="איזו עבודה מעניינת אותך?" aria-label="איזו עבודה מעניינת אותך?" autocomplete="off"></label>
 <label class="fld"><svg class="i"><use href="#i-pin"/></svg>{{ sel('city', CITIES, '', '', 'באיזה אזור?') }}</label><button class="btn lg">חיפוש משרות</button></form>
 {% if lang!='en' %}<datalist id="kw">{% for t in TYPES %}<option value="{{t}}">{% endfor %}<option value="דוג ווקר"><option value="בייביסיטר"><option value="מורה פרטי"></datalist>{% endif %}
@@ -2093,8 +2110,6 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <div class="tc"><span class="fi"><svg class="i"><use href="#i-clock"/></svg></span><h3>מידע ברור על השכר והתנאים</h3><p>בכל משרה כתובים מראש השכר, השעות, התדירות והגיל המינימלי. בלי הפתעות אחרי שמתחילים.</p></div>
 <div class="tc"><span class="fi"><svg class="i"><use href="#i-lock"/></svg></span><h3>שמירה על הפרטיות</h3><p>הטלפון והכתובת שלכם לא מוצגים באתר. מעסיק רואה את הפרופיל רק אחרי שהגשתם מועמדות.</p></div></div></section>
 
-{% if st.jobs or st.biz or st.users or st.filled %}<section class="numbers rv"><h2>המספרים שלנו, בלי ניפוח</h2><p class="lead">נתונים אמיתיים מהאתר, שמתעדכנים לבד.</p>
-<div class="kpis">{% if st.jobs %}<div class="kpi"><b>{{st.jobs}}</b>משרות פתוחות באתר</div>{% endif %}{% if st.biz %}<div class="kpi"><b>{{st.biz}}</b>עסקים שהצטרפו</div>{% endif %}{% if st.users %}<div class="kpi"><b>{{st.users}}</b>נרשמו לאתר</div>{% endif %}{% if st.filled %}<div class="kpi"><b>{{st.filled}}</b>משרות שאוישו</div>{% endif %}</div></section>{% endif %}
 
 <section class="biz rv" id="biz"><div><span class="sticker"><svg class="i"><use href="#i-briefcase"/></svg> למעסיקים</span><h2>מחפשים עובדים צעירים ואיכותיים?</h2>
 <p class="lead">{{BRAND}} מחברת את העסק שלכם לדור הבא של העובדים.</p>
@@ -2172,6 +2187,9 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+סוגי עבודה => Job types
+משרה פתוחה באתר => Open job on the site
+עסק הצטרף => Business joined
 משרות פתוחות עכשיו => Open jobs right now
 לכל המשרות => All jobs
 המשרות הראשונות בדרך => The first jobs are on their way
