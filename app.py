@@ -1768,7 +1768,7 @@ html,body{overflow-x:clip}.hz{position:relative;isolation:isolate}
 .hz::before{content:"";position:absolute;z-index:-1;inset:-30px -40px -10px;background:radial-gradient(460px 320px at 82% 18%,#FFC93C80,transparent 70%),radial-gradient(520px 360px at 12% 32%,#FF5C7A4d,transparent 70%),radial-gradient(420px 300px at 50% 100%,#4C8DFF3d,transparent 70%),radial-gradient(300px 220px at 95% 85%,#2ED3A04d,transparent 70%);filter:blur(8px);animation:mesh 14s ease-in-out infinite alternate;pointer-events:none}
 @keyframes mesh{to{transform:translate(24px,-14px) scale(1.06)}}
 .hz h1 .u::after{background:var(--v)}.hz mark{background:var(--n)}
-.sticker .i{color:var(--v)}.checks .i{color:var(--v)}.checks li{background:color-mix(in srgb,var(--sf) 70%,transparent)}
+.sticker .i{color:var(--v)}.pricec .sticker{background:#1A1530;color:#fff;border-color:#1A1530}.pricec .sticker .i{color:var(--n)}.checks .i{color:var(--v)}.checks li{background:color-mix(in srgb,var(--sf) 70%,transparent)}
 .bento{position:relative}
 .seal{position:absolute;z-index:3;inset-inline-start:-26px;top:-30px;width:104px;height:104px;border-radius:50%;background:var(--mint);color:#1A1530;border:var(--bw) solid #1A1530;box-shadow:4px 4px 0 #1A1530;display:grid;place-items:center;text-align:center;font-weight:900;line-height:1.05;font-size:.9rem;animation:seal 16s linear infinite}
 .seal b{display:block;font-size:1.45rem}@keyframes seal{to{rotate:360deg}}
