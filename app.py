@@ -441,6 +441,19 @@ def tr(s):
     if session.get("lang") != "en" or not isinstance(s, str): return s
     return EX.get(s) or en(s)
 
+@app.template_filter("ago")
+def ago_f(v):
+    """"היום", "אתמול", "לפני 3 ימים"... במקום תאריך גולמי."""
+    try: d = date.fromisoformat(str(v)[:10])
+    except ValueError: return str(v)[:10]
+    n = (date.today() - d).days
+    if n <= 0: return L("היום", "today")
+    if n == 1: return L("אתמול", "yesterday")
+    if n < 7: return L(f"לפני {n} ימים", f"{n} days ago")
+    if n < 14: return L("לפני שבוע", "a week ago")
+    if n < 31: return L(f"לפני {n // 7} שבועות", f"{n // 7} weeks ago")
+    return d.strftime("%d/%m/%Y")
+
 @app.template_filter("phone")
 def phone_f(p): return fmt_phone(p)
 
@@ -828,14 +841,34 @@ def search_jobs(a):
         order, op = "(CASE WHEN j.city=? THEN 0 ELSE 1 END), j.id DESC", [u["city"]]
     return q(sql + "ORDER BY " + order, p + op)
 
+FILTER_KEYS = ("q", "city", "jtype", "age", "wage", "hours", "dpw", "duration", "no_exp", "weekend")
+
+def jobs_ctx(a):
+    """מה שדף החיפוש צריך מעבר לתוצאות: הסינונים הפעילים (עם קישור להסרה של כל אחד), מסננים מהירים ושדות נסתרים."""
+    cur = {k: v for k, v in a.items() if v and k in FILTER_KEYS + ("city_other", "jtype_other", "sort")}
+    def url(d):
+        return "/jobs" + ("?" + urllib.parse.urlencode(d) if d else "")
+    def without(*ks): return url({k: v for k, v in cur.items() if k not in ks})
+    def toggle(k): return without(k) if cur.get(k) else url({**cur, k: "1"})
+    hours = {"morning": L("בוקר", "Morning"), "afternoon": L("צהריים", "Afternoon"), "evening": L("ערב", "Evening")}
+    lab = {"q": lambda v: f"“{v}”", "city": lambda v: cur.get("city_other") or tr(v), "jtype": lambda v: cur.get("jtype_other") or tr(v),
+           "age": lambda v: L(f"מתאים לגיל {v}", f"Fits age {v}"), "wage": lambda v: L(f"מ-{v} ₪ לשעה", f"From ₪{v}/hour"),
+           "hours": lambda v: hours.get(v, v), "dpw": lambda v: L(f"עד {v} ימים בשבוע", f"Up to {v} days a week"),
+           "duration": lambda v: tr(v), "no_exp": lambda v: L("מתאים למתחילים", "Good for beginners"), "weekend": lambda v: L('סופ"ש/חופשות', "Weekends/vacations")}
+    chips = [(lab[k](cur[k]), without(k, k + "_other")) for k in FILTER_KEYS if cur.get(k)]
+    quick = [(L("מתאים למתחילים", "Good for beginners"), "no_exp"), (L('סופ"ש וחופשות', "Weekends & vacations"), "weekend")]
+    return dict(chips=chips, clear=url({k: v for k, v in cur.items() if k == "sort"}),
+                quick=[(name, toggle(k), bool(cur.get(k))) for name, k in quick],
+                keep=[(k, v) for k, v in cur.items() if k != "q"], nadv=len([k for k in cur if k in FILTER_KEYS and k != "q"]))
+
 @app.route("/jobs")
 def jobs():
     a = request.args      # חיפוש עם סינון לא נכנס לגוגל (אינסוף צירופים של אותו תוכן); דפי העיר והתחום כן
-    return render_template("jobs", res=search_jobs(a), a=a, noindex=bool(a), canon=site() + "/jobs")
+    return render_template("jobs", res=search_jobs(a), a=a, noindex=bool(a), canon=site() + "/jobs", **jobs_ctx(a))
 
 def _landing(a, h1, intro):
     res = search_jobs(a)      # דף נחיתה ריק לא נכנס לגוגל, כדי שלא ייחשב "תוכן דל"
-    return render_template("jobs", res=res, a=a, h1=h1, intro=intro, title=h1, noindex=not res,
+    return render_template("jobs", res=res, a=a, h1=h1, intro=intro, title=h1, noindex=not res, **jobs_ctx(a),
                            desc=L(f"{h1}: {len(res)} משרות פתוחות עכשיו. {intro}", f"{h1}: {len(res)} open jobs right now. {intro}"))
 
 @app.route("/jobs/city/<slug>")
@@ -984,15 +1017,18 @@ def send_code(uid):
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
-        f = request.form; email = f["email"].strip().lower()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): flash("כתובת האימייל אינה תקינה.")
-        elif len(f["pw"]) < 8: flash("הסיסמה חייבת להכיל לפחות 8 תווים.")
-        elif not name_ok(f.get("name", "")): flash("השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).")
-        elif q("SELECT 1 FROM users WHERE email=?", (email,), True): flash("האימייל כבר רשום – נסו להתחבר.")
+        f = request.form; email = f["email"].strip().lower(); err = field = ""
+        if not name_ok(f.get("name", "")): err, field = "השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).", "name"
+        elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): err, field = "כתובת האימייל אינה תקינה.", "email"
+        elif len(f["pw"]) < 8: err, field = "הסיסמה חייבת להכיל לפחות 8 תווים.", "pw"
+        elif q("SELECT 1 FROM users WHERE email=?", (email,), True): err, field = "האימייל כבר רשום – נסו להתחבר.", "email"
         else:
             uid = ex("INSERT INTO users(email,pw,name) VALUES(?,?,?)", (email, generate_password_hash(f["pw"]), f["name"].strip()[:40]))
             if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]     # אחרי האימות נכנסים ישר למצב שבחרו
             send_code(uid); return redirect("/verify")
+        # השגיאה מוצגת ליד הטופס, ומה שהוקלד נשמר (חוץ מהסיסמה)
+        return render_template("auth", reg=True, role=f.get("role", ""), err=err, field=field, v_name=f.get("name", "")[:40], v_email=email[:120],
+                               exists=err.startswith("האימייל כבר רשום")), 400
     return render_template("auth", reg=True, role=request.values.get("role", ""))
 
 @app.route("/login", methods=["GET", "POST"])
@@ -1001,15 +1037,15 @@ def login():
     if nx.startswith("/") and not nx.startswith("//"): session["next"] = nx      # אחרי הכניסה חוזרים לדף שביקשו (למשל קישור מהמייל)
     if request.method == "POST":
         email = request.form["email"].strip().lower(); k = email + str(request.remote_addr)
-        if locked(k): flash("יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.")
+        if locked(k): return render_template("auth", reg=False, err="יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.", v_email=email[:120]), 429
         else:
             u = q("SELECT * FROM users WHERE email=?", (email,), True)
             if u and u["banned"] and check_password_hash(u["pw"], request.form["pw"]):
                 flash("החשבון הזה נחסם. לבירור פנו לתמיכה."); return render_template("auth", reg=False)
             if u and check_password_hash(u["pw"], request.form["pw"]):
                 FAILS.pop(k, None); send_code(u["id"]); return redirect("/verify")
-            failed(k); flash("אימייל או סיסמה שגויים.")
-    return render_template("auth", reg=False)
+            failed(k); return render_template("auth", reg=False, err="אימייל או סיסמה שגויים.", field="pw", v_email=email[:120]), 400
+    return render_template("auth", reg=False, v_email=request.args.get("email", "")[:120])
 
 @app.route("/verify", methods=["GET", "POST"])
 def verify():
@@ -1897,6 +1933,29 @@ footer{padding-bottom:34px}
 .gcta{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin:34px 0 10px;padding:20px 22px;border:var(--bw) solid #1A1530;border-radius:20px;background:var(--mint);color:#1A1530;box-shadow:5px 5px 0 #1A1530}
 .gcta b{font-size:1.2rem;font-weight:900}
 .gsrc a{border-bottom:2px solid var(--line);font-weight:700}
+/* 5.7: חיפוש מהיר, סינונים פעילים, מצב ריק, טפסי כניסה */
+.qbar{display:flex;align-items:center;gap:8px;background:var(--sf);border:var(--bw) solid var(--line);border-radius:18px;padding:6px 6px 6px 8px;padding-inline-start:16px;box-shadow:4px 4px 0 var(--line);margin:6px 0 14px}
+.qbar>.i{flex:none;width:1.3em;height:1.3em;color:var(--mut)}
+.qbar input[type=search]{flex:1;min-width:0;border:0;background:transparent;box-shadow:none;padding:10px 4px;font-size:1rem;outline:none}
+.qbar:focus-within{outline:3px solid var(--b);outline-offset:2px}
+.qbar .btn{flex:none}
+.qchips,.achips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.qc{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border:2px solid var(--line);border-radius:999px;background:var(--sf);font-weight:800;font-size:.88rem;min-height:40px}
+.qc:hover{background:var(--lv)}.qc.on{background:var(--mint);color:#1A1530;box-shadow:3px 3px 0 var(--line)}
+.qc .i{width:1em;height:1em}.qc.adv b{display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:999px;background:#1A1530;color:#fff;font-size:.78rem}
+.ac{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;background:var(--n);color:#1A1530;border:2px solid #1A1530;font-weight:800;font-size:.85rem}
+.ac span{font-size:1.1rem;line-height:1}.ac:hover{background:#fff}.ac.clr{background:transparent;color:inherit;border-color:var(--line);border-style:dashed}
+.nores{text-align:center;padding:36px 22px}.nores .fi{margin:0 auto 12px}.nores h2{margin:0 0 6px;font-size:1.3rem}.nores .btn{margin:14px 0 18px}.nores .chips{justify-content:center}
+.ferr{display:flex;gap:10px;align-items:flex-start;background:#FFE4E6;color:#7F1D1D;border:2px solid #7F1D1D;border-radius:14px;padding:10px 14px;margin:0 0 14px;font-weight:700}
+.ferr .i{flex:none;margin-top:3px}.ferr a{color:inherit}
+input[aria-invalid=true]{border-color:#DC2626!important;box-shadow:0 0 0 3px #FECACA!important}
+.pww{position:relative}.pww input{padding-inline-end:48px}
+.pwt{position:absolute;inset-inline-end:6px;top:50%;translate:0 -50%;width:38px;height:38px;display:grid;place-items:center;border:0;background:transparent;color:var(--mut);cursor:pointer;border-radius:10px}
+.pwt:hover,.pwt[aria-pressed=true]{color:var(--v);background:var(--lv)}
+@media(max-width:900px){.fl:not([open]){padding:0;border:0;box-shadow:none;background:none}.fl:not([open]) summary{display:none}}
+@media(max-width:760px){.qbar .btn{padding-inline:14px}}
+.links a{white-space:nowrap}
+@media(max-width:1080px){.links{display:none}.links.open{display:flex;flex-direction:column;position:absolute;top:100%;inset-inline:12px;background:var(--sf);border:var(--bw) solid var(--line);border-radius:14px;padding:10px;box-shadow:var(--sh)}.burger{display:grid}.logo{margin-inline-end:auto}}
 @view-transition{navigation:auto}
 """
 
@@ -1904,11 +1963,13 @@ footer{padding-bottom:34px}
 T = {}
 T["auth"] = """{% extends 'base' %}{% block c %}<div class="authw"><div class="card"><h1>{{ 'הרשמה' if reg else 'התחברות' }}</h1>
 <p class="mut sub">{{ 'חשבון אחד לחיפוש עבודה ולפרסום משרות.' if reg else 'אחרי הסיסמה נשלח קוד חד-פעמי לאימייל.' }}</p>
+{% if err %}<div class="ferr" role="alert"><svg class="i"><use href="#i-flag"/></svg> <span>{{ err|tr }}{% if exists %} <a href="/login?email={{ v_email|urlencode }}"><u>להתחברות</u></a>{% endif %}</span></div>{% endif %}
 <form class="f" method="post">{% if reg %}<fieldset class="roles"><legend>מה אתם מחפשים?</legend>
 <label class="role"><input type="radio" name="role" value="teen"{{ ' checked' if role != 'employer' }}><span><svg class="i"><use href="#i-search"/></svg><b>אני מחפש עבודה</b><small>מציאת משרות, שמירת מועדפים ומעקב אחר מועמדויות.</small></span></label>
 <label class="role"><input type="radio" name="role" value="employer"{{ ' checked' if role == 'employer' }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>אני מעסיק</b><small>פרסום משרות, קבלת מועמדויות וניהול עובדים.</small></span></label></fieldset>
-<div><label for="u-n">שם (או כינוי – לא חובה שם מלא)</label><input id="u-n" name="name" autocomplete="nickname" required minlength="2" maxlength="40" pattern="[A-Za-z\u0590-\u05FF][A-Za-z\u0590-\u05FF'׳\\- ]*[A-Za-z\u0590-\u05FF'׳.]" title="אותיות בלבד, 2–40 תווים"></div>{% endif %}
-<div><label for="u-e">אימייל</label><input id="u-e" type="email" name="email" dir="ltr" autocomplete="email" required></div><div><label for="u-p">סיסמה</label><input id="u-p" type="password" name="pw" autocomplete="{{ 'new-password' if reg else 'current-password' }}" required></div>
+<div><label for="u-n">שם (או כינוי – לא חובה שם מלא)</label><input id="u-n" name="name" value="{{ v_name or '' }}" autocomplete="nickname"{{ ' autofocus aria-invalid=true' if field == 'name' }} required minlength="2" maxlength="40" pattern="[A-Za-z\u0590-\u05FF][A-Za-z\u0590-\u05FF'׳\\- ]*[A-Za-z\u0590-\u05FF'׳.]" title="אותיות בלבד, 2–40 תווים"></div>{% endif %}
+<div><label for="u-e">אימייל</label><input id="u-e" type="email" name="email" value="{{ v_email or '' }}" dir="ltr" autocomplete="email" inputmode="email"{{ ' autofocus aria-invalid=true' if field == 'email' }} required></div>
+<div><label for="u-p">סיסמה</label><div class="pww"><input id="u-p" type="password" name="pw" autocomplete="{{ 'new-password' if reg else 'current-password' }}"{{ ' minlength=8 aria-describedby=pwh' if reg }}{{ ' autofocus aria-invalid=true' if field == 'pw' }} required><button type="button" class="pwt" aria-label="הצגת הסיסמה" onclick="const i=this.previousElementSibling,s=i.type=='password';i.type=s?'text':'password';this.setAttribute('aria-pressed',s)"><svg class="i"><use href="#i-eye"/></svg></button></div>{% if reg %}<small class="mut" id="pwh">לפחות 8 תווים</small>{% endif %}</div>
 <button class="btn lg">{{ 'יצירת חשבון' if reg else 'כניסה' }}</button></form>
 <p class="mut">{% if reg %}יש כבר חשבון? <a href="/login"><u>התחברות</u></a>{% else %}חדשים כאן? <a href="/register"><u>הרשמה</u></a> · <a href="/forgot"><u>שכחתי סיסמה</u></a>{% endif %}</p></div>
 <aside class="authside"><b>{{ 'למה להצטרף?' if reg else 'טוב לראות אותך שוב' }}</b><ul>
@@ -2123,7 +2184,8 @@ onError(e){pmsg((e&&e.message&&e.message.length<160&&/[\u0590-\u05FFa-z]/i.test(
 T["verify"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1> אימות כניסה</h1>
 <p class="mut">שלחנו קוד בן 6 ספרות לאימייל <b dir="ltr">{{email}}</b></p>
 {% if dev %}<div class="flash">מצב פיתוח: שירות האימייל לא הוגדר, הקוד מודפס בלוג השרת.</div>{% endif %}
-<form class="f" method="post"><input name="code" class="otp" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" autofocus required><button class="btn">אישור</button></form>
+<form class="f" method="post"><input name="code" class="otp" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" aria-label="קוד אימות" autofocus required oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,6);if(this.value.length==6&&!this.dataset.s){this.dataset.s=1;this.form.requestSubmit()}"><button class="btn">אישור</button></form>
+<p class="mut sm">הקוד לא הגיע? בדקו גם בתיקיית הספאם או "קידומי מכירות". אפשר לבקש קוד חדש אחרי 30 שניות.</p>
 <form method="post" action="/resend" style="margin-top:10px"><button class="btn ghost sm">שליחת קוד חדש</button></form></div>{% endblock %}"""
 
 T["qr"] = """{% extends 'base' %}{% block c %}<div class="card narrow qr"><h1> ברקוד לשיתוף</h1>
@@ -2140,7 +2202,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <link rel="icon" type="image/png" sizes="256x256" href="/logo.png?v=2"><link rel="apple-touch-icon" href="/logo.png"><meta property="og:image" content="{{ root }}/logo.png"><title>{{ title|tr }}</title>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><style>{{CSS|safe}}</style>
 <script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th');if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body><a class="skip" href="#mn">דלג לתוכן</a>
-<svg width="0" height="0" style="position:absolute"><defs><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
+<svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
 <div id="ld"><span class="mark ld-m"><svg class="i"><use href="#i-bolt"/></svg></span></div>
 <header class="nav" id="nv"><a class="logo" href="/"><span class="mark"><svg class="i"><use href="#i-bolt"/></svg></span>{{BRAND}}</a>
 <nav class="links" id="lk"><a href="/jobs">חיפוש עבודה</a><a href="/#how">איך זה עובד?</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/faq">שאלות נפוצות</a></nav>
@@ -2158,7 +2220,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 5.6 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 5.7 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -2179,11 +2241,14 @@ T["card"] = """<article class="job"><a class="stretch" href="/job/{{j.id}}" aria
 <div class="wage">{{ '%g'|format(j.wage) }} <small>₪ {{ {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') }}</small></div>
 <div class="meta"><span><svg class="i"><use href="#i-pin"/></svg> {{j.city|tr}}</span><span><svg class="i"><use href="#i-clock"/></svg> {{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</span><span>מגיל {{j.min_age}}</span></div>
 <div><span class="tag">{{j.duration|tr}}</span>{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if j.weekend %}<span class="tag p">סופי שבוע</span>{% endif %}{% if me and me.city and me.city==j.city %}<span class="tag">קרוב אליך</span>{% endif %}{% if not j.verified %}{% if j.ai_ok %}<span class="tag">נבדק אוטומטית</span>{% else %}<span class="tag o">לא מאומת</span>{% endif %}{% endif %}</div>
-<div class="foot"><small class="mut">פורסם {{ (j.created|string)[:10] }}{% if j.cnt %} · <span class="stars">★</span> {{ '%.1f'|format(j.avg) }}{% endif %}</small><span class="go">לצפייה במשרה</span></div></article>"""
+<div class="foot"><small class="mut">פורסם {{ j.created|ago }}{% if j.cnt %} · <span class="stars">★</span> {{ '%.1f'|format(j.avg) }}{% endif %}</small><span class="go">לצפייה במשרה</span></div></article>"""
 
 T["jobs"] = """{% extends 'base' %}{% block c %}<h1 style="font-size:2rem">{{ h1 or 'חיפוש משרות' }}</h1>{% if intro %}<p class="lead" style="margin-bottom:18px">{{ intro }}</p>{% endif %}
-<div class="lay"><details class="card fl" id="fl" open><summary>סינון</summary><form class="f" id="ff" method="get" action="/jobs">
-<div><label>חיפוש חופשי</label><input name="q" value="{{a.q or ''}}"></div>
+<form class="qbar" method="get" action="/jobs" role="search"><svg class="i"><use href="#i-search"/></svg><input type="search" name="q" value="{{a.q or ''}}" placeholder="מה בא לכם? בייביסיטר, מלצרות, שם של עסק..." aria-label="חיפוש משרות">{% for k, v in keep %}<input type="hidden" name="{{k}}" value="{{v}}">{% endfor %}<button class="btn">חיפוש</button></form>
+<div class="qchips">{% for name, href, on in quick %}<a class="qc{{ ' on' if on }}" href="{{href}}" aria-pressed="{{ 'true' if on else 'false' }}">{% if on %}<svg class="i"><use href="#i-check"/></svg> {% endif %}{{name}}</a>{% endfor %}<a class="qc adv" href="#fl" onclick="document.getElementById('fl').open=true">סינון מתקדם{% if nadv %} <b>{{nadv}}</b>{% endif %}</a></div>
+{% if chips %}<div class="achips" aria-label="סינונים פעילים">{% for name, href in chips %}<a class="ac" href="{{href}}" aria-label="הסרת הסינון {{name}}">{{name}} <span aria-hidden="true">×</span></a>{% endfor %}{% if chips|length > 1 %}<a class="ac clr" href="{{clear}}">ניקוי הכל</a>{% endif %}</div>{% endif %}
+<div class="lay"><details class="card fl" id="fl" open><summary>סינון מתקדם</summary><form class="f" id="ff" method="get" action="/jobs">
+{% if a.q %}<input type="hidden" name="q" value="{{a.q}}">{% endif %}
 <div><label>עיר</label>{{ sel('city', CITIES, a.city, a.city_other, 'הכל') }}</div>
 <div><label>הגיל שלי</label><input type="number" min="14" max="21" name="age" value="{{a.age or ''}}"></div>
 <div><label>סוג עבודה</label>{{ sel('jtype', TYPES, a.jtype, a.jtype_other, 'הכל') }}</div>
@@ -2195,7 +2260,10 @@ T["jobs"] = """{% extends 'base' %}{% block c %}<h1 style="font-size:2rem">{{ h1
 <button class="btn">סינון</button><a class="btn ghost" href="/jobs">נקה</a></form></details>
 <section><div class="row" style="margin-bottom:14px"><b>{{res|length}} משרות נמצאו</b>
 <select name="sort" form="ff" style="width:auto" onchange="this.form.submit()"><option value="new">החדשות ביותר</option><option value="pay" {{'selected' if a.sort=='pay'}}>השכר הגבוה ביותר</option><option value="near" {{'selected' if a.sort=='near'}}>הקרובות אליי</option><option value="rel" {{'selected' if a.sort=='rel'}}>הרלוונטיות ביותר</option></select></div>
-{% if res %}<div class="grid">{% for j in res %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty">לא נמצאו משרות לפי הסינון. נסו להרחיב את החיפוש.</div>{% endif %}</section></div>{% endblock %}"""
+{% if res %}<div class="grid">{% for j in res %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty nores"><span class="fi"><svg class="i"><use href="#i-search"/></svg></span>
+{% if chips %}<h2>לא מצאנו משרות שמתאימות לכל הסינונים</h2><p class="mut">נסו להסיר סינון אחד או שניים, או לחפש במילים אחרות.</p><a class="btn" href="{{clear}}">הצגת כל המשרות</a>
+{% else %}<h2>עדיין אין כאן משרות</h2><p class="mut">משרות חדשות עולות כל הזמן. בינתיים אפשר לעבור על המדריכים, ולחזור לבדוק בקרוב.</p><a class="btn" href="/guides">למדריכים לבני נוער</a>{% endif %}
+<div class="chips">{% for t in TYPES[:6] %}<a href="{{ TYPE_URL[t] }}">{{ t|tr }}</a>{% endfor %}</div></div>{% endif %}</section></div>{% endblock %}"""
 
 T["job"] = """{% extends 'base' %}{% block c %}
 {% if celebrate %}<div class="ok-ov" onclick="this.remove()"><div class="ok-card"><svg class="ck" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 8 8 14-16"/></svg><h2 style="margin:12px 0 6px">המועמדות שלך נשלחה!</h2><p class="mut">עכשיו מחכים לתשובה.</p><button class="btn">מעולה</button></div></div>{% endif %}
@@ -2383,6 +2451,24 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+סינון מתקדם => Advanced filters
+חיפוש => Search
+מה בא לכם? בייביסיטר, מלצרות, שם של עסק... => What are you looking for? Babysitting, waiting tables, a business name...
+חיפוש משרות => Search jobs
+סינונים פעילים => Active filters
+הסרת הסינון => Remove filter
+ניקוי הכל => Clear all
+לא מצאנו משרות שמתאימות לכל הסינונים => No jobs match all your filters
+נסו להסיר סינון אחד או שניים, או לחפש במילים אחרות. => Try removing a filter or two, or search with different words.
+הצגת כל המשרות => Show all jobs
+עדיין אין כאן משרות => No jobs here yet
+משרות חדשות עולות כל הזמן. בינתיים אפשר לעבור על המדריכים, ולחזור לבדוק בקרוב. => New jobs go up all the time. Meanwhile, check out the guides and come back soon.
+למדריכים לבני נוער => Guides for teens
+להתחברות => Log in
+הצגת הסיסמה => Show password
+לפחות 8 תווים => At least 8 characters
+קוד אימות => Verification code
+הקוד לא הגיע? בדקו גם בתיקיית הספאם או "קידומי מכירות". אפשר לבקש קוד חדש אחרי 30 שניות. => Didn't get the code? Check your spam or Promotions folder too. You can request a new code after 30 seconds.
 מדריכים => Guides
 שכר מינימום לנוער => Youth minimum wage
 למדריך המלא => Full guide
