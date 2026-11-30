@@ -2173,6 +2173,21 @@ body{min-width:0}.xh>*{min-width:0}      /* html מוגדר כ-grid, ולכן ב
 @media(max-width:760px){.xpaths,.xj{grid-template-columns:minmax(0,1fr)}.xh h1{font-size:clamp(2.3rem,10vw,3rem)}.xh .xsb{flex-wrap:wrap}.xh .xsb .fld{flex:1 1 100%}.xh .xsb .btn{flex:1 1 100%}.jc{padding:28px 22px}.xs{margin-top:72px}
 .xph{width:42%}.xph .scr{font-size:2.05cqw}.xb{width:80%}.masc{width:42%;top:-30%;inset-inline-end:28%}.mbub{font-size:2.6cqw;max-width:36cqw}.xt{font-size:2.3cqw;inset-inline-end:26%;top:50%}.xt small{font-size:1.9cqw}.xg{font-size:2.3cqw}}
 @media(max-width:560px){.fx{grid-template-columns:minmax(0,1fr)}.fxc{padding:28px 24px}.fxc .bar{top:30px}.fxc:hover .bar{top:25px}}
+/* 6.1: מסך מלא במחשב – ה-Hero ברוחב המסך ובגובה המסך, ותוכן רחב יותר במסכים גדולים */
+.xh{width:100vw;margin-inline:calc(50% - 50vw);padding-inline:max(20px,calc((100vw - 1500px)/2));margin-top:-24px}
+.xh::after{inset:-60px 0 auto}
+.xh+.tape{margin-inline:calc(50% - 50vw - 40px);margin-top:8px}
+@media(min-width:1001px){
+.xh{grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:clamp(32px,4vw,80px);min-height:calc(100vh - 78px);min-height:calc(100svh - 78px);padding-block:clamp(40px,6vh,100px) clamp(40px,6vh,90px)}
+.xh h1{font-size:clamp(3rem,3.5vw,5.4rem)}
+.xh .lead{font-size:clamp(1.1rem,1.05vw,1.35rem);max-width:600px}
+.xpaths,.xh .xsb{max-width:640px}
+.xp{min-height:76px;padding:14px 18px}.xp b{font-size:clamp(1rem,1vw,1.18rem)}
+.xkick{font-size:clamp(.88rem,.8vw,1rem)}
+.xchk{font-size:clamp(.88rem,.8vw,1rem)}
+.xv{margin-top:27%}}
+@media(min-width:1500px){main{max-width:1400px}.xs{margin-top:120px}.fxc{padding:44px 34px 40px}.fxc h3{font-size:1.18rem}.fxc p{font-size:1rem}.jc{padding:44px 42px}}
+@media(min-width:1900px){main{max-width:1560px}}
 @view-transition{navigation:auto}
 """
 
@@ -2437,7 +2452,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 6.0 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 6.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
