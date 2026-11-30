@@ -89,6 +89,8 @@ CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, user_id INTEGER, ord
   status TEXT, payer TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, job_id INTEGER, user_id INTEGER, reason TEXT,
   created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, user_id INTEGER, city TEXT, jtype TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS alert_log(job_id INTEGER PRIMARY KEY, sent INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
 """
 SCHEMA_PG = (SCHEMA.replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
              .replace("TEXT DEFAULT CURRENT_TIMESTAMP", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
@@ -102,7 +104,8 @@ INDEXES = ["CREATE INDEX IF NOT EXISTS ix_jobs_live ON jobs(approved, active, id
            "CREATE INDEX IF NOT EXISTS ix_ratings_job ON ratings(job_id)",
            "CREATE INDEX IF NOT EXISTS ix_reports_job ON reports(job_id)",
            "CREATE INDEX IF NOT EXISTS ix_favs_job ON favs(job_id)",
-           "CREATE INDEX IF NOT EXISTS ix_payments_user ON payments(user_id)"]
+           "CREATE INDEX IF NOT EXISTS ix_payments_user ON payments(user_id)",
+           "CREATE INDEX IF NOT EXISTS ix_alerts_user ON alerts(user_id)"]
 
 def init_db():
     if PG:
@@ -180,6 +183,28 @@ def pick(f, name, options):
         o = " ".join(f.get(name + "_other", "").split())[:30]
         return o if o and not junk(o, 2) else OTHER
     return v if v in options else OTHER
+
+# תבניות מוכנות לטופס פרסום משרה: ממלאות את הטופס בלחיצה, והמעסיק משנה מה שצריך. השכר מעל שכר המינימום לגיל.
+JOB_TPL = {
+ "babysit": dict(label="בייביסיטר", title="בייביסיטר לילדים אחר הצהריים", jtype=TYPES[0], min_age=15, start_h=16, end_h=19, days=["א", "ג", "ה"], dpw=3, wage=40, no_exp=1,
+                 description="שמירה על ילדים אחרי הגן ובית הספר: משחקים, הכנת ארוחת ערב פשוטה ועזרה קלה בשיעורי בית. אנחנו משפחה נעימה ומחפשים מישהו או מישהי אחראיים וסבלניים.",
+                 requirements="אחריות, סבלנות ואהבה לילדים. ניסיון קודם הוא יתרון."),
+ "dog": dict(label="דוג ווקר", title="דוג ווקר לטיולים אחר הצהריים", jtype=TYPES[1], min_age=15, start_h=16, end_h=18, days=["א", "ב", "ג", "ד", "ה"], dpw=5, wage=40, no_exp=1,
+             description="הוצאת כלב רגוע ונחמד לטיול של שעה בשכונה, כולל מים ואיסוף. מתאים למי שאוהב חיות ורוצה לעבוד קרוב לבית.",
+             requirements="אהבה לחיות ואחריות. לא צריך ניסיון."),
+ "waiter": dict(label="מלצרות", title="מלצר/ית בבית קפה", jtype=TYPES[5], min_age=16, start_h=17, end_h=21, days=["ג", "ה"], dpw=2, wage=38, no_exp=1,
+                description="הגשה ללקוחות, פינוי שולחנות ועזרה לצוות בבית קפה שכונתי. צוות צעיר ונעים, וכולם מתחילים עם חפיפה.",
+                requirements="שירותיות, חיוך ונכונות ללמוד."),
+ "shop": dict(label="עבודה בחנות", title="עובד/ת בחנות", jtype=TYPES[4], min_age=16, start_h=16, end_h=20, days=["ב", "ד"], dpw=2, wage=36, no_exp=1,
+              description="סידור מדפים, עזרה ללקוחות ומילוי מלאי. עבודה מגוונת עם צוות נחמד.",
+              requirements="אחריות ושירותיות. ניסיון קודם הוא יתרון."),
+ "tutor": dict(label="שיעורים פרטיים", title="שיעורים פרטיים במתמטיקה ליסודי", jtype=TYPES[2], min_age=16, start_h=17, end_h=19, days=["ב", "ד"], dpw=2, wage=60, no_exp=0,
+               description="שיעור פרטי לתלמיד/ה בבית הספר היסודי, כולל עזרה בשיעורי בית והכנה למבחנים.",
+               requirements="הבנה טובה במתמטיקה וסבלנות. ניסיון בהדרכה הוא יתרון."),
+ "camp": dict(label="מדריך/ה בקייטנה", title="מדריך/ה בקייטנת קיץ", jtype=TYPES[3], min_age=16, start_h=8, end_h=14, days=["א", "ב", "ג", "ד", "ה"], dpw=5, wage=40, no_exp=1,
+              description="הדרכת ילדים בגילאי 6–9 בקייטנה: משחקים, יצירה ופעילות בחוץ, יחד עם צוות מדריכים.",
+              requirements="אנרגיות, אחריות ואהבה לילדים."),
+}
 
 def sel(name, options, cur="", other="", first=None):
     """רשימה נפתחת שבה "אחר" פותח שדה טקסט חופשי. מחזיר HTML מוכן לתבנית."""
@@ -407,7 +432,7 @@ SEO = {"home": ("עבודה לנוער – משרות לבני נוער ליד �
        "guides": ("מדריכים לבני נוער: שכר, שעות וזכויות בעבודה", "שכר מינימום לנוער, מאיזה גיל מותר לעבוד, כמה שעות מותר ועבודה בחופש הגדול: מדריכים קצרים לפי חוק עבודת הנוער.")}
 PAGE_T = {"verify": "אימות כניסה", "forgot": "איפוס סיסמה", "reset": "סיסמה חדשה", "account": "הגדרות חשבון", "choose": "בחירת סוג חשבון",
           "me": "האזור האישי", "emp": "אזור העסק", "jobform": "פרסום משרה", "applicants": "מועמדים", "admin": "לוח הניהול", "admin_job": "בדיקת משרה",
-          "qr": "ברקוד לשיתוף", "ui": "שפה עיצובית", "err": "שגיאה"}
+          "qr": "ברקוד לשיתוף", "ui": "שפה עיצובית", "err": "שגיאה", "a11y": "הצהרת נגישות"}
 LEGAL_T = {"terms": "תנאי שימוש", "privacy": "מדיניות פרטיות", "support": "תמיכה ויצירת קשר"}
 PRIVATE = {"/me", "/employer", "/choose", "/verify", "/account", "/admin", "/qr", "/login", "/register", "/forgot"}   # דפים שלא אמורים להופיע בגוגל
 # דפי נחיתה: כתובת נקייה לכל עיר ולכל תחום, למשל /jobs/city/תל-אביב-יפו
@@ -688,6 +713,7 @@ def art(key, cls="art"):
     s = ART.get(key)
     return Markup(s.replace("<svg ", f'<svg class="{cls}" ', 1)) if s else ""
 app.jinja_env.globals["art"] = art
+app.jinja_env.globals["JOB_TPL"] = JOB_TPL
 
 @app.route("/admin/ui")
 @need_admin
@@ -707,7 +733,7 @@ def sitemap():
     """מפת אתר לגוגל: דפים קבועים, דפי עיר ותחום שיש בהם משרות, וכל משרה פעילה."""
     live = "FROM jobs WHERE active=1 AND approved=1"
     urls = [("/", ""), ("/jobs", ""), ("/employers", ""), ("/faq", ""), ("/guides", "")] + [("/guides/" + s, "2026-11-28") for s in GUIDES]
-    urls += [("/terms", ""), ("/privacy", ""), ("/support", "")]
+    urls += [("/terms", ""), ("/privacy", ""), ("/support", ""), ("/accessibility", "")]
     urls += [(CITY_URL[r["city"]], "") for r in q("SELECT DISTINCT city " + live) if r["city"] in CITY_URL]
     urls += [(TYPE_URL[r["jtype"]], "") for r in q("SELECT DISTINCT jtype " + live) if r["jtype"] in TYPE_URL]
     urls += [("/job/%d" % r["id"], str(r["created"])[:10]) for r in q("SELECT id, created " + live + " ORDER BY id DESC LIMIT 5000")]
@@ -724,6 +750,12 @@ def health():
 
 for _n in ("faq", "employers"):
     app.add_url_rule("/" + _n, _n, (lambda n: lambda: render_template(n))(_n))
+@app.route("/accessibility")
+def accessibility():
+    return render_template("a11y", title=L("הצהרת נגישות", "Accessibility statement"),
+                           desc=L("הצהרת הנגישות של TeenJobs: ההתאמות שבוצעו באתר, ואיך לפנות אלינו אם נתקלתם בבעיית נגישות.",
+                                  "TeenJobs accessibility statement: the adjustments made on the site, and how to contact us about an accessibility issue."))
+
 for _n in ("terms", "privacy", "support"):
     app.add_url_rule("/" + _n, _n, (lambda n: lambda: render_template("legal", page=n))(_n))
 
@@ -774,6 +806,7 @@ def _ai_job(jid):
     publish = v == "approve" and risk <= 30 and AI_AUTO_APPROVE and bool(j["verified"])
     ex("UPDATE jobs SET ai_verdict=?, ai_note=?, approved=? WHERE id=?",
        (v, f"{risk}/100 · {note}", -1 if v == "reject" else (1 if publish else 0), jid))
+    if publish: job_live(jid)
     if v == "reject":
         flash("הבדיקה האוטומטית זיהתה בעיה במשרה: " + note)
         em = q("SELECT email FROM users WHERE id=?", (j["employer_id"],), True)
@@ -1257,7 +1290,7 @@ def me_page():
             if heb in (a["days"] or "").replace(" ", "").split(","):
                 shifts.append({"d": day, "heb": heb, "a": a})
     counts = {st: sum(1 for a in aps if a["status"] == st) for st in STATUSES}
-    return render_template("me", favs=favs, aps=aps, pct=pct, missing=missing, rec=rec, earn=earn, total=total, top=top,
+    return render_template("me", alerts=q("SELECT * FROM alerts WHERE user_id=? ORDER BY id", (uid,)), favs=favs, aps=aps, pct=pct, missing=missing, rec=rec, earn=earn, total=total, top=top,
                            shifts=shifts[:5], counts=counts, u=u)
 
 @app.route("/fav/<int:jid>", methods=["POST"])
@@ -1287,6 +1320,60 @@ def apply(jid):
         if em: mail_async(em["email"], f"{BRAND} – מועמדות חדשה למשרה: {j['title']}",
                           f"שלום,\nהתקבלה מועמדות חדשה למשרה \"{j['title']}\".\nלצפייה במועמדים: {site()}/employer/job/{jid}/applicants")
     return redirect(f"/job/{jid}")
+
+
+# ===================== התראות על משרות חדשות =====================
+# בני נוער בוחרים עיר ו/או תחום, ומקבלים מייל כשמשרה מתאימה עולה לאתר. ריק = הכול. עד 5 התראות למשתמש.
+ALERT_MAX = 5
+def _alert_ser(): return URLSafeTimedSerializer(app.secret_key, salt="alerts-off")
+def alert_ok_city(c): return c if c in CITY_URL else ""
+def alert_ok_type(t): return t if t in TYPE_URL else ""
+
+def job_live(jid):
+    """נקרא כשמשרה עולה לאוויר. שולח מייל לכל מי שההתראה שלו מתאימה, פעם אחת בלבד לכל משרה."""
+    try:
+        if q("SELECT 1 FROM alert_log WHERE job_id=?", (jid,), True): return
+        j = q(JOB_SQL + "AND j.id=?", (jid,), True)
+        if not j: return
+        rows = q("""SELECT DISTINCT u.id, u.email, u.name FROM alerts a JOIN users u ON u.id=a.user_id
+                    WHERE (a.city='' OR a.city=?) AND (a.jtype='' OR a.jtype=?) AND (u.age IS NULL OR u.age>=?)
+                    AND COALESCE(u.banned,0)=0 AND u.id<>? LIMIT 250""", (j["city"], j["jtype"], j["min_age"], j["employer_id"]))
+        ex("INSERT INTO alert_log(job_id, sent) VALUES(?,?)", (jid, len(rows)))
+        if not rows: return
+        base, per = site(), {"month": "לחודש", "job": "לעבודה"}.get(j["wage_period"], "לשעה")
+        msgs = [(r["email"], f"{BRAND} – משרה חדשה שמתאימה לך: {j['title']}",
+                 f"היי {r['name'] or ''},\nעלתה משרה חדשה שמתאימה להתראה שלך:\n\n{j['title']} · {j['business']}\n"
+                 f"{j['city']} · {j['wage']:g} ₪ {per} · {j['start_h']:02d}:00–{j['end_h']:02d}:00 · מגיל {j['min_age']}\n\n"
+                 f"לפרטים ולהגשת מועמדות: {base}/job/{jid}\n\nלא רוצים יותר התראות? לביטול בלחיצה: {base}/alerts/off/{_alert_ser().dumps(r['id'])}")
+                for r in rows]
+        threading.Thread(target=lambda: [send_mail(*m) for m in msgs], daemon=True).start()
+    except Exception as err:
+        print("⚠ שליחת התראות נכשלה:", err)
+
+@app.route("/alerts", methods=["POST"])
+@need("teen")
+def alert_add():
+    uid = session["uid"]; city = alert_ok_city(request.form.get("city", "")); jt = alert_ok_type(request.form.get("jtype", ""))
+    back = request.form.get("back", "")
+    back = back if back.startswith("/") and not back.startswith("//") else "/me#alerts"
+    if q("SELECT 1 FROM alerts WHERE user_id=? AND city=? AND jtype=?", (uid, city, jt), True): flash("ההתראה הזו כבר פעילה אצלך.")
+    elif q("SELECT COUNT(*) c FROM alerts WHERE user_id=?", (uid,), True)["c"] >= ALERT_MAX: flash("אפשר עד 5 התראות. מחקו אחת באזור האישי כדי להוסיף חדשה.")
+    else:
+        ex("INSERT INTO alerts(user_id, city, jtype) VALUES(?,?,?)", (uid, city, jt))
+        flash("ההתראה נשמרה! נשלח לך מייל כשתעלה משרה מתאימה.")
+    return redirect(back)
+
+@app.route("/alerts/<int:aid>/del", methods=["POST"])
+@need("teen")
+def alert_del(aid):
+    ex("DELETE FROM alerts WHERE id=? AND user_id=?", (aid, session["uid"])); flash("ההתראה נמחקה."); return redirect("/me#alerts")
+
+@app.route("/alerts/off/<tok>")
+def alert_off(tok):
+    """ביטול כל ההתראות מהקישור במייל, בלי להתחבר."""
+    try: uid = int(_alert_ser().loads(tok))
+    except (BadData, ValueError, TypeError): flash("הקישור לביטול אינו תקין. אפשר לבטל התראות באזור האישי."); return redirect("/")
+    ex("DELETE FROM alerts WHERE user_id=?", (uid,)); flash("ההתראות בוטלו. אפשר להפעיל אותן שוב באזור האישי."); return redirect("/")
 
 @app.route("/rate/<int:jid>", methods=["POST"])
 @need()
@@ -1614,7 +1701,7 @@ def admin_action(f):
         ex("DELETE FROM free_passes WHERE email=?", (f.get("email", "").strip().lower(),)); flash("הכניסה החינמית בוטלה (עסק שכבר נרשם נשאר פטור; אפשר לסמן אותו כלא שילם)."); return True
     if not n: return False
     if act == "approve":                   # אישור משרה (ומנקה דיווחים ישנים כדי שלא תרד שוב מיד)
-        ex("UPDATE jobs SET approved=1, active=1 WHERE id=?", (n,)); ex("DELETE FROM reports WHERE job_id=?", (n,)); notify_decision(n, True)
+        ex("UPDATE jobs SET approved=1, active=1 WHERE id=?", (n,)); ex("DELETE FROM reports WHERE job_id=?", (n,)); notify_decision(n, True); job_live(n)
         if f.get("verify_emp"):
             ex("UPDATE employers SET verified=1 WHERE user_id=(SELECT employer_id FROM jobs WHERE id=?)", (n,))
         flash("המשרה אושרה ופורסמה.")
@@ -1642,6 +1729,27 @@ def admin_action(f):
     else: return False
     return True
 
+def admin_growth(days=14):
+    """נתונים אמיתיים מהמסד, בלי כלים חיצוניים: משרות ומועמדויות לפי יום, והמשפך מהרשמה ועד גיוס."""
+    today = date.today(); keys = [(today - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+    def per_day(sql):
+        c = dict.fromkeys(keys, 0)
+        for r in q(sql):
+            k = str(r["created"])[:10]
+            if k in c: c[k] += 1
+        return [c[k] for k in keys]
+    jobs = per_day("SELECT created FROM jobs ORDER BY id DESC LIMIT 3000")
+    apps = per_day("SELECT created FROM apps ORDER BY id DESC LIMIT 5000")
+    one = lambda s, a=(): q(s, a, True)["c"]
+    funnel = [("נרשמו לאתר", one("SELECT COUNT(*) c FROM users")),
+              ("בני נוער עם פרופיל (גיל)", one("SELECT COUNT(*) c FROM users WHERE age IS NOT NULL")),
+              ("הגישו מועמדות", one("SELECT COUNT(DISTINCT user_id) c FROM apps")),
+              ("התקבלו לעבודה", one("SELECT COUNT(DISTINCT user_id) c FROM apps WHERE status=?", (STATUSES[3],)))]
+    extra = dict(alerts=one("SELECT COUNT(*) c FROM alerts"), alert_users=one("SELECT COUNT(DISTINCT user_id) c FROM alerts"),
+                 apps_total=one("SELECT COUNT(*) c FROM apps"), jobs_total=one("SELECT COUNT(*) c FROM jobs"))
+    top = max(jobs + apps + [1])
+    return dict(days=[k[8:10] + "/" + k[5:7] for k in keys], jobs=jobs, apps=apps, top=top, funnel=funnel, f0=max(funnel[0][1], 1), **extra)
+
 @app.route("/admin", methods=["GET", "POST"])
 def admin():
     if request.method == "POST" and request.form.get("code"):
@@ -1663,7 +1771,7 @@ def admin():
                  reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"],
                  users=q("SELECT COUNT(*) c FROM users", one=True)["c"],
                  emps=q("SELECT COUNT(*) c FROM employers", one=True)["c"])
-    return render_template("admin", ok=True, ai=AI_ON, stats=stats, qs=qs, live=live,
+    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(), qs=qs, live=live,
                            emps=q("SELECT e.*, u.email, u.banned FROM employers e JOIN users u ON u.id=e.user_id ORDER BY e.verified, e.user_id DESC"),
                            pend=q("SELECT j.id,j.title,j.city,j.description,j.min_age,j.ai_verdict,j.ai_note,e.business,e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.approved=0 ORDER BY j.id DESC"),
                            reps=q("""SELECT j.id job_id, j.title, j.approved, COUNT(*) n, MAX(r.reason) reason FROM reports r JOIN jobs j ON j.id=r.job_id
@@ -2200,6 +2308,25 @@ body{min-width:0}.xh>*{min-width:0}      /* html מוגדר כ-grid, ולכן ב
 .authside .i{color:var(--n)}
 .authw>.card{border:1px solid var(--soft);border-radius:28px;box-shadow:0 30px 60px -44px rgba(43,26,18,.6)}
 @media(max-width:760px){.authside,[data-theme=dark] .authside{position:static;padding:22px}.authside .as-m{width:150px}.authside b{font-size:1.25rem}}
+/* 6.3: וואטסאפ, תבניות, התראות, סטטיסטיקה */
+.wa{color:#1E7A46}.wa:hover{background:#DDF3E4;color:#14532D}
+.tpl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 16px;padding:14px 16px;background:var(--sf);border:1px solid var(--soft);border-radius:18px}
+.tpl>b{display:flex;align-items:center;gap:6px;margin-inline-end:4px}.tpl .i{color:var(--v)}.tpl small{flex-basis:100%}.tpl .qc{cursor:pointer;font:inherit;font-weight:800;font-size:.88rem}
+.alertb{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 16px;padding:12px 14px;background:var(--sf);border:1px solid var(--soft);border-radius:18px;box-shadow:0 14px 30px -24px rgba(43,26,18,.5)}
+.ab-i{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--n);color:var(--on)}
+.ab-t{flex:1;min-width:180px}.ab-t b{display:block;font-weight:800}.ab-t small{color:var(--mut);font-weight:600}
+.alertb form{margin:0}
+.alc .alr{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--soft)}.alc .alr .i{color:var(--v)}.alc .alr form{margin:0}
+.alf{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.alf select{flex:1 1 180px;width:auto}
+.grw{margin:0 0 20px}.grw summary{cursor:pointer;list-style:none}.grw summary h2{margin:0 0 12px;font-size:1.3rem}.grw h3{margin:22px 0 10px}
+.gl{display:flex;gap:18px;font-weight:700;font-size:.88rem;margin-bottom:8px}.gl i{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-1px}.lj,.bj{background:var(--v)}.la,.ba{background:var(--n)}
+.bars{display:grid;grid-template-columns:repeat(14,1fr);gap:6px;align-items:end;height:150px}
+.bd{display:flex;flex-direction:column;align-items:center;gap:4px;height:100%}.bd small{font-size:.66rem;color:var(--mut);font-weight:700}
+.bb{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;gap:2px;border-bottom:1px solid var(--soft)}
+.bb i{width:42%;min-height:2px;border-radius:5px 5px 0 0}
+.fn{display:grid;gap:8px}.fn div{position:relative;display:flex;justify-content:space-between;padding:9px 12px;border-radius:12px;background:var(--lv);overflow:hidden;font-weight:700}
+.fn div i{position:absolute;inset-block:0;inset-inline-start:0;background:color-mix(in srgb,var(--n) 55%,transparent);z-index:0}.fn span,.fn b{position:relative;z-index:1}
+@media(max-width:560px){.bars{gap:3px}.bd small{display:none}}
 @view-transition{navigation:auto}
 """
 
@@ -2254,6 +2381,10 @@ T["me"] = """{% extends 'base' %}{% block c %}
 {% else %}<p class="mut" style="margin:0">כשתתקבלו לעבודה, המשמרות לפי ימי העבודה במשרה יופיעו כאן.</p>{% endfor %}</div>
 <h2>מעקב הכנסות</h2><div class="earnc"><small>הערכה חודשית לפי השכר והשעות במשרות שהתקבלת אליהן</small><span class="big">₪ {{ '{:,}'.format(total) }}</span>
 {% if earn %}<div class="eb">{% for e in earn %}<div><span><b>{{e.title}}</b><span>₪ {{ '{:,}'.format(e.m) }}</span></span><i style="width:{{ (100*e.m/top)|round|int }}%"></i></div>{% endfor %}</div>{% else %}<small>עוד אין עבודות פעילות.</small>{% endif %}</div></aside></div>
+<h2 id="alerts">התראות על משרות חדשות</h2><div class="card alc"><p class="mut" style="margin-top:0">בוחרים עיר ותחום, ומקבלים מייל ברגע שעולה משרה מתאימה. אפשר עד 5 התראות.</p>
+{% for al in alerts %}<div class="alr"><span><svg class="i"><use href="#i-bell"/></svg> <b>{{ (al.jtype|tr) if al.jtype else 'כל סוגי העבודה' }}</b> · {{ (al.city|tr) if al.city else 'בכל הארץ' }}</span><form method="post" action="/alerts/{{al.id}}/del"><button class="btn sm ghost">מחיקה</button></form></div>{% endfor %}
+{% if alerts|length < 5 %}<form class="alf" method="post" action="/alerts"><select name="jtype" aria-label="סוג עבודה"><option value="">כל סוגי העבודה</option>{% for t in TYPES if t != OTHER %}<option value="{{t}}">{{t|tr}}</option>{% endfor %}</select>
+<select name="city" aria-label="עיר"><option value="">בכל הארץ</option>{% for c in CITIES if CITY_URL.get(c) %}<option value="{{c}}" {{ 'selected' if c == me.city }}>{{c|tr}}</option>{% endfor %}</select><button class="btn sm">הוספת התראה</button></form>{% endif %}</div>
 <h2>משרות שמורות</h2>{% if favs %}<div class="grid">{% for j in favs %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty">אין עדיין משרות שמורות. לוחצים על הלב בכרטיס משרה כדי לשמור.</div>{% endif %}
 <details class="edit" id="edit" {{ 'open' if pct < 50 }}><summary><h2>עריכת הפרופיל</h2></summary>
 <form class="card f" method="post"><div class="grid"><div><label>שם / כינוי</label><input name="name" required minlength="2" maxlength="40" pattern="[A-Za-z\u0590-\u05FF][A-Za-z\u0590-\u05FF'׳\\- ]*[A-Za-z\u0590-\u05FF'׳.]" title="אותיות בלבד, 2–40 תווים" value="{{me.name or ''}}"></div>
@@ -2283,6 +2414,7 @@ T["emp"] = """{% extends 'base' %}{% block c %}
 {% else %}<div class="card empty">עוד לא פרסמתם משרות</div>{% endfor %}{% endif %}{% endblock %}"""
 
 T["jobform"] = """{% extends 'base' %}{% block c %}<h1>{{ 'עריכת משרה' if jid else 'פרסום משרה חדשה' }}</h1>
+{% if not jid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> מתחילים מהר:</b>{% for k, x in JOB_TPL.items() %}<button type="button" class="qc" data-tpl="{{k}}">{{ x.label|tr }}</button>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 <div class="flash"> לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</div>
 <form class="card f" method="post"><div class="grid">
 <div><label>שם המשרה</label><input name="title" required minlength="3" maxlength="80" value="{{j.title}}"></div>
@@ -2312,7 +2444,12 @@ function pfmt(d){return d.length==9?d.slice(0,2)+'-'+d.slice(2,5)+'-'+d.slice(5)
 ph.addEventListener('input',()=>{ph.value=ph.value.replace(/[^\\d\\-]/g,'').slice(0,13);ph.setCustomValidity('');phh.textContent=PH0;phh.classList.remove('bad')});
 ph.addEventListener('blur',()=>{if(!ph.value.trim())return;const d=pok(ph.value);if(d){ph.value=pfmt(d)}else{ph.setCustomValidity('מספר לא תקין');phh.textContent='המספר לא נראה כמו מספר ישראלי אמיתי. דוגמה לנייד: 50-123-4567';phh.classList.add('bad')}});
 ph.form.addEventListener('submit',e=>{if(ph.value.trim()&&!pok(ph.value)){e.preventDefault();ph.focus();ph.reportValidity()}});
-const w=document.querySelector('[name=wage]');w.min='1';w.addEventListener('input',()=>{w.value=w.value.replace(/[^\\d.]/g,'')})})();</script>{% endblock %}"""
+const w=document.querySelector('[name=wage]');w.min='1';w.addEventListener('input',()=>{w.value=w.value.replace(/[^\\d.]/g,'')});
+const TP={{ JOB_TPL|tojson }},fm=w.form,set=(n,v)=>{const e=fm.querySelector('[name='+n+']');if(e){e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}))}};
+document.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{const x=TP[b.dataset.tpl];set('title',x.title);set('jtype',x.jtype);set('min_age',x.min_age);set('start_h',x.start_h);set('end_h',x.end_h);
+ set('wage',x.wage);set('wage_period','hour');set('days_per_week',x.dpw);set('description',x.description);set('requirements',x.requirements);
+ fm.querySelectorAll('[name=day]').forEach(c=>c.checked=x.days.includes(c.value));const ne=fm.querySelector('[name=no_exp]');if(ne)ne.checked=!!x.no_exp;
+ document.querySelectorAll('[data-tpl]').forEach(o=>o.classList.toggle('on',o===b));f();fm.querySelector('[name=title]').focus()})})();</script>{% endblock %}"""
 
 T["applicants"] = """{% extends 'base' %}{% block c %}<h1>מועמדים – {{j.title}}</h1>
 {% for a in aps %}<div class="card" style="margin-bottom:10px"><div class="row"><b>{{a.name}} · גיל {{a.age}} · {{a.city|tr}}</b>
@@ -2327,6 +2464,11 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <p>{% if stats.pend or stats.reps %}יש לך עבודה: {% if stats.pend %}{{stats.pend}} משרות מחכות לאישור{% endif %}{% if stats.pend and stats.reps %} ו-{% endif %}{% if stats.reps %}{{stats.reps}} משרות עם דיווחים{% endif %}.{% else %}הכול שקט באתר. אין משרות שמחכות לך ואין דיווחים פתוחים.{% endif %}</p></div>
 <span class="tag {{ 'g' if ai else 'o' }}">{{ 'Claude מחובר ובודק משרות' if ai else 'Claude לא מחובר (ANTHROPIC_API_KEY)' }}</span></section>
 {% if not pay_on %}<div class="paybar"><div><b>התשלום על פרסום עסק עדיין כבוי.</b><br><span>חסרים ב-Render המפתחות PAYPAL_CLIENT_ID ו-PAYPAL_SECRET. עד שתוסיף אותם, עסקים מפרסמים בחינם. (אתה כמנהל פטור מתשלום בכל מקרה, אז גם אז לא תראה את דף התשלום מהחשבון שלך.)</span></div><a class="btn" href="/admin/pay-preview">איך נראה דף התשלום</a></div>{% endif %}
+<details class="card grw" open><summary><h2>צמיחה ב-14 הימים האחרונים</h2></summary>
+<div class="gl"><span><i class="lj"></i> משרות חדשות ({{ gr.jobs|sum }})</span><span><i class="la"></i> מועמדויות ({{ gr.apps|sum }})</span></div>
+<div class="bars">{% for d in gr.days %}<div class="bd" title="{{d}}: {{gr.jobs[loop.index0]}} משרות, {{gr.apps[loop.index0]}} מועמדויות"><div class="bb"><i class="bj" style="height:{{ (100 * gr.jobs[loop.index0] / gr.top)|round|int }}%"></i><i class="ba" style="height:{{ (100 * gr.apps[loop.index0] / gr.top)|round|int }}%"></i></div><small>{{d}}</small></div>{% endfor %}</div>
+<h3>המשפך: מהרשמה ועד עבודה</h3><div class="fn">{% for name, n in gr.funnel %}<div><span>{{name}}</span><b>{{n}}</b><i style="width:{{ (100 * n / gr.f0)|round|int }}%"></i></div>{% endfor %}</div>
+<p class="mut sm">סה"כ {{gr.jobs_total}} משרות ו-{{gr.apps_total}} מועמדויות מאז ההשקה · {{gr.alerts}} התראות פעילות אצל {{gr.alert_users}} בני נוער.</p></details>
 <div class="kpis adm"><a class="kpi" href="#pend"><b>{{stats.pend}}</b>ממתינות לאישור</a><a class="kpi" href="#reps"><b>{{stats.reps}}</b>משרות עם דיווחים</a><a class="kpi" href="#live"><b>{{stats.live}}</b>משרות באוויר</a><a class="kpi" href="#emps"><b>{{stats.emps}}</b>עסקים</a><div class="kpi"><b>{{stats.users}}</b>משתמשים</div></div>
 
 <h2 id="pend">ממתינות לאישור שלך</h2>{% for p in pend %}<div class="card adm-row"><div class="grow"><a href="/admin/job/{{p.id}}"><b><u>{{p.title}}</u></b></a> · {{p.business}} {% if not p.verified %}<span class="tag o">עסק לא מאומת</span>{% endif %} · {{p.city|tr}} · מגיל {{p.min_age}}
@@ -2446,10 +2588,10 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <link rel="icon" type="image/png" sizes="256x256" href="/logo.png?v=2"><link rel="apple-touch-icon" href="/logo.png"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><style>{{CSS|safe}}</style>
 <script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th');if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body><a class="skip" href="#mn">דלג לתוכן</a>
-<svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
+<svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
 <div id="ld"><span class="mark ld-m"><svg class="i"><use href="#i-bolt"/></svg></span></div>
 <header class="nav" id="nv"><a class="logo" href="/"><span class="mark"><svg class="i"><use href="#i-bolt"/></svg></span>{{BRAND}}</a>
-<nav class="links" id="lk"><a href="/jobs">חיפוש עבודה</a><a href="/#how">איך זה עובד?</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/faq">שאלות נפוצות</a></nav>
+<nav class="links" id="lk" aria-label="תפריט ראשי"><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}>חיפוש עבודה</a><a href="/#how">איך זה עובד?</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a><a href="/faq"{{ ' aria-current=page' if request.path == '/faq' }}>שאלות נפוצות</a></nav>
 <div class="nav-r"><button class="ib" type="button" id="thm" aria-label="Theme"><svg class="i"><use href="#i-moon"/></svg></button>
 <a class="ib" href="/lang/{{ 'he' if lang=='en' else 'en' }}" title="Language"><svg class="i"><use href="#i-globe"/></svg></a>
 {% if me %}<div class="user"><button class="ubtn" type="button" onclick="this.parentNode.classList.toggle('open')"><span class="av">{{ (me.name or me.email)[0]|upper }}</span><b>{{ me.name or me.email.split('@')[0] }}</b>{% if is_admin %} <span class="crown">מנהל</span>{% endif %}</button>
@@ -2459,18 +2601,18 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <a href="/switch/{{ 'teen' if mode=='employer' else 'employer' }}">{{ 'מעבר לחשבון נוער' if mode=='employer' else 'מעבר לחשבון עסק' }}</a>
 <form method="post" action="/logout"><button class="out">התנתקות</button></form></div></div>
 {% else %}<a href="/login">התחברות</a><a class="btn sm" href="/jobs">מציאת עבודה</a>{% endif %}
-<button class="ib burger" type="button" id="bg" aria-label="Menu"><svg class="i"><use href="#i-menu"/></svg></button></div></header>
+<button class="ib burger" type="button" id="bg" aria-label="Menu" aria-controls="lk" aria-expanded="false"><svg class="i"><use href="#i-menu"/></svg></button></div></header>
 {% if is_admin and request.path != '/admin' %}<div class="adminbar"><span>שלום {{ (me.name if me and me.name else 'אדמין') }}, מה שלומך? אתה מחובר כ<b>מנהל האתר</b>{% if ast.pend %} · <b>{{ast.pend}}</b> משרות מחכות לאישור שלך{% endif %}{% if ast.reps %} · <b>{{ast.reps}}</b> משרות עם דיווחים{% endif %}</span><a href="/admin">ללוח הניהול</a></div>{% endif %}
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
-<footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 6.2 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+<footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
+{{BRAND}} © · גרסה 6.3 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
 addEventListener('scroll',()=>$('#nv').classList.toggle('sc',scrollY>8),{passive:true});
 $('#thm').onclick=()=>{const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;try{localStorage.setItem('th',n)}catch(e){}};
-$('#bg').onclick=()=>$('#lk').classList.toggle('open');
+$('#bg').onclick=()=>{const o=$('#lk').classList.toggle('open');$('#bg').setAttribute('aria-expanded',o)};
 document.addEventListener('click',e=>{const u=$('.user');if(u&&!u.contains(e.target))u.classList.remove('open')});
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
 document.querySelectorAll('.rv').forEach(e=>io.observe(e));
@@ -2504,6 +2646,10 @@ T["jobs"] = """{% extends 'base' %}{% block c %}<h1 style="font-size:2rem">{{ h1
 <button class="btn">סינון</button><a class="btn ghost" href="/jobs">נקה</a></form></details>
 <section><div class="row" style="margin-bottom:14px"><b>{{res|length}} משרות נמצאו</b>
 <select name="sort" form="ff" style="width:auto" onchange="this.form.submit()"><option value="new">החדשות ביותר</option><option value="pay" {{'selected' if a.sort=='pay'}}>השכר הגבוה ביותר</option><option value="near" {{'selected' if a.sort=='near'}}>הקרובות אליי</option><option value="rel" {{'selected' if a.sort=='rel'}}>הרלוונטיות ביותר</option></select></div>
+{% set ac = a.city if a.city in CITY_URL else '' %}{% set at = a.jtype if a.jtype in TYPE_URL else '' %}
+{% if mode != 'employer' %}<div class="alertb"><span class="ab-i"><svg class="i"><use href="#i-bell"/></svg></span><span class="ab-t"><b>קבלו מייל כשעולה משרה חדשה</b><small>{{ (at|tr) if at else 'כל סוגי העבודה' }} · {{ (ac|tr) if ac else 'בכל הארץ' }}</small></span>
+{% if me %}<form method="post" action="/alerts"><input type="hidden" name="city" value="{{ac}}"><input type="hidden" name="jtype" value="{{at}}"><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}"><button class="btn sm">הפעלת התראה</button></form>
+{% else %}<a class="btn sm" href="/register?role=teen">הרשמה והפעלת התראה</a>{% endif %}</div>{% endif %}
 {% if res %}<div class="grid">{% for j in res %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty nores">{{ art('empty', 'art nart') }}
 {% if chips %}<h2>לא מצאנו משרות שמתאימות לכל הסינונים</h2><p class="mut">נסו להסיר סינון אחד או שניים, או לחפש במילים אחרות.</p><a class="btn" href="{{clear}}">הצגת כל המשרות</a>
 {% else %}<h2>עדיין אין כאן משרות</h2><p class="mut">משרות חדשות עולות כל הזמן. בינתיים אפשר לעבור על המדריכים, ולחזור לבדוק בקרוב.</p><a class="btn" href="/guides">למדריכים לבני נוער</a>{% endif %}
@@ -2538,7 +2684,8 @@ T["job"] = """{% extends 'base' %}{% block c %}
 {% elif not me %}<a class="btn lg" href="/login?next=/job/{{j.id}}" style="width:100%">התחברו כדי להגיש מועמדות</a><p class="mut sm" style="margin:10px 0 0">אין לכם חשבון? <a href="/register?role=teen"><u>הרשמה בדקה</u></a></p>
 {% else %}<p class="mut">עברו למצב "מחפש עבודה" בתפריט כדי להגיש מועמדות.</p>{% endif %}
 <div class="row" style="margin-top:14px"><form method="post" action="/fav/{{j.id}}"><button class="btn ghost sm"><svg class="i"><use href="#i-heart"/></svg> {{ 'שמור' if j.id not in favs else 'הסר מהשמורות' }}</button></form>
-<button class="btn ghost sm" type="button" id="share" data-done="הקישור הועתק"><svg class="i"><use href="#i-share"/></svg> שיתוף</button></div>
+<button class="btn ghost sm" type="button" id="share" data-done="הקישור הועתק"><svg class="i"><use href="#i-share"/></svg> שיתוף</button>
+<a class="btn ghost sm wa" href="https://wa.me/?text={{ (j.title ~ ' – ' ~ j.business ~ ' (' ~ (j.city|tr) ~ ') ' ~ root ~ '/job/' ~ (j.id|string))|urlencode }}" target="_blank" rel="noopener"><svg class="i"><use href="#i-wa"/></svg> וואטסאפ</a></div>
 <p class="mut sm" style="margin-top:14px"><svg class="i"><use href="#i-lock"/></svg> אל תמסרו כתובת, טלפון או פרטים רגישים לפני שהמעסיק אומת.</p></aside></div>
 {% if more %}<h2>עוד משרות באזור</h2><div class="grid">{% for j in more %}{% include 'card' %}{% endfor %}</div>{% endif %}
 {% if not ap and mode != 'employer' %}<div class="mbar-sp"></div><div class="mbar"><span><b>{{ '%g'|format(j.wage) }} ₪</b> {{ per }}</span><a class="btn" href="{{ '#apply' if mode=='teen' else '/login?next=/job/' ~ j.id }}">הגשת מועמדות</a></div>{% endif %}
@@ -2692,6 +2839,22 @@ T["ui"] = """{% extends 'base' %}{% block c %}<div class="doc uik"><h1>שפה ע
 <h2>מצב ריק</h2><div class="card empty nores">{{ art('empty', 'art nart') }}<h2>כותרת קצרה</h2><p class="mut">משפט אחד שמסביר מה קרה ומה אפשר לעשות.</p><a class="btn" href="#">פעולה אחת ברורה</a></div>
 </div>{% endblock %}"""
 
+T["a11y"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><h1>הצהרת נגישות</h1>
+<p class="lead">אנחנו רוצים שכל בני הנוער וכל המעסיקים יוכלו להשתמש ב-{{BRAND}} בקלות, כולל אנשים עם מוגבלות. האתר נבנה בשאיפה לעמוד בתקן הישראלי 5568 ובהנחיות WCAG 2.1 ברמה AA.</p>
+<p class="mut sm">עודכן: נובמבר 2026</p>
+<h2>מה עשינו באתר</h2><ul>
+<li>אפשר לנווט בכל האתר במקלדת, ורכיב שנבחר מסומן במסגרת כחולה ברורה.</li>
+<li>קישור "דלג לתוכן" בתחילת כל דף.</li>
+<li>מבנה כותרות מסודר, שפה וכיוון כתיבה מוגדרים בכל דף.</li>
+<li>לכל שדה בטופס יש תווית, והודעות שגיאה מופיעות ליד הטופס ומוקראות לקוראי מסך.</li>
+<li>ניגודיות צבעים גבוהה, ומצב כהה למי שנוח לו יותר.</li>
+<li>האתר מותאם לטלפון ולהגדלת טקסט בדפדפן.</li>
+<li>מי שהגדיר במכשיר "הפחתת תנועה" יקבל אתר בלי אנימציות.</li>
+<li>האתר זמין גם באנגלית.</li></ul>
+<h2>מה עוד לא מושלם</h2><p>ייתכן שיש באתר רכיבים שעדיין אינם נגישים במלואם. התשלום מתבצע בחלון של PayPal, שהנגישות שלו באחריות PayPal. אנחנו ממשיכים לבדוק ולשפר.</p>
+<h2>נתקלתם בבעיה?</h2><p>נשמח לשמוע ולתקן. כתבו לנו איזה דף, מה ניסיתם לעשות ובאיזה מכשיר ודפדפן השתמשתם.</p>
+<div class="gcta"><b>פנייה בנושא נגישות</b><a class="btn" href="{{ ('mailto:' ~ SUPPORT) if SUPPORT else '/support' }}">כתבו לנו</a></div></article>{% endblock %}"""
+
 T["err"] = """{% extends 'base' %}{% block c %}<div class="card narrow empty">{{ art('empty', 'art nart') }}<h1 class="grad">{{code}}</h1><p>{{msg|tr}}</p><a class="btn" href="/">חזרה לדף הבית</a></div>{% endblock %}"""
 
 EX = dict(l.split(" => ") for l in """
@@ -2742,6 +2905,36 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+וואטסאפ => WhatsApp
+מתחילים מהר: => Quick start:
+הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה. => The form fills in automatically, and you can change everything before saving.
+בייביסיטר => Babysitter
+עבודה בחנות => Shop work
+שיעורים פרטיים => Private tutoring
+קבלו מייל כשעולה משרה חדשה => Get an email when a new job is posted
+כל סוגי העבודה => All job types
+בכל הארץ => Anywhere in Israel
+הפעלת התראה => Turn on alert
+הרשמה והפעלת התראה => Sign up and turn on alert
+התראות על משרות חדשות => New job alerts
+בוחרים עיר ותחום, ומקבלים מייל ברגע שעולה משרה מתאימה. אפשר עד 5 התראות. => Choose a city and a field, and get an email as soon as a matching job is posted. Up to 5 alerts.
+הוספת התראה => Add alert
+מחיקה => Delete
+ההתראה נשמרה! נשלח לך מייל כשתעלה משרה מתאימה. => Alert saved! We'll email you when a matching job is posted.
+ההתראה הזו כבר פעילה אצלך. => You already have this alert.
+אפשר עד 5 התראות. מחקו אחת באזור האישי כדי להוסיף חדשה. => You can have up to 5 alerts. Delete one in your personal area to add a new one.
+ההתראה נמחקה. => Alert deleted.
+ההתראות בוטלו. אפשר להפעיל אותן שוב באזור האישי. => Alerts cancelled. You can turn them on again in your personal area.
+הקישור לביטול אינו תקין. אפשר לבטל התראות באזור האישי. => The cancel link is invalid. You can cancel alerts in your personal area.
+הצהרת נגישות => Accessibility statement
+תפריט ראשי => Main menu
+צמיחה ב-14 הימים האחרונים => Growth in the last 14 days
+משרות חדשות => New jobs
+המשפך: מהרשמה ועד עבודה => The funnel: from sign-up to a job
+נרשמו לאתר => Signed up
+בני נוער עם פרופיל (גיל) => Teens with a profile (age)
+הגישו מועמדות => Applied
+התקבלו לעבודה => Got hired
 זומן לראיון => Invited to interview
 משרה => Job
 טוב לראות אותך שוב => good to see you again
