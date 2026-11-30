@@ -2188,6 +2188,18 @@ body{min-width:0}.xh>*{min-width:0}      /* html מוגדר כ-grid, ולכן ב
 .xv{margin-top:27%}}
 @media(min-width:1500px){main{max-width:1400px}.xs{margin-top:120px}.fxc{padding:44px 34px 40px}.fxc h3{font-size:1.18rem}.fxc p{font-size:1rem}.jc{padding:44px 42px}}
 @media(min-width:1900px){main{max-width:1560px}}
+/* 6.2: פאנל הצד בהרשמה ובהתחברות – כרטיס אספרסו בגובה התוכן, עם הדמות */
+.authw{align-items:start}
+.authside,[data-theme=dark] .authside{position:sticky;top:96px;justify-content:flex-start;background:var(--on);color:#FBF5EC;border:1px solid color-mix(in srgb,var(--soft) 40%,transparent);border-radius:28px;padding:26px 26px 28px;box-shadow:0 34px 60px -38px rgba(43,26,18,.85);overflow:hidden;isolation:isolate}
+.authside::before{content:"";position:absolute;width:300px;height:300px;inset-inline-start:-90px;top:-120px;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--v) 55%,transparent),transparent);z-index:-1}
+.authside .as-m{display:block;width:min(240px,72%);height:auto;margin:0 auto 14px;filter:drop-shadow(0 16px 20px rgba(0,0,0,.35))}
+.authside b{color:#FBF5EC;font-size:1.5rem;letter-spacing:-.02em;margin-bottom:14px}
+.authside ul{gap:10px}
+.authside li{background:rgba(251,245,236,.06);border:1px solid rgba(251,245,236,.13);color:#F3E6D3;border-radius:14px;padding:12px 14px;font-weight:700;transition:background .2s,transform .2s}
+.authside li:hover{background:rgba(251,245,236,.1);transform:translateX(-3px)}[dir=ltr] .authside li:hover{transform:translateX(3px)}
+.authside .i{color:var(--n)}
+.authw>.card{border:1px solid var(--soft);border-radius:28px;box-shadow:0 30px 60px -44px rgba(43,26,18,.6)}
+@media(max-width:760px){.authside,[data-theme=dark] .authside{position:static;padding:22px}.authside .as-m{width:150px}.authside b{font-size:1.25rem}}
 @view-transition{navigation:auto}
 """
 
@@ -2204,7 +2216,7 @@ T["auth"] = """{% extends 'base' %}{% block c %}<div class="authw"><div class="c
 <div><label for="u-p">סיסמה</label><div class="pww"><input id="u-p" type="password" name="pw" autocomplete="{{ 'new-password' if reg else 'current-password' }}"{{ ' minlength=8 aria-describedby=pwh' if reg }}{{ ' autofocus aria-invalid=true' if field == 'pw' }} required><button type="button" class="pwt" aria-label="הצגת הסיסמה" onclick="const i=this.previousElementSibling,s=i.type=='password';i.type=s?'text':'password';this.setAttribute('aria-pressed',s)"><svg class="i"><use href="#i-eye"/></svg></button></div>{% if reg %}<small class="mut" id="pwh">לפחות 8 תווים</small>{% endif %}</div>
 <button class="btn lg">{{ 'יצירת חשבון' if reg else 'כניסה' }}</button></form>
 <p class="mut">{% if reg %}יש כבר חשבון? <a href="/login"><u>התחברות</u></a>{% else %}חדשים כאן? <a href="/register"><u>הרשמה</u></a> · <a href="/forgot"><u>שכחתי סיסמה</u></a>{% endif %}</p></div>
-<aside class="authside"><b>{{ 'למה להצטרף?' if reg else 'טוב לראות אותך שוב' }}</b><ul>
+<aside class="authside"><img class="as-m" src="/static/mascot.webp" alt="" width="560" height="489"><b>{{ 'למה להצטרף?' if reg else 'טוב לראות אותך שוב' }}</b><ul>
 <li><svg class="i"><use href="#i-shield"/></svg> כל משרה נבדקת לפני פרסום</li>
 <li><svg class="i"><use href="#i-clock"/></svg> שכר, שעות וגיל ברורים מראש</li>
 <li><svg class="i"><use href="#i-lock"/></svg> הטלפון והכתובת שלכם לא מוצגים באתר</li>
@@ -2452,7 +2464,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 6.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 6.2 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
