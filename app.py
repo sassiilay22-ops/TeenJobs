@@ -119,7 +119,7 @@ def init_db():
         c.commit(); c.close()
 init_db()
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -637,8 +637,55 @@ def guide(slug):
     src = [(en_ if lg == "en" else he, url) for he, en_, url in G["src"]]
     ld = [{"@context": "https://schema.org", "@type": "Article", "headline": gd["title"], "description": gd["desc"], "inLanguage": lg,
            "dateModified": "2026-11-28", "mainEntityOfPage": site() + "/guides/" + slug, "publisher": {"@type": "Organization", "name": BRAND}}]
-    return render_template("guide", gd=gd, src=src, updated=GUIDE_UPDATED[lg], cta_url=cta_url, title=gd["title"], desc=gd["desc"], ld=ld,
+    return render_template("guide", slug=slug, gd=gd, src=src, updated=GUIDE_UPDATED[lg], cta_url=cta_url, title=gd["title"], desc=gd["desc"], ld=ld,
                            others=[(s, x[lg]) for s, x in GUIDES.items() if s != slug])
+
+# ===================== איורים (SVG בקוד – בלי קבצים ובלי עלות) =====================
+# בסגנון המדבקות של האתר: קו כהה עבה, צבעי המותג וצל מוזז. הצבעים לפי משתני ה-CSS, כך שזה עובד גם במצב כהה.
+_SH = 'style="filter:drop-shadow(6px 6px 0 var(--line))"'
+_K = 'stroke="var(--line)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"'
+ART = {
+ "youth-minimum-wage": f'''<svg viewBox="0 0 400 300" role="img" aria-hidden="true"><circle cx="210" cy="150" r="125" fill="var(--pl)"/>
+<g {_SH}><rect x="70" y="105" width="200" height="110" rx="16" fill="var(--mint)" {_K}/><rect x="88" y="123" width="164" height="74" rx="10" fill="none" {_K} stroke-dasharray="2 10"/>
+<circle cx="170" cy="160" r="30" fill="var(--sf)" {_K}/><text x="170" y="174" text-anchor="middle" font-size="40" font-weight="900" fill="var(--line)">₪</text></g>
+<g {_SH}><ellipse cx="300" cy="222" rx="44" ry="14" fill="var(--n)" {_K}/><path d="M256 222v-18M344 222v-18" {_K}/><ellipse cx="300" cy="204" rx="44" ry="14" fill="var(--n)" {_K}/><path d="M256 204v-18M344 204v-18" {_K}/><ellipse cx="300" cy="186" rx="44" ry="14" fill="var(--n)" {_K}/></g>
+<g {_SH}><path d="M250 120l40-40 22 22 46-50" fill="none" {_K} stroke-width="9"/><path d="M330 52h28v28" fill="none" {_K} stroke-width="9"/></g>
+<path d="M60 70l6 14 14 6-14 6-6 14-6-14-14-6 14-6z" fill="var(--v)" {_K} stroke-width="3"/></svg>''',
+ "working-age": f'''<svg viewBox="0 0 400 300" role="img" aria-hidden="true"><circle cx="190" cy="150" r="125" fill="var(--bl)"/>
+<g {_SH}><rect x="95" y="70" width="170" height="170" rx="18" fill="var(--sf)" {_K}/><path d="M95 118V88a18 18 0 0 1 18-18h134a18 18 0 0 1 18 18v30z" fill="var(--v)" {_K}/>
+<path d="M135 55v30M225 55v30" {_K} stroke-width="8"/><text x="180" y="205" text-anchor="middle" font-size="76" font-weight="900" fill="var(--line)">15</text></g>
+<g {_SH}><circle cx="300" cy="95" r="38" fill="var(--n)" {_K}/><path d="M300 38v10M300 142v10M243 95h10M347 95h10M260 55l7 7M333 128l7 7M340 55l-7 7M267 128l-7 7" {_K}/>
+<text x="300" y="109" text-anchor="middle" font-size="36" font-weight="900" fill="var(--line)">14</text></g>
+<g {_SH}><circle cx="300" cy="215" r="30" fill="var(--mint)" {_K}/><path d="M286 215l10 10 18-20" fill="none" {_K} stroke-width="7"/></g></svg>''',
+ "work-hours": f'''<svg viewBox="0 0 400 300" role="img" aria-hidden="true"><circle cx="200" cy="150" r="125" fill="var(--lv)"/>
+<g {_SH}><circle cx="185" cy="155" r="95" fill="var(--n)" {_K}/><circle cx="185" cy="155" r="72" fill="var(--sf)" {_K}/>
+<path d="M185 95v10M185 205v10M125 155h10M235 155h10" {_K}/><path d="M185 155V112M185 155l32 20" fill="none" {_K} stroke-width="8"/><circle cx="185" cy="155" r="7" fill="var(--line)"/></g>
+<g {_SH}><path d="M330 60a34 34 0 1 0 28 52 28 28 0 0 1-28-52z" fill="var(--lilac)" {_K}/></g>
+<g {_SH}><rect x="282" y="190" width="78" height="52" rx="12" fill="var(--v)" {_K}/><path d="M298 216h46M321 200v32" {_K} stroke-width="6"/></g>
+<path d="M300 140l4 10 10 4-10 4-4 10-4-10-10-4 10-4z" fill="var(--n)" {_K} stroke-width="3"/></svg>''',
+ "summer-jobs": f'''<svg viewBox="0 0 400 300" role="img" aria-hidden="true"><circle cx="200" cy="150" r="125" fill="var(--bl)"/>
+<g {_SH}><circle cx="300" cy="85" r="40" fill="var(--n)" {_K}/><path d="M300 25v12M300 133v12M240 85h12M348 85h12M258 43l8 8M334 119l8 8M342 43l-8 8M266 119l-8 8" {_K}/></g>
+<path d="M60 230q25-18 50 0t50 0 50 0 50 0 50 0 50 0" fill="none" {_K} stroke="var(--b)" stroke-width="8"/>
+<path d="M70 258q25-18 50 0t50 0 50 0 50 0 50 0" fill="none" {_K} stroke="var(--b)" stroke-width="8" opacity=".6"/>
+<g {_SH}><path d="M150 120a62 62 0 0 1 124 0z" fill="var(--v)" {_K}/><path d="M181 120a31 62 0 0 1 62 0" fill="none" {_K}/><path d="M212 120v95" {_K} stroke-width="7"/></g>
+<g {_SH}><path d="M98 150l22 62 22-62z" fill="#E8B07A" {_K}/><circle cx="108" cy="140" r="18" fill="var(--mint)" {_K}/><circle cx="132" cy="140" r="18" fill="var(--pl)" {_K}/><circle cx="120" cy="122" r="18" fill="var(--n)" {_K}/></g></svg>''',
+ "employers": f'''<svg viewBox="0 0 400 300" role="img" aria-hidden="true"><circle cx="200" cy="155" r="130" fill="var(--pl)"/>
+<g {_SH}><rect x="80" y="110" width="210" height="140" rx="10" fill="var(--sf)" {_K}/>
+<path d="M70 110l18-45h194l18 45z" fill="var(--n)" {_K}/><path d="M70 110q20 22 38 0 19 22 38 0 19 22 38 0 19 22 38 0 19 22 38 0 19 22 38 0" fill="var(--v)" {_K}/>
+<rect x="105" y="150" width="70" height="55" rx="8" fill="var(--bl)" {_K}/><rect x="200" y="160" width="62" height="90" rx="8" fill="var(--mint)" {_K}/><circle cx="248" cy="208" r="4" fill="var(--line)"/></g>
+<g {_SH}><circle cx="320" cy="90" r="36" fill="var(--mint)" {_K}/><path d="M303 90l12 12 22-24" fill="none" {_K} stroke-width="8"/></g>
+<g {_SH}><rect x="292" y="190" width="76" height="56" rx="10" fill="#C98B55" {_K}/><path d="M314 190v-12h32v12M292 212h76" fill="none" {_K}/></g></svg>''',
+ "empty": f'''<svg viewBox="0 0 400 300" role="img" aria-hidden="true"><circle cx="200" cy="150" r="115" fill="var(--lv)"/>
+<g {_SH}><circle cx="180" cy="135" r="68" fill="var(--sf)" {_K}/><circle cx="180" cy="135" r="48" fill="var(--bl)" {_K}/>
+<path d="M230 185l55 55" {_K} stroke-width="22"/><path d="M230 185l55 55" stroke="var(--v)" stroke-width="10" stroke-linecap="round"/>
+<path d="M164 120a17 17 0 1 1 22 16c-5 2-6 6-6 12" fill="none" {_K} stroke-width="7"/><circle cx="180" cy="163" r="5" fill="var(--line)"/></g>
+<path d="M80 80l5 12 12 5-12 5-5 12-5-12-12-5 12-5z" fill="var(--n)" {_K} stroke-width="3"/><path d="M310 70l4 9 9 4-9 4-4 9-4-9-9-4 9-4z" fill="var(--mint)" {_K} stroke-width="3"/></svg>''',
+}
+
+def art(key, cls="art"):
+    s = ART.get(key)
+    return Markup(s.replace("<svg ", f'<svg class="{cls}" ', 1)) if s else ""
+app.jinja_env.globals["art"] = art
 
 @app.route("/admin/ui")
 @need_admin
@@ -1988,6 +2035,14 @@ label:has(>input[type=checkbox]){font-weight:700;display:flex;align-items:center
 .uik .uif{max-width:420px;margin-bottom:16px}
 .sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px}
 .sw div{display:flex;flex-direction:column;gap:4px;font-size:.85rem}.sw span{height:56px;border-radius:var(--r-md);border:2px solid var(--line)}.sw code{color:var(--mut)}
+/* 5.9: איורים */
+.art{display:block;width:100%;height:auto;overflow:visible}
+.ghero{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:28px;align-items:center;margin-bottom:8px}
+.gart{max-width:170px;margin:0 0 6px}
+.nart{max-width:230px;margin:0 auto 8px}
+.emph{display:grid;gap:32px;padding-top:24px;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr)!important;align-items:center}.emph .art{max-width:420px;margin-inline:auto}
+@media(max-width:900px){.emph{grid-template-columns:minmax(0,1fr)!important}.emph .art{max-width:280px;order:-1}}
+@media(max-width:760px){.ghero{grid-template-columns:minmax(0,1fr);gap:8px}.ghero-art{max-width:220px;margin:0 auto;order:-1}}
 @view-transition{navigation:auto}
 """
 
@@ -2229,9 +2284,9 @@ T["qr"] = """{% extends 'base' %}{% block c %}<div class="card narrow qr"><h1> �
 
 T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" dir="{{ 'ltr' if lang=='en' else 'rtl' }}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1A1530"><meta name="description" content="{{ desc|tr }}"><meta name="robots" content="{{ 'noindex,follow' if noindex else 'index,follow,max-snippet:-1' }}"><link rel="canonical" href="{{ canon }}">{% if GSV %}<meta name="google-site-verification" content="{{ GSV }}">{% endif %}
-<meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title|tr }}"><meta property="og:description" content="{{ desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary">
+<meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title|tr }}"><meta property="og:description" content="{{ desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary_large_image">
 {% if ld %}<script type="application/ld+json">{{ ld|tojson }}</script>{% endif %}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="icon" type="image/png" sizes="256x256" href="/logo.png?v=2"><link rel="apple-touch-icon" href="/logo.png"><meta property="og:image" content="{{ root }}/logo.png"><title>{{ title|tr }}</title>
+<link rel="icon" type="image/png" sizes="256x256" href="/logo.png?v=2"><link rel="apple-touch-icon" href="/logo.png"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><style>{{CSS|safe}}</style>
 <script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th');if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body><a class="skip" href="#mn">דלג לתוכן</a>
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
@@ -2252,7 +2307,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a></nav>
-{{BRAND}} © · גרסה 5.8 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 5.9 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -2292,7 +2347,7 @@ T["jobs"] = """{% extends 'base' %}{% block c %}<h1 style="font-size:2rem">{{ h1
 <button class="btn">סינון</button><a class="btn ghost" href="/jobs">נקה</a></form></details>
 <section><div class="row" style="margin-bottom:14px"><b>{{res|length}} משרות נמצאו</b>
 <select name="sort" form="ff" style="width:auto" onchange="this.form.submit()"><option value="new">החדשות ביותר</option><option value="pay" {{'selected' if a.sort=='pay'}}>השכר הגבוה ביותר</option><option value="near" {{'selected' if a.sort=='near'}}>הקרובות אליי</option><option value="rel" {{'selected' if a.sort=='rel'}}>הרלוונטיות ביותר</option></select></div>
-{% if res %}<div class="grid">{% for j in res %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty nores"><span class="fi"><svg class="i"><use href="#i-search"/></svg></span>
+{% if res %}<div class="grid">{% for j in res %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty nores">{{ art('empty', 'art nart') }}
 {% if chips %}<h2>לא מצאנו משרות שמתאימות לכל הסינונים</h2><p class="mut">נסו להסיר סינון אחד או שניים, או לחפש במילים אחרות.</p><a class="btn" href="{{clear}}">הצגת כל המשרות</a>
 {% else %}<h2>עדיין אין כאן משרות</h2><p class="mut">משרות חדשות עולות כל הזמן. בינתיים אפשר לעבור על המדריכים, ולחזור לבדוק בקרוב.</p><a class="btn" href="/guides">למדריכים לבני נוער</a>{% endif %}
 <div class="chips">{% for t in TYPES[:6] %}<a href="{{ TYPE_URL[t] }}">{{ t|tr }}</a>{% endfor %}</div></div>{% endif %}</section></div>{% endblock %}"""
@@ -2342,9 +2397,9 @@ T["faq"] = """{% extends 'base' %}{% block c %}<div class="doc"><h1>שאלות �
 <details class="q"><summary>איך מדווחים על משרה חשודה?</summary><p>בדף כל משרה יש כפתור "דיווח על משרה חשודה". הצוות בודק כל דיווח.</p></details>
 <details class="q"><summary>האם צריך אישור הורים?</summary><p>לפי תנאי השימוש, בני נוער מתחת לגיל 18 משתמשים באתר בידיעת ההורים. לפני שמתחילים לעבוד, כדאי לברר עם המעסיק אילו מסמכים נדרשים לפי חוק עבודת הנוער.</p></details></div>{% endblock %}"""
 
-T["employers"] = """{% extends 'base' %}{% block c %}<section class="hero" style="grid-template-columns:1fr"><div class="rv"><span class="pill">למעסיקים</span>
+T["employers"] = """{% extends 'base' %}{% block c %}<section class="hero emph"><div class="rv"><span class="pill">למעסיקים</span>
 <h1>מחפשים עובדים צעירים ואחראיים? <em>הגעתם למקום הנכון.</em></h1><p class="lead">מפרסמים משרה, היא נבדקת לפני שהיא עולה לאוויר, ומקבלים מועמדים צעירים. מתאים לעסקים, וגם לבייביסיטר, דוג ווקר, מורה פרטי ועוד.</p>
-<a class="btn lg" href="/switch/employer">פרסום משרה חדשה</a></div></section>
+<a class="btn lg" href="/switch/employer">פרסום משרה חדשה</a></div>{{ art('employers') }}</section>
 <h2>איך זה עובד למעסיקים</h2><div class="steps rv"><div class="card step"><b class="n">1</b><span class="fi"><svg class="i"><use href="#i-briefcase"/></svg></span><h3>פותחים פרופיל</h3><p class="mut">שם העסק או העבודה, תיאור ואימות.</p></div>
 <div class="card step"><b class="n">2</b><span class="fi v"><svg class="i"><use href="#i-check"/></svg></span><h3>מפרסמים משרה</h3><p class="mut">המערכת בודקת גיל, שעות ושכר לפי חוק עבודת הנוער, והצוות מאשר.</p></div>
 <div class="card step"><b class="n">3</b><span class="fi t"><svg class="i"><use href="#i-user"/></svg></span><h3>מקבלים מועמדים</h3><p class="mut">מנהלים את המועמדויות ומעדכנים סטטוס במקום אחד.</p></div></div>
@@ -2414,16 +2469,16 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <details class="q"><summary>איך מפרסמים משרה?</summary><p>נרשמים ובוחרים "אני מעסיק", ממלאים את פרטי העסק ואת פרטי המשרה. המשרה עולה לאתר אחרי בדיקה.</p></details>
 <details class="q"><summary>האם צריך אישור הורים?</summary><p>לפי תנאי השימוש, בני נוער מתחת לגיל 18 משתמשים באתר בידיעת ההורים. לפני שמתחילים לעבוד, כדאי לברר עם המעסיק אילו מסמכים נדרשים לפי חוק עבודת הנוער.</p></details>
 </div><a class="btn white" href="/faq">לכל השאלות</a></section>
-<section class="rv gsec"><h2>מדריכים: מה החוק אומר</h2><div class="ggrid">{% for s, x in guides %}<a class="gcard" href="/guides/{{s}}"><span class="fi"><svg class="i"><use href="#i-book"/></svg></span><b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div></section>
+<section class="rv gsec"><h2>מדריכים: מה החוק אומר</h2><div class="ggrid">{% for s, x in guides %}<a class="gcard" href="/guides/{{s}}">{{ art(s, 'art gart') }}<b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div></section>
 <h2 class="rv">עבודות לפי עיר</h2><div class="chips rv">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<a href="{{ CITY_URL[c] }}">{{ c|tr }}</a>{% endif %}{% endfor %}</div>
 {% endblock %}"""
 
 T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><h1>מדריכים לבני נוער</h1><p class="lead">כל מה שצריך לדעת לפני העבודה הראשונה: שכר, גיל, שעות וזכויות. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p>
-<div class="ggrid">{% for s, x in items %}<a class="gcard" href="/guides/{{s}}"><span class="fi"><svg class="i"><use href="#i-book"/></svg></span><b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div>
+<div class="ggrid">{% for s, x in items %}<a class="gcard" href="/guides/{{s}}">{{ art(s, 'art gart') }}<b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div>
 <p class="mut sm">המידע כללי ואינו ייעוץ משפטי. במקרה של ספק, בדקו באתר "כל זכות" או פנו להסתדרות הנוער העובד והלומד.</p></div>{% endblock %}"""
 
-T["guide"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><p class="crumbs"><a href="/guides">מדריכים</a> › {{gd.h1}}</p><h1>{{gd.h1}}</h1>
-<p class="lead">{{gd.intro}}</p><p class="mut sm">עודכן: {{updated}}</p>
+T["guide"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><div class="ghero"><div><p class="crumbs"><a href="/guides">מדריכים</a> › {{gd.h1}}</p><h1>{{gd.h1}}</h1>
+<p class="lead">{{gd.intro}}</p><p class="mut sm">עודכן: {{updated}}</p></div>{{ art(slug, 'art ghero-art') }}</div>
 {% for sec in gd.sections %}<h2>{{sec.h}}</h2>
 {% if sec.table %}<div class="gtw"><table class="gt"><thead><tr>{% for h in sec.table.head %}<th>{{h}}</th>{% endfor %}</tr></thead><tbody>{% for r in sec.table.rows %}<tr>{% for c in r %}<td>{{c}}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endif %}
 {% if sec.ul %}<ul>{% for li in sec.ul %}<li>{{li}}</li>{% endfor %}</ul>{% endif %}
@@ -2431,7 +2486,7 @@ T["guide"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><p cl
 <div class="gcta"><b>{{gd.cta}}</b><a class="btn" href="{{cta_url}}">{{gd.cta_btn}}</a></div>
 <h2>מקורות</h2><ul class="gsrc">{% for name, url in src %}<li><a href="{{url}}" target="_blank" rel="noopener">{{name}}</a></li>{% endfor %}</ul>
 <p class="mut sm">המידע כללי ואינו ייעוץ משפטי. החוק והסכומים מתעדכנים מדי פעם, ולכן כדאי לבדוק גם במקורות.</p>
-<h2>עוד מדריכים</h2><div class="ggrid">{% for s, x in others %}<a class="gcard" href="/guides/{{s}}"><span class="fi"><svg class="i"><use href="#i-book"/></svg></span><b>{{x.h1}}</b></a>{% endfor %}</div></article>{% endblock %}"""
+<h2>עוד מדריכים</h2><div class="ggrid">{% for s, x in others %}<a class="gcard" href="/guides/{{s}}">{{ art(s, 'art gart') }}<b>{{x.h1}}</b></a>{% endfor %}</div></article>{% endblock %}"""
 
 T["ui"] = """{% extends 'base' %}{% block c %}<div class="doc uik"><h1>שפה עיצובית</h1><p class="lead">כל הרכיבים של האתר במקום אחד. כשמוסיפים דף חדש, משתמשים רק במה שמופיע כאן.</p>
 <h2>צבעים</h2><div class="sw">{% for n, v in [('ורוד ראשי','--v'),('צהוב','--n'),('מנטה','--mint'),('כחול','--b'),('לילך','--lilac'),('דיו','--ink'),('רקע','--bg'),('משטח','--sf')] %}<div><span style="background:var({{v}})"></span><b>{{n}}</b><code>{{v}}</code></div>{% endfor %}</div>
@@ -2445,10 +2500,10 @@ T["ui"] = """{% extends 'base' %}{% block c %}<div class="doc uik"><h1>שפה ע
 <div class="ferr" role="alert"><svg class="i"><use href="#i-flag"/></svg> <span>כך נראית הודעת שגיאה בתוך טופס.</span></div>
 <h2>תגיות וצ'יפים</h2><div class="row wrap"><span class="tag">רגילה</span><span class="tag g">ירוקה</span><span class="tag p">ורודה</span><span class="tag o">כתומה</span><a class="qc" href="#">צ'יפ</a><a class="qc on" href="#"><svg class="i"><use href="#i-check"/></svg> פעיל</a><a class="ac" href="#">סינון פעיל <span>×</span></a></div>
 <h2>כרטיס משרה</h2>{% if j %}<div class="grid" style="max-width:420px">{% include 'card' %}</div>{% else %}<p class="mut">אין עדיין משרה פעילה להצגה.</p>{% endif %}
-<h2>מצב ריק</h2><div class="card empty nores"><span class="fi"><svg class="i"><use href="#i-search"/></svg></span><h2>כותרת קצרה</h2><p class="mut">משפט אחד שמסביר מה קרה ומה אפשר לעשות.</p><a class="btn" href="#">פעולה אחת ברורה</a></div>
+<h2>מצב ריק</h2><div class="card empty nores">{{ art('empty', 'art nart') }}<h2>כותרת קצרה</h2><p class="mut">משפט אחד שמסביר מה קרה ומה אפשר לעשות.</p><a class="btn" href="#">פעולה אחת ברורה</a></div>
 </div>{% endblock %}"""
 
-T["err"] = """{% extends 'base' %}{% block c %}<div class="card narrow empty"><h1 class="grad">{{code}}</h1><p>{{msg|tr}}</p><a class="btn" href="/">חזרה לדף הבית</a></div>{% endblock %}"""
+T["err"] = """{% extends 'base' %}{% block c %}<div class="card narrow empty">{{ art('empty', 'art nart') }}<h1 class="grad">{{code}}</h1><p>{{msg|tr}}</p><a class="btn" href="/">חזרה לדף הבית</a></div>{% endblock %}"""
 
 EX = dict(l.split(" => ") for l in """
 פעם בשבוע => Once a week
