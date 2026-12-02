@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, job_id INTEGER, user_
   created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, user_id INTEGER, city TEXT, jtype TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS alert_log(job_id INTEGER PRIMARY KEY, sent INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS hits(k TEXT, t REAL);
 """
 SCHEMA_PG = (SCHEMA.replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
              .replace("TEXT DEFAULT CURRENT_TIMESTAMP", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
@@ -105,7 +106,8 @@ INDEXES = ["CREATE INDEX IF NOT EXISTS ix_jobs_live ON jobs(approved, active, id
            "CREATE INDEX IF NOT EXISTS ix_reports_job ON reports(job_id)",
            "CREATE INDEX IF NOT EXISTS ix_favs_job ON favs(job_id)",
            "CREATE INDEX IF NOT EXISTS ix_payments_user ON payments(user_id)",
-           "CREATE INDEX IF NOT EXISTS ix_alerts_user ON alerts(user_id)"]
+           "CREATE INDEX IF NOT EXISTS ix_alerts_user ON alerts(user_id)",
+           "CREATE INDEX IF NOT EXISTS ix_hits_k ON hits(k, t)"]
 
 def init_db():
     if PG:
@@ -891,6 +893,24 @@ def _e404(e): return render_template("err", code=404, msg="העמוד שחיפש
 @app.errorhandler(500)
 def _e500(e): return render_template("err", code=500, msg="משהו השתבש אצלנו. נסו שוב בעוד רגע."), 500
 
+_ERR_SENT = {}
+def _on_error(sender, exception, **kw):
+    """כשמשהו נשבר באתר החי, המנהל מקבל מייל עם הנתיב וסוג השגיאה (בלי פרטים אישיים)."""
+    try:
+        import traceback
+        kind = type(exception).__name__; path = request.path; key = kind + ":" + path.split("/")[1] if "/" in path else kind
+        print("⚠ תקלת שרת:", request.method, path, kind, str(exception)[:300])
+        if time.time() - _ERR_SENT.get(key, 0) < 900: return
+        _ERR_SENT[key] = time.time()
+        tb = "".join(traceback.format_exception(type(exception), exception, exception.__traceback__)[-8:])[-2500:]
+        mail_async(ADMIN_EMAIL, f"{BRAND} – תקלה באתר: {kind} ב-{path}",
+                   f"נרשמה תקלה באתר.\nזמן: {time.strftime('%Y-%m-%d %H:%M:%S')}\nבקשה: {request.method} {path}\nשגיאה: {kind}: {str(exception)[:300]}\n\n{tb}\n"
+                   "מיילים נוספים על אותה תקלה יישלחו לכל היותר פעם ב-15 דקות. הפרטים המלאים בלוגים של Render.")
+    except Exception as err:
+        print("⚠ שליחת התראה על תקלה נכשלה:", err)
+from flask import got_request_exception
+got_request_exception.connect(_on_error, app)
+
 # ===================== נתיבים: כללי =====================
 @app.route("/")
 def home():
@@ -1015,12 +1035,19 @@ def job(jid):
 
 # ===================== נתיבים: משתמשים =====================
 # ===================== התחברות עם קוד אימות במייל =====================
-FAILS = {}
-def locked(k):
-    n, t = FAILS.get(k, (0, 0)); return n >= 5 and time.time() - t < 600
-def failed(k):
-    n, t = FAILS.get(k, (0, 0))
-    FAILS[k] = (1, time.time()) if time.time() - t > 600 else (n + 1, t)   # חלון של 10 דקות שמתאפס (קודם הנעילה עבדה רק פעם אחת)
+# ---------- הגבלת קצב: מונים במסד הנתונים ----------
+# קודם המונים היו בזיכרון של כל עותק שרת בנפרד ונמחקו בכל הפעלה מחדש. עכשיו הם במסד, משותפים לכולם.
+# המפתח נשמר מגובב (hash), כדי שאימיילים וכתובות IP לא יישמרו כטקסט. רשומות מעל יום נמחקות.
+def _hk(k): return hashlib.sha256((app.secret_key or "") .encode() + k.encode()).hexdigest()[:32]
+def hit(k):
+    ex("INSERT INTO hits(k, t) VALUES(?,?)", (_hk(k), time.time()))
+    if secrets.randbelow(40) == 0: ex("DELETE FROM hits WHERE t<?", (time.time() - 86400,))
+def hits_count(k, window): return q("SELECT COUNT(*) c FROM hits WHERE k=? AND t>?", (_hk(k), time.time() - window), True)["c"]
+def hits_clear(k): ex("DELETE FROM hits WHERE k=?", (_hk(k),))
+def ip(): return str(request.remote_addr or "?")
+def locked(k):      # 5 כישלונות ב-10 דקות לאותו מפתח, או 20 כישלונות מאותה כתובת IP
+    return hits_count("fail:" + k, 600) >= 5 or hits_count("failip:" + ip(), 600) >= 20
+def failed(k): hit("fail:" + k); hit("failip:" + ip())
 
 def site():
     return (PUBLIC_URL or request.host_url).rstrip("/")
@@ -1099,6 +1126,9 @@ def mail_async(to, subject, text):
 
 def send_code(uid):
     u = q("SELECT email FROM users WHERE id=?", (uid,), True)
+    if hits_count("code:%d" % uid, 3600) >= 6:      # מונע הצפה של תיבת דואר (גם של מישהו אחר) ושריפת מכסת המיילים
+        session["pending"] = uid; flash("שלחנו כבר כמה קודים בשעה האחרונה. בדקו את המייל (גם בספאם), או נסו שוב בעוד שעה."); return
+    hit("code:%d" % uid)
     code = f"{secrets.randbelow(10**6):06d}"
     ex("INSERT INTO otps(uid,h,exp,tries,sent) VALUES(?,?,?,0,?) ON CONFLICT(uid) DO UPDATE SET h=excluded.h, exp=excluded.exp, tries=0, sent=excluded.sent",
        (uid, generate_password_hash(code), time.time() + 600, time.time()))
@@ -1112,11 +1142,13 @@ def send_code(uid):
 def register():
     if request.method == "POST":
         f = request.form; email = f["email"].strip().lower(); err = field = ""
-        if not name_ok(f.get("name", "")): err, field = "השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).", "name"
+        if hits_count("reg:" + ip(), 3600) >= 5: err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
+        elif not name_ok(f.get("name", "")): err, field = "השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).", "name"
         elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): err, field = "כתובת האימייל אינה תקינה.", "email"
         elif len(f["pw"]) < 8: err, field = "הסיסמה חייבת להכיל לפחות 8 תווים.", "pw"
         elif q("SELECT 1 FROM users WHERE email=?", (email,), True): err, field = "האימייל כבר רשום – נסו להתחבר.", "email"
         else:
+            hit("reg:" + ip())
             uid = ex("INSERT INTO users(email,pw,name) VALUES(?,?,?)", (email, generate_password_hash(f["pw"]), f["name"].strip()[:40]))
             if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]     # אחרי האימות נכנסים ישר למצב שבחרו
             send_code(uid); return redirect("/verify")
@@ -1137,7 +1169,7 @@ def login():
             if u and u["banned"] and check_password_hash(u["pw"], request.form["pw"]):
                 flash("החשבון הזה נחסם. לבירור פנו לתמיכה."); return render_template("auth", reg=False)
             if u and check_password_hash(u["pw"], request.form["pw"]):
-                FAILS.pop(k, None); send_code(u["id"]); return redirect("/verify")
+                hits_clear("fail:" + k); send_code(u["id"]); return redirect("/verify")
             failed(k); return render_template("auth", reg=False, err="אימייל או סיסמה שגויים.", field="pw", v_email=email[:120]), 400
     return render_template("auth", reg=False, v_email=request.args.get("email", "")[:120])
 
@@ -1181,6 +1213,8 @@ def forgot():
         if locked(k): flash("יותר מדי ניסיונות. נסו שוב בעוד כמה דקות."); return redirect("/forgot")
         failed(k)
         u = q("SELECT id, pw FROM users WHERE email=?", (email,), True)
+        if u and hits_count("forgot:" + email, 3600) >= 3: u = None      # אותה הודעה, בלי מייל נוסף
+        if u: hit("forgot:" + email)
         if u:      # החתימה כוללת קצה של הסיסמה הנוכחית, כך שהקישור מתבטל ברגע שהסיסמה מוחלפת
             link = site() + "/reset/" + _signer().dumps([u["id"], u["pw"][-10:]])
             mail_async(email, L(f"{BRAND} – איפוס סיסמה", f"{BRAND} - Reset your password"),
@@ -1757,7 +1791,7 @@ def admin():
         if locked(k): flash("יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.")
         else:
             session["admin"] = bool(ADMIN_CODE) and secrets.compare_digest(request.form["code"].encode(), ADMIN_CODE.encode())
-            if session["admin"]: FAILS.pop(k, None)
+            if session["admin"]: hits_clear("fail:" + k)
             else: failed(k)
         return redirect("/admin")
     if not is_admin(): return render_template("admin", ok=False)
@@ -2606,7 +2640,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 6.3 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 6.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -2840,7 +2874,7 @@ T["ui"] = """{% extends 'base' %}{% block c %}<div class="doc uik"><h1>שפה ע
 </div>{% endblock %}"""
 
 T["a11y"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><h1>הצהרת נגישות</h1>
-<p class="lead">אנחנו רוצים שכל בני הנוער וכל המעסיקים יוכלו להשתמש ב-{{BRAND}} בקלות, כולל אנשים עם מוגבלות. האתר נבנה בשאיפה לעמוד בתקן הישראלי 5568 ובהנחיות WCAG 2.1 ברמה AA.</p>
+<p class="lead">אנחנו רוצים שכל בני הנוער וכל המעסיקים יוכלו להשתמש באתר בקלות, כולל אנשים עם מוגבלות. האתר נבנה בשאיפה לעמוד בתקן הישראלי 5568 ובהנחיות WCAG 2.1 ברמה AA.</p>
 <p class="mut sm">עודכן: נובמבר 2026</p>
 <h2>מה עשינו באתר</h2><ul>
 <li>אפשר לנווט בכל האתר במקלדת, ורכיב שנבחר מסומן במסגרת כחולה ברורה.</li>
@@ -2905,6 +2939,29 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+אנחנו רוצים שכל בני הנוער וכל המעסיקים יוכלו להשתמש באתר בקלות, כולל אנשים עם מוגבלות. => We want all teens and employers to be able to use the site easily, including people with disabilities.
+האתר נבנה בשאיפה לעמוד בתקן הישראלי 5568 ובהנחיות WCAG 2.1 ברמה AA. => The site was built aiming to meet Israeli Standard 5568 and the WCAG 2.1 guidelines at level AA.
+נובמבר => November
+מה עשינו באתר => What we did on the site
+אפשר לנווט בכל האתר במקלדת, ורכיב שנבחר מסומן במסגרת כחולה ברורה. => You can navigate the whole site with a keyboard, and the selected element is marked with a clear blue outline.
+קישור "דלג לתוכן" בתחילת כל דף. => A "Skip to content" link at the top of every page.
+מבנה כותרות מסודר, שפה וכיוון כתיבה מוגדרים בכל דף. => A clear heading structure, with language and text direction set on every page.
+לכל שדה בטופס יש תווית, והודעות שגיאה מופיעות ליד הטופס ומוקראות לקוראי מסך. => Every form field has a label, and error messages appear next to the form and are read out by screen readers.
+ניגודיות צבעים גבוהה, ומצב כהה למי שנוח לו יותר. => High color contrast, and a dark mode for those who prefer it.
+האתר מותאם לטלפון ולהגדלת טקסט בדפדפן. => The site works on phones and with browser text zoom.
+מי שהגדיר במכשיר "הפחתת תנועה" יקבל אתר בלי אנימציות. => If you turned on "Reduce motion" on your device, the site shows no animations.
+האתר זמין גם באנגלית. => The site is also available in English.
+מה עוד לא מושלם => What is not perfect yet
+ייתכן שיש באתר רכיבים שעדיין אינם נגישים במלואם. => Some parts of the site may not be fully accessible yet.
+התשלום מתבצע בחלון של PayPal, שהנגישות שלו באחריות PayPal. => Payment takes place in a PayPal window, whose accessibility is PayPal's responsibility.
+אנחנו ממשיכים לבדוק ולשפר. => We keep checking and improving.
+נתקלתם בבעיה? => Ran into a problem?
+נשמח לשמוע ולתקן. => We'd love to hear about it and fix it.
+כתבו לנו איזה דף, מה ניסיתם לעשות ובאיזה מכשיר ודפדפן השתמשתם. => Tell us which page, what you tried to do, and which device and browser you used.
+פנייה בנושא נגישות => Accessibility contact
+כתבו לנו => Write to us
+נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר. => Too many accounts were created from this connection in the last hour. Please try again later.
+שלחנו כבר כמה קודים בשעה האחרונה. בדקו את המייל (גם בספאם), או נסו שוב בעוד שעה. => We've already sent several codes in the last hour. Check your email (including spam), or try again in an hour.
 וואטסאפ => WhatsApp
 מתחילים מהר: => Quick start:
 הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה. => The form fills in automatically, and you can change everything before saving.
