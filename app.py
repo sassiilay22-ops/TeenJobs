@@ -2829,6 +2829,8 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(255,206,140,.85),transparent 6
 .phn[data-pos=e]{transform:translate(-50%,-50%) translateX(-52%) rotate(-7deg) scale(.8)}
 .pst b{font-size:2rem}.pst>span{font-size:.88rem}}
 @media(prefers-reduced-motion:reduce){.phn{transition:none}}
+.skl{display:block;height:.62em;border-radius:99px;background:color-mix(in srgb,var(--ink) 16%,transparent);margin:.28em 0}.skl.w70{width:72%}.skl.w45{width:46%;opacity:.65}.sc-w.skw{display:block;width:3.2em;height:1.5em;border-radius:99px;background:color-mix(in srgb,var(--v) 38%,transparent)}.sc-job.sk .sc-jt{flex:1}.xr .skl{flex:1;max-width:8em;height:.7em}.xr>span{display:flex;align-items:center;gap:8px}
+
 """
 
 # ===================== תבניות =====================
@@ -3244,24 +3246,24 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <div class="sc-sp"><svg class="i"><use href="#i-search"/></svg> בייביסיטר, מלצרות, חנויות...</div>
 <div class="sc-ch"><span class="on">ליד הבית</span><span>למתחילים</span><span>אחה"צ</span><span>סופ"ש</span></div>
 {% set ph = hero[:3] %}{% if ph %}{% for j in ph %}<div class="sc-job c{{ loop.index }}"><span class="sc-ic"><svg class="i"><use href="#i-{{ TICON.get(j.jtype, 'briefcase') }}"/></svg></span><span class="sc-jt"><b>{{ j.title }}</b><small>{{ j.city|tr }} · מגיל {{ j.min_age }}</small></span><span class="sc-w">{{ '%g'|format(j.wage) }} ₪</span></div>{% endfor %}
-{% else %}<div class="sc-job c1"><span class="sc-ic"><svg class="i"><use href="#i-utensils"/></svg></span><span class="sc-jt"><b>מלצרות בבית קפה</b><small>חיפה · מגיל 16</small></span><span class="sc-w">38 ₪</span></div>
-<div class="sc-job c2"><span class="sc-ic"><svg class="i"><use href="#i-smile"/></svg></span><span class="sc-jt"><b>בייביסיטר אחה"צ</b><small>תל אביב · מגיל 15</small></span><span class="sc-w">45 ₪</span></div>
-<div class="sc-job c3"><span class="sc-ic"><svg class="i"><use href="#i-users"/></svg></span><span class="sc-jt"><b>מדריך/ה בקייטנה</b><small>באר שבע · מגיל 16</small></span><span class="sc-w">42 ₪</span></div>{% endif %}
+{% else %}<div class="sc-job sk c1"><span class="sc-ic"><svg class="i"><use href="#i-utensils"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>
+<div class="sc-job sk c2"><span class="sc-ic"><svg class="i"><use href="#i-smile"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>
+<div class="sc-job sk c3"><span class="sc-ic"><svg class="i"><use href="#i-users"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>{% endif %}
 </div>{% elif n == 2 %}<div class="sc s2" data-scene="2">
 <div class="sc-h"><small>התאמה אישית</small><b>נמצאה משרה בשבילך</b></div>
 <div class="sc-match"><div class="ring" style="--m:92"><span>92%</span><small>התאמה</small></div>
 <ul><li><svg class="i"><use href="#i-check"/></svg> מתאים לגיל 16</li><li><svg class="i"><use href="#i-check"/></svg> 10 דקות מהבית</li><li><svg class="i"><use href="#i-check"/></svg> אחרי בית הספר</li><li><svg class="i"><use href="#i-check"/></svg> בלי ניסיון</li></ul></div>
-<div class="sc-job c2 big"><span class="sc-ic"><svg class="i"><use href="#i-cart"/></svg></span><span class="sc-jt"><b>עובד/ת בחנות ספרים</b><small>חיפה · ב׳ ו-ד׳ · 16:00–20:00</small></span><span class="sc-w">36 ₪</span></div>
+<div class="sc-job sk c2 big"><span class="sc-ic"><svg class="i"><use href="#i-cart"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>
 <div class="sc-tags"><span>⭐ מעסיק מאומת</span><span>🛡️ נבדק לפי החוק</span></div>
 </div>{% elif n == 3 %}<div class="sc s3" data-scene="3">
 <div class="sc-h"><small>הגשת מועמדות</small><b>עוד רגע זה שלך</b></div>
-<div class="sc-job c2"><span class="sc-ic"><svg class="i"><use href="#i-cart"/></svg></span><span class="sc-jt"><b>עובד/ת בחנות ספרים</b><small>חיפה · מגיל 16</small></span><span class="sc-w">36 ₪</span></div>
-<div class="sc-msg"><small>הודעה למעסיק</small><p>היי! אני נועה, בת 16, אוהבת ספרים ואשמח לעבוד אצלכם אחרי בית הספר<i class="caret"></i></p></div>
+<div class="sc-job sk c2"><span class="sc-ic"><svg class="i"><use href="#i-cart"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>
+<div class="sc-msg"><small>הודעה למעסיק</small><p>היי! אשמח לעבוד אצלכם אחרי בית הספר<i class="caret"></i></p></div>
 <ol class="sc-steps"><li class="ok">פרופיל <svg class="i"><use href="#i-check"/></svg></li><li class="ok">הודעה <svg class="i"><use href="#i-check"/></svg></li><li class="go">שליחה</li></ol>
 <div class="sc-bar"><i></i></div><div class="sc-done"><svg class="i"><use href="#i-check"/></svg> המועמדות נשלחה!</div>
 </div>{% else %}<div class="sc s4" data-scene="4">
 <div class="sc-h"><small>האזור שלך</small><b>הכול במקום אחד</b></div>
-<div class="sc-note"><span>🎉</span><span><b>זומנת לראיון!</b><small>חנות הספרים · מחר ב-17:00</small></span></div>
+<div class="sc-note"><span>🎉</span><span><b>זומנת לראיון!</b><small>המעסיק שלח לך הודעה</small></span></div>
 <div class="sc-kp"><div><b>3</b><small>מועמדויות</small></div><div class="hl"><b>1</b><small>ראיונות</small></div><div><b>5</b><small>שמורות</small></div></div>
 <div class="sc-earn"><small>הכנסה חודשית משוערת</small><b>₪ 1,152</b><div class="sc-sp2"><i style="height:40%"></i><i style="height:55%"></i><i style="height:48%"></i><i style="height:70%"></i><i style="height:62%"></i><i style="height:88%"></i></div></div>
 </div>{% endif %}{% endmacro %}
@@ -3319,16 +3321,16 @@ T["home"] = """{% extends 'base' %}{% block c %}
 
 <section class="xs bz" id="biz"><div class="xs-h"><span class="xkick"><b>לעסקים</b> הצד השני של האפליקציה</span><h2 class="rvw">ומהצד של המעסיק</h2><p class="lead">כל מועמדות שנשלחת מהטלפון מגיעה ישר ללוח הניהול של העסק.</p></div>
 <div class="bz-stage" aria-hidden="true">
-<div class="bz-ph"><div class="bz-phs"><div class="sc-done on"><svg class="i"><use href="#i-check"/></svg> המועמדות נשלחה!</div><small>נועה, 16 · מלצרות</small></div></div>
+<div class="bz-ph"><div class="bz-phs"><div class="sc-done on"><svg class="i"><use href="#i-check"/></svg> המועמדות נשלחה!</div><small>מועמדות חדשה</small></div></div>
 <svg class="bz-arc" viewBox="0 0 200 80" preserveAspectRatio="none"><path d="M5 70 C 60 -10, 140 -10, 195 70" pathLength="1"/></svg>
 <div class="xb bz-db"><div class="bar"><i class="dt"></i><i class="dt"></i><i class="dt"></i><span class="url">TeenJobs · אזור העסק</span></div>
-<div class="bc"><div class="bh"><div><small>אזור העסק</small><b>הקפה של דנה</b></div><span class="bbtn">+ משרה חדשה</span></div>
+<div class="bc"><div class="bh"><div><small>אזור העסק</small><b>העסק שלך</b></div><span class="bbtn">+ משרה חדשה</span></div>
 <div class="kp"><div><small>משרות באוויר</small><b>3</b></div><div class="on"><small>מועמדויות חדשות</small><b>12</b></div><div><small>ראיונות השבוע</small><b>4</b></div></div>
 <div class="tb"><div class="xhd"><span>מועמד/ת</span><span>משרה</span><span>סטטוס</span></div>
-<div class="xr new"><span><i class="av">{{ 'נועה'[0] }}</i>נועה, 16</span><span>מלצרות</span><span class="xst s1">חדש</span></div>
-<div class="xr"><span><i class="av a2">{{ 'איתי'[0] }}</i>איתי, 17</span><span>קופה</span><span class="xst s2">זומן לראיון</span></div>
-<div class="xr"><span><i class="av a3">{{ 'מאיה'[0] }}</i>מאיה, 15</span><span>מלצרות</span><span class="xst s3">בבדיקה</span></div>
-<div class="xr"><span><i class="av a4">{{ 'עומר'[0] }}</i>עומר, 16</span><span>שטיפת כלים</span><span class="xst s4">התקבל</span></div></div></div></div></div>
+<div class="xr new"><span><i class="av"></i><i class="skl w70"></i></span><span><i class="skl w45"></i></span><span class="xst s1">חדש</span></div>
+<div class="xr"><span><i class="av a2"></i><i class="skl w70"></i></span><span><i class="skl w45"></i></span><span class="xst s2">זומן לראיון</span></div>
+<div class="xr"><span><i class="av a3"></i><i class="skl w70"></i></span><span><i class="skl w45"></i></span><span class="xst s3">בבדיקה</span></div>
+<div class="xr"><span><i class="av a4"></i><i class="skl w70"></i></span><span><i class="skl w45"></i></span><span class="xst s4">התקבל</span></div></div></div></div></div>
 <div class="xj">
 <article class="jc t tilt"><span class="jk">לבני נוער · 14–21</span><h3>מוצאים עבודה ראשונה</h3><p>משרות ליד הבית, עם שכר ושעות שכתובים מראש ומתאימים לגיל שלכם.</p>
 <ol class="js"><li><b>1</b><span><strong>נרשמים בדקה</strong><small>שם, אימייל וסיסמה. בלי טלפון ובלי כתובת.</small></span></li>
@@ -3458,6 +3460,10 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+היי! אשמח לעבוד אצלכם אחרי בית הספר => Hi! I'd love to work with you after school
+המעסיק שלח לך הודעה => The employer sent you a message
+מועמדות חדשה => New application
+העסק שלך => Your business
 הרשמה חינם לבני נוער => Sign up free as a teen
 אני מגייס/ת עובדים ← => I'm hiring →
 העבודה הראשונה שלך מתחילה כאן. => Your first job starts here.
