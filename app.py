@@ -419,7 +419,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -924,6 +924,31 @@ def home():
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/", "logo": site() + "/logo.png"}]
     return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, pay_on=PAY_ON, price=price_now(), guides=guide_items())
 
+ASSIST_SYSTEM = """אתה עוזר הקריירה של TeenJobs, אתר עבודה לבני נוער בישראל בגילאי 14–21.
+עונים בעברית פשוטה וחמה, בגובה העיניים, ב-3 עד 6 משפטים או רשימה קצרה. בלי markdown כבד.
+נושאים: בחירת עבודה ראשונה, כתיבת הודעה למעסיק, קורות חיים ראשונים, הכנה לראיון, זכויות לפי חוק עבודת הנוער.
+עובדות על החוק (בדוקות, נובמבר 2026): מגיל 14 רק בחופשות ובעבודה קלה; מגיל 15 גם בשנת הלימודים. עד 8 שעות ביום ו-40 בשבוע.
+מתחת ל-16 לא בין 20:00 ל-08:00; עד 18 לא בין 22:00 ל-06:00. שכר מינימום לשעה: מתחת ל-16 26.07 ₪, גיל 16 27.94 ₪, גיל 17 30.92 ₪, מ-18 35.40 ₪.
+מגיע תלוש שכר, החזר נסיעות, ותשלום גם על הדרכה. תלונות: היחידה לאכיפת חוקי עבודה ‎*2570, הסתדרות הנוער העובד ‎*1121.
+בטיחות: אתה מדבר עם קטינים. לעולם אל תבקש פרטים אישיים (טלפון, כתובת, תעודת זהות). המלץ לספר להורים על עבודה חדשה ולפני ראיון.
+אם משהו נשמע כמו ניצול, הונאה (מעסיק שמבקש כסף) או סכנה, אמור זאת בבירור והפנה להורה ול-*2570. במצוקה רגשית: ער"ן 1201.
+אל תמציא משרות או עובדות. אם השאלה לא קשורה לעבודה או לקריירה, החזר בעדינות לנושא. ייעוץ משפטי מלא: להפנות ל"כל זכות"."""
+
+def ask_claude(question, profile=""):
+    """תשובה קצרה מ-Claude לשאלת קריירה. מחזיר None אם Claude לא מחובר או נכשל (ואז עוברים לתשובות הקבועות)."""
+    if not AI_ON: return None
+    payload = {"model": CLAUDE_MODEL, "max_tokens": 2000, "system": ASSIST_SYSTEM, "output_config": {"effort": "low"},
+               "messages": [{"role": "user", "content": (f"<profile>{profile}</profile>\n" if profile else "") + f"<question>{question}</question>"}]}
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", json.dumps(payload).encode(), {"x-api-key": ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01", "content-type": "application/json", "User-Agent": "teenjobs/1.0"})
+    try:
+        out = json.loads(urllib.request.urlopen(req, timeout=25).read())
+        if out.get("stop_reason") == "refusal": return "על השאלה הזו אני לא יכול לענות. אפשר לשאול אותי על עבודה, קורות חיים, ראיונות או זכויות בעבודה."
+        txt = "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text").strip()
+        return txt[:2500] or None
+    except Exception as err:
+        print("⚠ עוזר הקריירה (Claude) נכשל:", err); return None
+
 @app.route("/assistant", methods=["GET", "POST"])
 def career_assistant():
     uid = session.get("uid")
@@ -933,14 +958,18 @@ def career_assistant():
     rec = []
     if request.method == "POST":
         question = " ".join(request.form.get("question", "").split())[:500]
-        if not question:
+        if question and hits_count("assist:" + ip(), 3600) >= 30:
+            answer = "שאלתם הרבה שאלות בשעה האחרונה. נסו שוב בעוד קצת, או עברו על המדריכים בינתיים."
+        elif question and (ai := ask_claude(question, f"גיל {u['age']}, עיר {u['city']}" if u and u["age"] else "")):
+            hit("assist:" + ip()); answer = ai
+        elif not question:
             answer = "כתוב לי בכמה מילים באיזה תחום הייתם רוצים לעבוד, כמה גיל אתם, או למה אתם צריכים עזרה."
         else:
             text = question.lower()
             if any(k in text for k in ("קורות", "קורות חיים", "cv", "resume")):
                 answer = "בקורות חיים ראשונים: כתבו שם וכינוי מקצועי, עיר כללית, גיל, בתי ספר/קורסים רלוונטיים, התנדבויות, חוגים ופרויקט אישי. הוסיפו כישורים אמיתיים בלבד, ונסחו כל פעילות במשפט: הפעולה שעשיתם + התוצאה."
             elif any(k in text for k in ("ראיון", "אינטרוויו", "מראיין")):
-                answer = "לראיון: הכירו את שם העסק והמשרה, היכונו לספר על עצמכם ב־30 שניות, ותנו דוגמה אחת לתקווה, עבודת צוות או אחריות. שאלו על המשמרות, ההדרכה והשכר. הגיעו בעודף זמן ומבלי למסור פרטי אישיות רגישים מוקדם."
+                answer = "לראיון: הכירו את שם העסק והמשרה, היכונו לספר על עצמכם ב־30 שניות, ותנו דוגמה אחת ליוזמה, לעבודת צוות או לאחריות. שאלו על המשמרות, ההדרכה והשכר. הגיעו בעודף זמן ואל תמסרו פרטים אישיים רגישים לפני שאתם בטוחים במעסיק."
             elif any(k in text for k in ("הודעה", "מעסיק", "פנייה", "מגיש")):
                 answer = "הודעה קצרה למעסיק: \"היי, אני [שם], בן/בת [גיל] מ[עיר]. מתעניין/ת במשרת [שם המשרה] ומתאים/ה לימים [ימים]. יש לי [כישורים/ניסיון רלוונטי]. אשמח לשמוע מתי אפשר לדבר.\"\nהשאירו את השיחה בתוך TeenJobs עד שתהיה התחייבות ברורה."
             elif any(k in text for k in ("שכר", "מינימום", "שעות", "חוק")):
@@ -948,17 +977,18 @@ def career_assistant():
             else:
                 answer = "אפשר להתחיל ממטרת העבודה שלכם: תחום שמעניין אתכם, אזור העבודה, ימי זמינות וכישורים. אני אשלב את הפרטים עם המשרות הפתוחות כרגע ואציג רק משרות שנבדקו במערכת."
 
-        sql = JOB_SQL
-        params = []
-        if u and u["age"]:
-            sql += "AND j.min_age<=? "
-            params.append(u["age"])
-        if u and u["city"]:
-            sql += "ORDER BY CASE WHEN j.city=? THEN 0 ELSE 1 END, j.id DESC LIMIT 6"
-            params.append(u["city"])
-        else:
-            sql += "ORDER BY j.id DESC LIMIT 6"
-        rec = q(sql, tuple(params))
+    # המשרות בצד מוצגות תמיד, לא רק אחרי ששואלים (מתאימות לגיל ולעיר כשהם ידועים)
+    sql = JOB_SQL
+    params = []
+    if u and u["age"]:
+        sql += "AND j.min_age<=? "
+        params.append(u["age"])
+    if u and u["city"]:
+        sql += "ORDER BY CASE WHEN j.city=? THEN 0 ELSE 1 END, j.id DESC LIMIT 6"
+        params.append(u["city"])
+    else:
+        sql += "ORDER BY j.id DESC LIMIT 6"
+    rec = q(sql, tuple(params))
     return render_template("assistant", question=question, answer=answer, rec=rec,
                            title=L("עוזר הקריירה החכם", "Career assistant"),
                            desc=L("עזרה ראשונה לבחירת משרה, קורות חיים, פנייה למעסיק והכנה לראיון.",
@@ -1609,6 +1639,21 @@ def pay_create():
     if not PAY_ON: return {"error": tr("התשלום לא מוגדר כרגע.")}, 503
     if not q("SELECT 1 FROM employers WHERE user_id=?", (uid,), True): return {"error": tr("קודם יוצרים פרופיל עסקי.")}, 400
     if biz_paid(uid): return {"error": tr("כבר שילמת. אין צורך לשלם שוב."), "done": True}, 409
+    return _create_order(uid)
+
+def _pp_fail_notice(stage, err):
+    """כשהחיבור ל-PayPal נכשל, המנהל מקבל מייל עם הסיבה (לכל היותר פעם ב-30 דקות)."""
+    try:
+        print(f"⚠ PayPal ({stage}):", err)
+        if hits_count("ppfail", 1800) == 0:
+            hit("ppfail")
+            hint = ("נראה שהמפתחות לא תואמים למצב. אם המפתחות הם של Live, צריך ב-Render את PAYPAL_ENV=live. אם הם של Sandbox, בלי PAYPAL_ENV."
+                    if "invalid_client" in str(err) or "401" in str(err) else "פרטים נוספים בלוגים של Render.")
+            mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום PayPal נכשל ({stage})", f"ניסיון תשלום נכשל.\nשלב: {stage}\nשגיאה: {str(err)[:400]}\n\n{hint}\nבדיקה מהירה: {site()}/admin#sys")
+    except Exception as e2:
+        print("⚠", e2)
+
+def _create_order(uid, test=False):
     amount = price_now()
     body = {"intent": "CAPTURE",
             "purchase_units": [{"reference_id": f"biz-{uid}", "custom_id": str(uid), "invoice_id": f"tj-{uid}-{secrets.token_hex(6)}",
@@ -1618,9 +1663,9 @@ def pay_create():
     try:
         o = pp("POST", "/v2/checkout/orders", body, req_id="create-" + secrets.token_hex(16))
     except Exception as err:
-        print("⚠ יצירת הזמנה ב-PayPal נכשלה:", err)
-        return {"error": tr("לא הצלחנו להתחבר ל-PayPal. נסו שוב בעוד רגע.")}, 502
-    ex("INSERT INTO payments(user_id,order_id,amount,currency,status) VALUES(?,?,?,?,?)", (uid, o["id"], f"{amount:.2f}", CURRENCY, "CREATED"))
+        _pp_fail_notice("יצירת הזמנה", err)
+        return {"error": tr("לא הצלחנו להתחבר ל-PayPal. נסו שוב בעוד רגע. לא חויבתם.")}, 502
+    ex("INSERT INTO payments(user_id,order_id,amount,currency,status) VALUES(?,?,?,?,?)", (uid, o["id"], f"{amount:.2f}", CURRENCY, "TEST" if test else "CREATED"))
     return {"id": o["id"]}
 
 @app.route("/pay/capture", methods=["POST"])
@@ -1660,6 +1705,28 @@ def pay_capture():
         mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום ממתין", f"תשלום {oid} ממתין לאישור של PayPal. אפשר לבדוק שוב מדף הניהול.\n{site()}/admin#pays")
         return {"ok": False, "pending": True}
     return {"ok": True}
+
+@app.route("/pay/test/create", methods=["POST"])
+@need_admin
+def pay_test_create():
+    if not PAY_ON: return {"error": tr("התשלום לא מוגדר כרגע.")}, 503
+    return _create_order(session.get("uid") or 0, test=True)
+
+@app.route("/pay/test/capture", methods=["POST"])
+@need_admin
+def pay_test_capture():
+    oid = request.form.get("orderID", "").strip()
+    row = q("SELECT * FROM payments WHERE order_id=? AND status='TEST'", (oid,), True)
+    if not row: return {"error": tr("ההזמנה לא נמצאה.")}, 404
+    try: o = pp("POST", f"/v2/checkout/orders/{oid}/capture", {}, req_id="capture-" + oid)
+    except PayPalError as err:
+        if err.issue() == "INSTRUMENT_DECLINED": return {"error": tr("התשלום נדחה. נסו כרטיס אחר או חשבון PayPal."), "restart": True}, 402
+        _pp_fail_notice("גבייה (בדיקה)", err); return {"error": tr("הגבייה נכשלה: ") + (err.issue() or str(err))[:120]}, 400
+    except Exception as err:
+        _pp_fail_notice("גבייה (בדיקה)", err); return {"error": tr("לא הצלחנו לאמת את התשלום מול PayPal.")}, 502
+    st, cap, payer = _check_order(o, row)
+    ex("UPDATE payments SET status=?, capture_id=?, payer=? WHERE order_id=?", ("TEST-" + st, cap, payer, oid))
+    return {"ok": st in ("COMPLETED", "PENDING"), "error": None if st != "BAD" else tr("התשלום לא תאם לסכום.")}
 
 def recheck_payment(oid):
     """מנהל: בודק שוב מול PayPal תשלום שנתקע (ממתין / תקלת רשת)."""
@@ -1784,6 +1851,16 @@ def admin_action(f):
             ex("INSERT INTO free_passes(email,note) VALUES(?,?)", (em, f.get("note", "").strip()[:80]))
         ex("UPDATE employers SET paid=1 WHERE user_id=(SELECT id FROM users WHERE email=?)", (em,))
         flash(f"{em} קיבל כניסה חינם. אם העסק כבר רשום, הוא יכול לפרסם מעכשיו; אם לא, זה יחול כשיירשם."); return True
+    if act == "pp_test":
+        if not PAY_ON: flash("PayPal לא מוגדר: חסרים PAYPAL_CLIENT_ID ו-PAYPAL_SECRET ב-Render."); return True
+        try:
+            _PP_TOKEN["v"] = None; _pp_token()
+            flash("✔ החיבור ל-PayPal תקין (" + ("כסף אמיתי – live" if PAYPAL_LIVE else "מצב בדיקה – sandbox") + "). אפשר לנסות תשלום בדיקה בדף התשלום.")
+        except Exception as err:
+            msg = str(err)
+            flash("✖ החיבור ל-PayPal נכשל: " + msg[:160] + (" · כנראה המפתחות לא תואמים למצב: למפתחות Live צריך ב-Render את PAYPAL_ENV=live, ולמפתחות Sandbox בלי PAYPAL_ENV."
+                                                          if "401" in msg or "invalid_client" in msg else ""))
+        return True
     if act == "free_del":
         ex("DELETE FROM free_passes WHERE email=?", (f.get("email", "").strip().lower(),)); flash("הכניסה החינמית בוטלה (עסק שכבר נרשם נשאר פטור; אפשר לסמן אותו כלא שילם)."); return True
     if not n: return False
@@ -2661,6 +2738,8 @@ html:not(.x3d) .fly.in .fly-c{opacity:1;transform:none}
 .bz-stage{height:auto;display:grid;gap:16px}.bz-ph,.bz-arc{display:none}.bz-stage .xb.bz-db{position:relative;width:100%;transform:none;opacity:1;font-size:2.6cqw}
 .fin{padding:84px 20px}}
 @media(prefers-reduced-motion:reduce){.fl,.fl>span,.p3,.fin-p i,.dots i{animation:none !important;transition:none !important}.sc{transition:none}.rvw .w>span{transform:none}}
+/* 7.1: שני מספרים בשורה בלוחות האישיים בטלפון */
+@media(max-width:760px){.dgrid{grid-template-columns:1fr 1fr !important;gap:10px}.dgrid .st{padding:12px 14px}.dgrid .st b{font-size:1.7rem}.dgrid .st .i{display:none}}
 @view-transition{navigation:auto}
 """
 
@@ -2826,7 +2905,7 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 {% else %}<div class="card empty">אין עסקים</div>{% endfor %}
 <h2 id="sys">מצב המערכת</h2><div class="card sys">
 <div><span class="tag {{ 'g' if diag.pp_id and diag.pp_sec else 'p' }}">{{ '✔' if diag.pp_id and diag.pp_sec else '✖' }}</span> <b>PayPal:</b>
-{% if diag.pp_id and diag.pp_sec %}מחובר · {{ 'כסף אמיתי (live)' if diag.live else 'מצב בדיקה (sandbox)' }}{% else %}לא מחובר – {% if not diag.pp_id %}חסר PAYPAL_CLIENT_ID{% endif %}{% if not diag.pp_id and not diag.pp_sec %} ו-{% endif %}{% if not diag.pp_sec %}חסר PAYPAL_SECRET{% endif %} ב-Render (השם צריך להיות בדיוק כך, באותיות גדולות){% endif %}</div>
+{% if diag.pp_id and diag.pp_sec %}מוגדר · {{ 'כסף אמיתי (live)' if diag.live else 'מצב בדיקה (sandbox)' }} <form method="post" style="display:inline"><input type="hidden" name="act" value="pp_test"><button class="btn sm white">בדיקת חיבור</button></form> <a class="btn sm white" href="/admin/pay-preview">תשלום בדיקה</a>{% else %}לא מחובר – {% if not diag.pp_id %}חסר PAYPAL_CLIENT_ID{% endif %}{% if not diag.pp_id and not diag.pp_sec %} ו-{% endif %}{% if not diag.pp_sec %}חסר PAYPAL_SECRET{% endif %} ב-Render (השם צריך להיות בדיוק כך, באותיות גדולות){% endif %}</div>
 <div><span class="tag {{ 'g' if diag.ai else 'o' }}">{{ '✔' if diag.ai else '–' }}</span> <b>Claude (בדיקת משרות אוטומטית):</b> {{ 'מחובר' if diag.ai else 'לא מחובר – לא חובה. בלעדיו כל משרה מחכה לאישור ידני שלך. להפעלה: ANTHROPIC_API_KEY ב-Render' }}</div>
 <div><span class="tag {{ 'g' if diag.mail else 'p' }}">{{ '✔' if diag.mail else '✖' }}</span> <b>שליחת מיילים:</b> {{ 'מחובר דרך ' ~ diag.mail_kind if diag.mail else 'לא מחובר' }}</div>
 <div><span class="tag o">!</span> <b>חשבונות מנהל (פטורים מתשלום):</b> <span dir="ltr">{{ diag.admins|join(', ') }}</span>. אתה מחובר עכשיו כ-<span dir="ltr">{{ diag.me_admin or 'קוד ניהול' }}</span>.</div></div>
@@ -2878,23 +2957,23 @@ T["pay"] = """{% extends 'base' %}{% block c %}<div class="payw">
 {% if preview %}<div class="paybar" style="grid-column:1/-1;margin:0"><div><b>תצוגה מקדימה למנהל.</b> ככה עסק חדש רואה את דף התשלום. {% if client_id %}התשלומים פעילים ({{ 'כסף אמיתי' if PAYPAL_LIVE else 'מצב בדיקה' }}).{% else %}<b>התשלומים עדיין כבויים:</b> חסרים PAYPAL_CLIENT_ID ו-PAYPAL_SECRET ב-Render, ולכן עסקים לא מתבקשים לשלם.{% endif %}</div><a class="btn white" href="/admin#pays">חזרה לניהול</a></div>{% endif %}
 <div class="card payc"><h2 style="margin-top:0">תשלום מאובטח</h2>
 {% if pend %}<div class="flash" style="width:auto;margin:0 0 14px">יש לך תשלום שממתין לאישור של PayPal. אין צורך לשלם שוב – נעדכן אותך במייל.</div>{% endif %}
-{% if preview %}<div class="ppfake"><span class="ppy">PayPal</span><span class="ppc">כרטיס אשראי / Debit or Credit Card</span><small class="mut">כאן יופיעו הכפתורים של PayPal. בתצוגה מקדימה הם לא פעילים.</small></div>
-{% elif not client_id %}<p class="mut">התשלום לא זמין כרגע. נסו שוב מאוחר יותר.</p>{% else %}
+{% if not client_id %}{% if preview %}<div class="ppfake"><span class="ppy">PayPal</span><span class="ppc">כרטיס אשראי / Debit or Credit Card</span><small class="mut">הכפתורים יופיעו כאן אחרי שתוסיף ב-Render את PAYPAL_CLIENT_ID ו-PAYPAL_SECRET.</small></div>{% else %}<p class="mut">התשלום לא זמין כרגע. נסו שוב מאוחר יותר.</p>{% endif %}{% else %}
+{% if preview %}<div class="pmsg on" style="margin:0 0 14px">זה תשלום בדיקה אמיתי של {{ '%.2f'|format(price) }} ₪{{ ' (כסף אמיתי – אפשר להחזיר אותו אחר כך מתוך PayPal)' if PAYPAL_LIVE else ' (מצב בדיקה – כסף מדומה של PayPal Sandbox)' }}. הוא לא משנה שום דבר באתר, רק בודק שהתשלום עובד מקצה לקצה. אי אפשר לשלם לחשבון PayPal של עצמך, אז שלמו בכרטיס או בחשבון של מישהו אחר.</div>{% endif %}
 <p class="mut sm">אפשר לשלם עם חשבון PayPal, או בכרטיס אשראי (מאסטרקארד, ויזה ועוד) בלי לפתוח חשבון. פרטי הכרטיס מוזנים ישירות אצל PayPal ולא נשמרים אצלנו.</p>
-<label class="agree"><input type="checkbox" id="agree"> קראתי ואני מסכים/ה ל<a href="/terms#pay" target="_blank"><u>תנאי השימוש ומדיניות הביטול</u></a></label>
-<div id="ppb"></div><p id="pmsg" class="pmsg" role="status" aria-live="polite"></p>
-<script>const PT='{{ session.t }}',pmsg=t=>{const m=document.getElementById('pmsg');m.textContent=t;m.classList.toggle('on',!!t)};
-function ppFail(){pmsg('לא הצלחנו לטעון את PayPal. בדקו את החיבור לאינטרנט ורעננו את הדף.')}</script>
+<div id="ppb"><p class="mut sm" id="ppl">טוען את כפתורי PayPal...</p></div><p id="pmsg" class="pmsg" role="status" aria-live="polite"></p>
+<p class="mut sm" style="margin-top:10px">בלחיצה על אחד מכפתורי התשלום אני מאשר/ת את <a href="/terms#pay" target="_blank"><u>תנאי השימוש ומדיניות הביטול</u></a>.</p>
+<script>const PT='{{ session.t }}',PRE={{ 'true' if preview else 'false' }},pmsg=t=>{const m=document.getElementById('pmsg');m.textContent=t;m.classList.toggle('on',!!t);if(t)m.scrollIntoView({block:'nearest',behavior:'smooth'})};
+function ppFail(){const l=document.getElementById('ppl');if(l)l.remove();pmsg('לא הצלחנו לטעון את PayPal. בדקו את החיבור לאינטרנט, כבו חוסם פרסומות אם יש, ורעננו את הדף.')}</script>
 <script src="https://www.paypal.com/sdk/js?client-id={{ client_id|urlencode }}&currency=ILS&intent=capture&components=buttons&enable-funding=card&locale={{ 'en_US' if lang=='en' else 'he_IL' }}" onerror="ppFail()"></script>
-<script>if(window.paypal){let busy=false;paypal.Buttons({style:{layout:'vertical',shape:'rect',label:'pay',height:48},
-onInit(d,a){const c=document.getElementById('agree');a.disable();c.addEventListener('change',()=>{c.checked?a.enable():a.disable();if(c.checked)pmsg('')})},
-onClick(){if(!document.getElementById('agree').checked)pmsg('כדי להמשיך יש לסמן שקראת את התנאים.')},
-async createOrder(){pmsg('');const r=await fetch('/pay/create',{method:'POST',body:new URLSearchParams({_t:PT})});const d=await r.json().catch(()=>({}));
+<script>if(!window.paypal)ppFail();else{let busy=false;paypal.Buttons({style:{layout:'vertical',shape:'rect',label:'pay',height:48},
+onInit(){const l=document.getElementById('ppl');if(l)l.remove()},
+onClick(){pmsg('')},
+async createOrder(){pmsg('');const r=await fetch(PRE?'/pay/test/create':'/pay/create',{method:'POST',body:new URLSearchParams({_t:PT})});const d=await r.json().catch(()=>({error:'השרת לא החזיר תשובה תקינה. רעננו את הדף ונסו שוב.'}));
  if(!r.ok){if(d.done){location.href='/employer';}throw new Error(d.error||'שגיאה ביצירת התשלום. לא חויבתם.')}return d.id},
 async onApprove(data,actions){if(busy)return;busy=true;pmsg('מאמתים את התשלום, רק רגע...');
- try{const r=await fetch('/pay/capture',{method:'POST',body:new URLSearchParams({_t:PT,orderID:data.orderID})});const d=await r.json().catch(()=>({}));
+ try{const r=await fetch(PRE?'/pay/test/capture':'/pay/capture',{method:'POST',body:new URLSearchParams({_t:PT,orderID:data.orderID})});const d=await r.json().catch(()=>({}));
  if(d.restart){busy=false;pmsg(d.error);return actions.restart()}
- if(d.ok){location.href='/employer?paid=1';return}if(d.pending){location.reload();return}
+ if(d.ok){if(PRE){pmsg('✓ תשלום הבדיקה הצליח! PayPal מחובר ועובד. אפשר להחזיר את הכסף מתוך חשבון ה-PayPal (Activity ← Refund).');busy=false;return}location.href='/employer?paid=1';return}if(d.pending){location.reload();return}
  pmsg(d.error||'לא הצלחנו לאמת את התשלום. אם חויבתם, הוא יאומת בקרוב. אל תשלמו שוב.')}catch(e){pmsg('לא הצלחנו לאמת את התשלום. אם חויבתם, הוא יאומת בקרוב. אל תשלמו שוב.')}busy=false},
 onCancel(){pmsg('התשלום בוטל. לא חויבתם.')},
 onError(e){pmsg((e&&e.message&&e.message.length<160&&/[\u0590-\u05FFa-z]/i.test(e.message))?e.message:'משהו השתבש מול PayPal. לא חויבתם. נסו שוב.')}
@@ -2940,7 +3019,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 7.0 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 7.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -3027,7 +3106,7 @@ T["job"] = """{% extends 'base' %}{% block c %}
 
 T["assistant"] = """{% extends 'base' %}{% block c %}
 <section class="assistant-hero rv">
-  <div><span class="xkick"><b>TeenJobs AI</b> עוזר קריירה חכם</span><h1>מה נעשה בצעד הבא?</h1><p class="lead">נסו לעזור בכתיבת פנייה למעסיק, הכנה לראיון, קורות חיים ראשונים או בחירת תחום עבודה.</p></div>
+  <div><span class="xkick"><b>{{ 'TeenJobs AI' if AI_ON else 'TeenJobs' }}</b> עוזר קריירה</span><h1>מה נעשה בצעד הבא?</h1><p class="lead">אני יכול לעזור בכתיבת פנייה למעסיק, בהכנה לראיון, בקורות חיים ראשונים ובבחירת תחום עבודה.</p></div>
   <div class="assistant-orb" aria-hidden="true"><svg class="i"><use href="#i-bolt"/></svg></div>
 </section>
 <div class="assistant-layout">
@@ -3038,7 +3117,7 @@ T["assistant"] = """{% extends 'base' %}{% block c %}
       <button class="btn">שליחת שאלה</button>
     </form>
   </section>
-  <aside class="assistant-side"><div class="card"><h2>עבודה שמחפשת עכשיו</h2>{% if rec %}<div class="assistant-recs">{% for j in rec %}<a href="/job/{{j.id}}"><span class="ava"><svg class="i"><use href="#i-{{TICON.get(j.jtype,'briefcase')}}"/></svg></span><span><b>{{j.title}}</b><small>{{j.city|tr}} · {{j.business}}</small></span><b>{{'%g'|format(j.wage)}} ₪</b></a>{% endfor %}</div>{% else %}<p class="mut">עוד לא נוספו משרות פתוחות.</p>{% endif %}</div></aside>
+  <aside class="assistant-side"><div class="card"><h2>משרות פתוחות עכשיו</h2>{% if rec %}<div class="assistant-recs">{% for j in rec %}<a href="/job/{{j.id}}"><span class="ava"><svg class="i"><use href="#i-{{TICON.get(j.jtype,'briefcase')}}"/></svg></span><span><b>{{j.title}}</b><small>{{j.city|tr}} · {{j.business}}</small></span><b>{{'%g'|format(j.wage)}} ₪</b></a>{% endfor %}</div>{% else %}<p class="mut">עוד לא נוספו משרות פתוחות.</p>{% endif %}</div></aside>
 </div>{% endblock %}"""
 
 T["map"] = """{% extends 'base' %}{% block c %}
