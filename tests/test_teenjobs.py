@@ -39,6 +39,18 @@ def test_english_has_no_leftover_hebrew_on_guides(client):
         text = re.sub(r"<(script|style)[\s\S]*?</\1>|<[^>]+>", " ", main)
         assert not re.search(r"[֐-׿]{3,}", text), p
 
+def test_home_experience(client, make, mod):
+    _, uid = make.employer(); make.job(uid, title="מלצרות בבית קפה")
+    c = client(); b = c.get("/").get_data(as_text=True)
+    for part in ('id="story"', 'id="p3"', 'id="app3"', 'data-scene="4"', 'class="jr-track"', 'id="hcat"', 'class="bz-stage"', 'class="fin', 'src="/static/home.js"', 'href="/jobs"', 'action="/jobs"'):
+        assert part in b, part
+    js = c.get("/static/home.js"); assert js.status_code == 200 and "requestAnimationFrame" in js.get_data(as_text=True)
+    main = re.search(r'<main id="mn">(.*?)</main>', client().lang("en").get("/").get_data(as_text=True), re.S).group(1)
+    text = re.sub(r"<(script|style)[\s\S]*?</\1>|<[^>]+>", " ", main)
+    for r in mod.q("SELECT j.title, e.business FROM jobs j JOIN employers e ON e.user_id=j.employer_id"):
+        text = text.replace(r["title"], "").replace(r["business"], "")         # תוכן שמשתמשים כתבו נשאר כמו שהוא
+    assert not re.search(r"[֐-׿]{3,}", text)          # כל הטקסט של האתר מתורגם לאנגלית
+
 # ---------- חוק עבודת הנוער ----------
 def test_wage_floor_by_age(mod):
     assert mod.wage_floor(14) == mod.wage_floor(15) == 26.07 and mod.wage_floor(16) == 27.94 and mod.wage_floor(17) == 30.92 and mod.wage_floor(18) == 35.40
