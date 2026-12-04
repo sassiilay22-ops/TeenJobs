@@ -1335,7 +1335,7 @@ def account():
             ex(f"DELETE FROM {t} WHERE job_id IN (SELECT id FROM jobs WHERE employer_id=?)", (uid,))
         for sql in ("DELETE FROM jobs WHERE employer_id=?", "DELETE FROM employers WHERE user_id=?", "DELETE FROM apps WHERE user_id=?",
                     "DELETE FROM favs WHERE user_id=?", "DELETE FROM ratings WHERE user_id=?", "DELETE FROM reports WHERE user_id=?",
-                    "DELETE FROM otps WHERE uid=?", "DELETE FROM users WHERE id=?"):
+                    "DELETE FROM otps WHERE uid=?", "DELETE FROM alerts WHERE user_id=?", "DELETE FROM users WHERE id=?"):
             ex(sql, (uid,))
         l = session.get("lang"); session.clear()
         if l: session["lang"] = l
@@ -1416,7 +1416,8 @@ def fav(jid):
     uid = session["uid"]
     if q("SELECT 1 FROM favs WHERE user_id=? AND job_id=?", (uid, jid), True):
         ex("DELETE FROM favs WHERE user_id=? AND job_id=?", (uid, jid))
-    else: ex("INSERT INTO favs VALUES(?,?)", (uid, jid))
+    elif q("SELECT 1 FROM jobs WHERE id=? AND approved=1 AND active=1", (jid,), True): ex("INSERT INTO favs VALUES(?,?)", (uid, jid))
+    else: abort(404)
     ref = request.referrer or ""
     return redirect(ref if ref.startswith(request.host_url) else f"/job/{jid}")
 
@@ -2756,7 +2757,7 @@ h1,h2,h3{letter-spacing:-.025em}
 [data-theme=dark] .nav{background:rgba(12,10,9,.72);border-bottom:1px solid rgba(255,236,220,.08)}
 [data-theme=dark] .ib{border-color:rgba(255,236,220,.14);border-radius:999px;background:rgba(255,255,255,.03)}
 [data-theme=dark] .ib:hover{background:rgba(255,255,255,.08);color:var(--ink);box-shadow:none;transform:none}
-[data-theme=dark] :is(.card,.job,.st,.fx>*,.xb,.hc,.faq details,.empty,.xempty,.box,.panel){border-color:rgba(255,236,220,.1) !important;box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 24px 48px -30px rgba(0,0,0,.9) !important;background-color:var(--sf)}
+[data-theme=dark] :is(.card,.job,.st,.fx>*,.xb,.hc,.faq details,.empty,.xempty,.box,.panel){border-color:rgba(255,236,220,.1) !important;box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 24px 48px -30px rgba(0,0,0,.9) !important}
 [data-theme=dark] :is(input,select,textarea){background:#100D0B;border-color:rgba(255,236,220,.14);color:var(--ink);box-shadow:none}
 [data-theme=dark] :is(input,select,textarea):focus{border-color:var(--v);box-shadow:var(--focus)}
 [data-theme=dark] .xkick{border-color:rgba(255,236,220,.12);background:rgba(255,255,255,.03)}
