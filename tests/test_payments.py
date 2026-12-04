@@ -29,6 +29,27 @@ def test_connection_check_explains_key_mismatch(client, pay_on, monkeypatch):
     with c.c.session_transaction() as s: msgs = " ".join(m for _, m in s.get("_flashes", []))
     assert "נכשל" in msgs and "PAYPAL_ENV=live" in msgs
 
+def test_admin_sees_exact_reason(client, pay_on, monkeypatch):
+    def boom(*a, **k): raise pay_on.PayPalError(401, {"error": "invalid_client"})
+    monkeypatch.setattr(pay_on, "pp", boom); pay_on.ex("DELETE FROM hits")
+    r = client().login("", admin=True).post("/pay/test/create")
+    assert r.status_code == 502 and "PAYPAL_ENV" in r.get_json()["error"]
+
+def test_connection_check_creates_order(client, pay_on, monkeypatch):
+    monkeypatch.setattr(pay_on, "_pp_token", lambda: "tok")
+    def no_perm(*a, **k): raise pay_on.PayPalError(403, {"name": "NOT_AUTHORIZED"})
+    monkeypatch.setattr(pay_on, "pp", no_perm)
+    c = client().login("", admin=True); c.post("/admin", {"act": "pp_test"})
+    with c.c.session_transaction() as s: msgs = " ".join(m for _, m in s.get("_flashes", []))
+    assert "Accept payments" in msgs
+    monkeypatch.setattr(pay_on, "pp", lambda *a, **k: {"id": "X"})
+    c.post("/admin", {"act": "pp_test"})
+    with c.c.session_transaction() as s: msgs = " ".join(m for _, m in s.get("_flashes", []))
+    assert "מוכן לקבל תשלום" in msgs
+
+def test_explain_network_error(mod):
+    assert "תקלת רשת" in mod.pp_explain(TimeoutError())
+
 def test_failed_order_tells_user_and_admin(client, make, pay_on, sent, monkeypatch):
     def boom(*a, **k): raise pay_on.PayPalError(401, {"error": "invalid_client"})
     monkeypatch.setattr(pay_on, "pp", boom)

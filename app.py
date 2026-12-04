@@ -39,7 +39,7 @@ PROD = bool(os.environ.get("RENDER") or os.environ.get("PRODUCTION"))
 # ---------- תשלום על פרסום עסק (PayPal: חשבון PayPal או כרטיס אשראי) ----------
 PAYPAL_CLIENT_ID = os.environ.get("PAYPAL_CLIENT_ID", "").strip()
 PAYPAL_SECRET = os.environ.get("PAYPAL_SECRET", "").strip()
-PAYPAL_LIVE = os.environ.get("PAYPAL_ENV", "sandbox").strip().lower() == "live"     # sandbox = כסף של בדיקה, live = כסף אמיתי
+PAYPAL_LIVE = os.environ.get("PAYPAL_ENV", "sandbox").strip().lower() in ("live", "production", "prod")     # sandbox = כסף של בדיקה, live = כסף אמיתי
 PAYPAL_API = "https://api-m.paypal.com" if PAYPAL_LIVE else "https://api-m.sandbox.paypal.com"
 PAY_ON = bool(PAYPAL_CLIENT_ID and PAYPAL_SECRET)          # בלי מפתחות – אין חובת תשלום והאתר עובד כרגיל
 CURRENCY = "ILS"
@@ -1642,14 +1642,34 @@ def pay_create():
     if biz_paid(uid): return {"error": tr("כבר שילמת. אין צורך לשלם שוב."), "done": True}, 409
     return _create_order(uid)
 
+def pp_explain(err):
+    """מסביר בעברית פשוטה מה PayPal ענה ומה עושים. לא מציג מפתחות."""
+    mode = "Live (כסף אמיתי)" if PAYPAL_LIVE else "Sandbox (מצב בדיקה)"
+    if not isinstance(err, PayPalError):
+        return f"השרת לא הצליח להגיע ל-PayPal (תקלת רשת: {type(err).__name__}). נסו שוב בעוד דקה."
+    b = err.body if isinstance(err.body, dict) else {}
+    code = " ".join(str(x) for x in (b.get("error"), b.get("name"), err.issue()) if x)
+    if err.status == 401 or "invalid_client" in code:
+        return (f"PayPal לא מכיר את המפתחות במצב {mode}. "
+                "מפתחות Sandbox עובדים רק בלי PAYPAL_ENV ב-Render, ומפתחות Live רק עם PAYPAL_ENV=live. "
+                "בדקו גם שה-Client ID וה-Secret הועתקו במלואם (באייקון ההעתקה) ומאותה אפליקציה ומאותו מצב (Sandbox או Live).")
+    if err.status == 403 or any(k in code for k in ("NOT_AUTHORIZED", "PERMISSION_DENIED")):
+        return ("לאפליקציה ב-PayPal אין הרשאה לקבל תשלומים. ב-developer.paypal.com: Apps & Credentials, פותחים את האפליקציה, "
+                "ובחלק Features מסמנים Accept payments ושומרים.")
+    if any(k in code for k in ("PAYEE_ACCOUNT_RESTRICTED", "PAYEE_ACCOUNT_LOCKED_OR_CLOSED", "PAYEE_ACCOUNT_INVALID", "PAYEE_NOT_CONSENTED")):
+        return ("חשבון ה-PayPal שמקבל את הכסף מוגבל או לא הושלם. היכנסו ל-PayPal ובדקו אם יש התראות: אימות אימייל, "
+                "פרטי העסק, אימות זהות או חיבור חשבון בנק.")
+    if "CURRENCY_NOT_SUPPORTED" in code:
+        return "חשבון ה-PayPal לא מקבל שקלים (ILS). בהגדרות החשבון ב-PayPal מוסיפים מטבע ILS."
+    return f"PayPal החזיר שגיאה {err.status}: {code or 'ללא פירוט'}. אפשר לשלוח לי את השורה הזו ואבדוק."
+
 def _pp_fail_notice(stage, err):
     """כשהחיבור ל-PayPal נכשל, המנהל מקבל מייל עם הסיבה (לכל היותר פעם ב-30 דקות)."""
     try:
         print(f"⚠ PayPal ({stage}):", err)
         if hits_count("ppfail", 1800) == 0:
             hit("ppfail")
-            hint = ("נראה שהמפתחות לא תואמים למצב. אם המפתחות הם של Live, צריך ב-Render את PAYPAL_ENV=live. אם הם של Sandbox, בלי PAYPAL_ENV."
-                    if "invalid_client" in str(err) or "401" in str(err) else "פרטים נוספים בלוגים של Render.")
+            hint = pp_explain(err)
             mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום PayPal נכשל ({stage})", f"ניסיון תשלום נכשל.\nשלב: {stage}\nשגיאה: {str(err)[:400]}\n\n{hint}\nבדיקה מהירה: {site()}/admin#sys")
     except Exception as e2:
         print("⚠", e2)
@@ -1665,6 +1685,7 @@ def _create_order(uid, test=False):
         o = pp("POST", "/v2/checkout/orders", body, req_id="create-" + secrets.token_hex(16))
     except Exception as err:
         _pp_fail_notice("יצירת הזמנה", err)
+        if is_admin(): return {"error": "✖ " + pp_explain(err)}, 502      # רק המנהל רואה את הסיבה המלאה
         return {"error": tr("לא הצלחנו להתחבר ל-PayPal. נסו שוב בעוד רגע. לא חויבתם.")}, 502
     ex("INSERT INTO payments(user_id,order_id,amount,currency,status) VALUES(?,?,?,?,?)", (uid, o["id"], f"{amount:.2f}", CURRENCY, "TEST" if test else "CREATED"))
     return {"id": o["id"]}
@@ -1854,13 +1875,18 @@ def admin_action(f):
         flash(f"{em} קיבל כניסה חינם. אם העסק כבר רשום, הוא יכול לפרסם מעכשיו; אם לא, זה יחול כשיירשם."); return True
     if act == "pp_test":
         if not PAY_ON: flash("PayPal לא מוגדר: חסרים PAYPAL_CLIENT_ID ו-PAYPAL_SECRET ב-Render."); return True
+        mode = "כסף אמיתי – live" if PAYPAL_LIVE else "מצב בדיקה – sandbox"
+        cid = PAYPAL_CLIENT_ID[:6] + "…"          # ה-Client ID ציבורי (מופיע בדף התשלום), אז מותר להציג את תחילתו
         try:
             _PP_TOKEN["v"] = None; _pp_token()
-            flash("✔ החיבור ל-PayPal תקין (" + ("כסף אמיתי – live" if PAYPAL_LIVE else "מצב בדיקה – sandbox") + "). אפשר לנסות תשלום בדיקה בדף התשלום.")
         except Exception as err:
-            msg = str(err)
-            flash("✖ החיבור ל-PayPal נכשל: " + msg[:160] + (" · כנראה המפתחות לא תואמים למצב: למפתחות Live צריך ב-Render את PAYPAL_ENV=live, ולמפתחות Sandbox בלי PAYPAL_ENV."
-                                                          if "401" in msg or "invalid_client" in msg else ""))
+            flash(f"✖ החיבור ל-PayPal נכשל ({mode}, Client ID שמתחיל ב-{cid}): " + pp_explain(err)); return True
+        try:       # הזמנה אמיתית בלי גבייה: בודקת שהחשבון מסוגל לקבל תשלום. אף אחד לא מחויב, וההזמנה פגה לבד
+            pp("POST", "/v2/checkout/orders", {"intent": "CAPTURE", "purchase_units": [{"custom_id": "check", "amount": {"currency_code": CURRENCY, "value": f"{price_now():.2f}"}}]},
+               req_id="check-" + secrets.token_hex(12))
+        except Exception as err:
+            flash(f"✖ המפתחות תקינים, אבל PayPal לא מאפשר ליצור תשלום ({mode}): " + pp_explain(err)); return True
+        flash(f"✔ החיבור ל-PayPal תקין ({mode}, Client ID שמתחיל ב-{cid}), והחשבון מוכן לקבל תשלום. אפשר לנסות תשלום בדיקה בדף התשלום.")
         return True
     if act == "free_del":
         ex("DELETE FROM free_passes WHERE email=?", (f.get("email", "").strip().lower(),)); flash("הכניסה החינמית בוטלה (עסק שכבר נרשם נשאר פטור; אפשר לסמן אותו כלא שילם)."); return True
@@ -2830,6 +2856,8 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(255,206,140,.85),transparent 6
 .phn[data-pos=e]{transform:translate(-50%,-50%) translateX(-52%) rotate(-7deg) scale(.8)}
 .pst b{font-size:2rem}.pst>span{font-size:.88rem}}
 @media(prefers-reduced-motion:reduce){.phn{transition:none}}
+/* 8.3: עובדות המשרה בשתי עמודות בטלפון */
+@media(max-width:760px){.facts{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important}.facts>div{padding:10px 12px !important;min-width:0}.facts b{font-size:.98rem;overflow-wrap:anywhere}}
 .skl{display:block;height:.62em;border-radius:99px;background:color-mix(in srgb,var(--ink) 16%,transparent);margin:.28em 0}.skl.w70{width:72%}.skl.w45{width:46%;opacity:.65}.sc-w.skw{display:block;width:3.2em;height:1.5em;border-radius:99px;background:color-mix(in srgb,var(--v) 38%,transparent)}.sc-job.sk .sc-jt{flex:1}.xr .skl{flex:1;max-width:8em;height:.7em}.xr>span{display:flex;align-items:center;gap:8px}
 
 """
@@ -3110,7 +3138,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 8.0 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 8.3 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
