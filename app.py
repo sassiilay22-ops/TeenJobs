@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, job_id INTEGER, user_
 CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, user_id INTEGER, city TEXT, jtype TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS alert_log(job_id INTEGER PRIMARY KEY, sent INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS hits(k TEXT, t REAL);
+CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 """
 SCHEMA_PG = (SCHEMA.replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
              .replace("TEXT DEFAULT CURRENT_TIMESTAMP", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
@@ -419,7 +420,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -922,7 +923,7 @@ def home():
     cats = {r["jtype"]: r["c"] for r in q("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
     ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": BRAND, "alternateName": ["Teen Jobs", "טין ג'ובס"], "url": site() + "/", "inLanguage": "he"},
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/", "logo": site() + "/logo.png"}]
-    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, pay_on=PAY_ON, price=price_now(), guides=guide_items())
+    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, guides=guide_items())
 
 ASSIST_SYSTEM = """אתה עוזר הקריירה של TeenJobs, אתר עבודה לבני נוער בישראל בגילאי 14–21.
 עונים בעברית פשוטה וחמה, בגובה העיניים, ב-3 עד 6 משפטים או רשימה קצרה. בלי markdown כבד.
@@ -1568,9 +1569,23 @@ def pp(method, path, data=None, req_id=None):
     hdr = {"PayPal-Request-Id": req_id} if req_id else {}
     return _pp_http(method, path, data, hdr, auth="Bearer " + _pp_token())
 
+_FREE = {"v": False, "t": 0.0}
+def free_all():
+    """המנהל יכול להפוך את הפרסום לחינם לכל העסקים בלחיצה. נשמר במסד, עם זיכרון קצר כדי לא לשאול בכל בקשה."""
+    if time.time() - _FREE["t"] > 15:
+        r = q("SELECT v FROM settings WHERE k='free_all'", (), True)
+        _FREE.update(v=bool(r and r["v"] == "1"), t=time.time())
+    return _FREE["v"]
+
+def set_free_all(on):
+    ex("INSERT INTO settings(k, v) VALUES('free_all', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", ("1" if on else "0",))
+    _FREE.update(v=bool(on), t=time.time())
+
+def pay_required(): return PAY_ON and not free_all()
+
 def biz_paid(uid):
-    """האם המעסיק רשאי לפרסם: שילם, או שהתשלום כבוי, או שהוא מנהל."""
-    if not PAY_ON or is_admin(): return True
+    """האם המעסיק רשאי לפרסם: שילם, או שהתשלום כבוי, או שהפרסום חינם לכולם, או שהוא מנהל."""
+    if not pay_required() or is_admin(): return True
     e = q("SELECT paid FROM employers WHERE user_id=?", (uid,), True)
     return bool(e and e["paid"])
 
@@ -1621,7 +1636,9 @@ def pay_page():
     if PAY_ON and is_admin():      # המנהל פטור מתשלום – מסבירים במקום להחזיר בשקט
         flash("אתה מחובר כמנהל, ולכן פטור מתשלום ולא תתבקש לשלם. כדי לנסות תשלום אמיתי, התחבר עם אימייל אחר שאינו מנהל.")
         return redirect("/admin/pay-preview")
-    if biz_paid(uid): return redirect("/employer")
+    if biz_paid(uid):
+        if free_all(): flash("כרגע הפרסום באתר בחינם לכל העסקים. אין צורך לשלם.")
+        return redirect("/employer")
     pend = q("SELECT 1 FROM payments WHERE user_id=? AND status='PENDING'", (uid,), True)
     return render_template("pay", emp=emp, price=price_now(), list_price=LIST_PRICE, launch=launch_on(), until=LAUNCH_UNTIL,
                            client_id=PAYPAL_CLIENT_ID, pend=pend, title="תשלום על פרסום העסק")
@@ -1888,6 +1905,10 @@ def admin_action(f):
             flash(f"✖ המפתחות תקינים, אבל PayPal לא מאפשר ליצור תשלום ({mode}): " + pp_explain(err)); return True
         flash(f"✔ החיבור ל-PayPal תקין ({mode}, Client ID שמתחיל ב-{cid}), והחשבון מוכן לקבל תשלום. אפשר לנסות תשלום בדיקה בדף התשלום.")
         return True
+    if act in ("free_all_on", "free_all_off"):
+        set_free_all(act == "free_all_on")
+        flash("✔ מעכשיו הפרסום בחינם לכל העסקים. אף אחד לא יתבקש לשלם עד שתכבה את זה." if act == "free_all_on"
+              else "✔ התשלום חזר. עסקים חדשים שעוד לא שילמו יתבקשו לשלם לפני פרסום משרה."); return True
     if act == "free_del":
         ex("DELETE FROM free_passes WHERE email=?", (f.get("email", "").strip().lower(),)); flash("הכניסה החינמית בוטלה (עסק שכבר נרשם נשאר פטור; אפשר לסמן אותו כלא שילם)."); return True
     if not n: return False
@@ -2856,6 +2877,7 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(255,206,140,.85),transparent 6
 .phn[data-pos=e]{transform:translate(-50%,-50%) translateX(-52%) rotate(-7deg) scale(.8)}
 .pst b{font-size:2rem}.pst>span{font-size:.88rem}}
 @media(prefers-reduced-motion:reduce){.phn{transition:none}}
+.freeall.on{border-color:var(--v) !important;background:color-mix(in srgb,var(--v) 12%,var(--sf)) !important}
 /* 8.3: עובדות המשרה בשתי עמודות בטלפון */
 @media(max-width:760px){.facts{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important}.facts>div{padding:10px 12px !important;min-width:0}.facts b{font-size:.98rem;overflow-wrap:anywhere}}
 .skl{display:block;height:.62em;border-radius:99px;background:color-mix(in srgb,var(--ink) 16%,transparent);margin:.28em 0}.skl.w70{width:72%}.skl.w45{width:46%;opacity:.65}.sc-w.skw{display:block;width:3.2em;height:1.5em;border-radius:99px;background:color-mix(in srgb,var(--v) 38%,transparent)}.sc-job.sk .sc-jt{flex:1}.xr .skl{flex:1;max-width:8em;height:.7em}.xr>span{display:flex;align-items:center;gap:8px}
@@ -3034,6 +3056,8 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 {% for fp in passes %}<form method="post" class="row" style="margin-top:10px;padding-top:10px;border-top:2px dashed var(--soft)"><span><b dir="ltr">{{fp.email}}</b>{% if fp.note %} · <span class="mut">{{fp.note}}</span>{% endif %}</span><input type="hidden" name="email" value="{{fp.email}}"><button class="btn sm ghost" name="act" value="free_del">ביטול</button></form>{% endfor %}</div>
 
 <h2 id="pays">תשלומים</h2>
+<form method="post" class="card row freeall{{ ' on' if FREE_ALL else '' }}" style="margin-bottom:12px"><div class="grow"><b>{{ '🎁 הפרסום חינם לכל העסקים' if FREE_ALL else 'פרסום בחינם לכולם' }}</b><br><span class="mut sm">{{ 'כרגע אף עסק לא מתבקש לשלם. עסקים שכבר שילמו לא מושפעים.' if FREE_ALL else 'בלחיצה אחת כל העסקים יכולים לפרסם בלי לשלם, עד שתכבה את זה. מתאים לתקופת השקה או למבצע.' }}</span></div>
+<button class="btn{{ ' white' if FREE_ALL else ' neon' }}" name="act" value="{{ 'free_all_off' if FREE_ALL else 'free_all_on' }}">{{ 'להחזיר את התשלום' if FREE_ALL else 'להפוך לחינם לכולם' }}</button></form>
 {% if not pay_on %}<div class="card"><b>התשלומים כבויים.</b> <span class="mut">כדי להפעיל, מוסיפים ב-Render את PAYPAL_CLIENT_ID ו-PAYPAL_SECRET (הסבר ב-README). עד אז עסקים יכולים לפרסם בחינם.</span></div>
 {% else %}<div class="card row" style="margin-bottom:12px"><a class="btn sm white" href="/admin/pay-preview">תצוגה מקדימה של דף התשלום</a><span>מצב: <span class="tag {{ 'g' if pay_live else 'o' }}">{{ 'כסף אמיתי (live)' if pay_live else 'מצב בדיקה (sandbox)' }}</span> · מחיר נוכחי: <b>{{ '%.2f'|format(price) }} ₪</b></span><span>הכנסות: <b>{{ '%.2f'|format(income) }} ₪</b></span></div>{% endif %}
 {% for p in pays %}<div class="card adm-row"><div class="grow"><b>{{p.business or '—'}}</b> · <span dir="ltr" class="mut">{{p.email}}</span> · {{p.amount}} {{p.currency}}
@@ -3138,7 +3162,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 8.3 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 8.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -3263,7 +3287,7 @@ T["employers"] = """{% extends 'base' %}{% block c %}<section class="hero emph">
 
 T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc"><div class="flash">טיוטה: יש לאשר את הנוסח מול עורך דין לפני השקה.</div>
 {% if page=='terms' %}<h1>תנאי שימוש</h1><ul><li>הפלטפורמה מחברת בין בני נוער בגילאי 14–21 לבין מעסיקים, ואינה המעסיק.</li><li>קטינים משתמשים בפלטפורמה בידיעת הוריהם ובאחריותם.</li><li>מעסיקים מתחייבים לעמוד בחוק עבודת הנוער, כולל גיל, שעות ושכר.</li><li>משרות נבדקות לפני פרסום, ואנו רשאים להסיר משרה או לחסום משתמש.</li><li>אסור למסור מידע כוזב או לבקש תשלום ממועמדים.</li></ul>
-<h2 id="pay">תשלום על פרסום עסק</h2><ul><li>פרסום עסק באתר כרוך בתשלום חד-פעמי, בסכום שמוצג בדף התשלום לפני החיוב. אין מנוי ואין חיובים חוזרים.</li><li>התשלום מתבצע דרך PayPal, בחשבון PayPal או בכרטיס אשראי. פרטי הכרטיס אינם נשמרים אצלנו.</li><li>התשלום אינו מבטיח אישור: כל עסק ומשרה נבדקים. אם העסק לא אושר לפרסום על ידי הצוות, התשלום יוחזר במלואו.</li><li>ביטול עסקה והחזר כספי בהתאם לחוק הגנת הצרכן. לבקשת ביטול פנו לתמיכה.</li><li>עסק שיוסר בגלל הפרת התנאים (למשל משרה מזויפת או לא חוקית) לא יקבל החזר.</li></ul>
+<h2 id="pay">תשלום על פרסום עסק</h2><ul><li>פרסום עסק באתר כרוך בתשלום חד-פעמי, בסכום שמוצג בדף התשלום לפני החיוב. אין מנוי ואין חיובים חוזרים.</li><li>מדי פעם האתר רשאי להציע פרסום בחינם לכל העסקים, לתקופה שהוא קובע. עסק שכבר שילם לא מקבל החזר בגלל מבצע כזה.</li><li>התשלום מתבצע דרך PayPal, בחשבון PayPal או בכרטיס אשראי. פרטי הכרטיס אינם נשמרים אצלנו.</li><li>התשלום אינו מבטיח אישור: כל עסק ומשרה נבדקים. אם העסק לא אושר לפרסום על ידי הצוות, התשלום יוחזר במלואו.</li><li>ביטול עסקה והחזר כספי בהתאם לחוק הגנת הצרכן. לבקשת ביטול פנו לתמיכה.</li><li>עסק שיוסר בגלל הפרת התנאים (למשל משרה מזויפת או לא חוקית) לא יקבל החזר.</li></ul>
 {% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><ul><li>אנו שומרים אימייל, שם, גיל, עיר וכישורים שהמשתמש מזין.</li><li>אין חשיפה ציבורית של טלפון או כתובת. מעסיק רואה פרופיל רק לאחר הגשת מועמדות.</li><li>הכניסה מאובטחת בקוד חד-פעמי לאימייל.</li><li>איננו מוכרים מידע לצדדים שלישיים.</li><li>אפשר לבקש מחיקת חשבון דרך עמוד התמיכה.</li></ul>
 {% else %}<h1>תמיכה ויצירת קשר</h1><p>לשאלות, בקשות מחיקת מידע ודיווחים: {% if SUPPORT %}<a href="mailto:{{SUPPORT}}"><b>{{SUPPORT}}</b></a>{% else %}כתובת התמיכה תתעדכן בקרוב.{% endif %}</p><p>לדיווח על משרה חשודה השתמשו בכפתור הדיווח בדף המשרה.</p>{% endif %}</div>{% endblock %}"""
 
@@ -3489,6 +3513,8 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+כרגע הפרסום באתר בחינם לכל העסקים. אין צורך לשלם. => Listing on the site is currently free for all businesses. No payment needed.
+מדי פעם האתר רשאי להציע פרסום בחינם לכל העסקים, לתקופה שהוא קובע. עסק שכבר שילם לא מקבל החזר בגלל מבצע כזה. => From time to time the site may offer free listing to all businesses, for a period it decides. A business that already paid does not get a refund because of such an offer.
 היי! אשמח לעבוד אצלכם אחרי בית הספר => Hi! I'd love to work with you after school
 המעסיק שלח לך הודעה => The employer sent you a message
 מועמדות חדשה => New application
