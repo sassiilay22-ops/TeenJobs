@@ -524,7 +524,7 @@ def _headers(r):                   # כותרות אבטחה
     r.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         f"font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'{pp}; img-src 'self' data:{pp}; connect-src 'self'{pp}; "
         f"frame-src 'self'{pp}; frame-ancestors 'self'")
-    if session.get("uid") and request.path != "/logo.png": r.headers["Cache-Control"] = "no-store"
+    if (session.get("uid") or session.get("admin")) and request.path != "/logo.png": r.headers["Cache-Control"] = "no-store"
     return r
 
 @app.route("/lang/<l>")
@@ -749,6 +749,7 @@ def sitemap():
 
 @app.route("/health")
 def health():
+    agent_tick()
     return "ok"      # לבדיקת זמינות (UptimeRobot)
 
 for _n in ("faq", "employers"):
@@ -1583,6 +1584,66 @@ def set_free_all(on):
 
 def pay_required(): return PAY_ON and not free_all()
 
+# ---------- סוכן בדיקה יומי (חינמי: בלי Claude ובלי שירות בתשלום) ----------
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # daily_agent.py יושב ליד app.py
+import daily_agent
+_AGENT ={"running": False}
+def get_setting(k):
+    r = q("SELECT v FROM settings WHERE k=?", (k,), True); return r["v"] if r else None
+def put_setting(k, v):
+    ex("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))
+
+class SiteAgent(daily_agent.Agent):
+    """הסורק הכללי + בדיקות שרק האתר עצמו יודע (מה מחכה למנהל). קורא בלבד, לא משנה נתונים."""
+    def extra(self):
+        n = lambda sql: q(sql, (), True)["c"]
+        st = dict(users=n("SELECT COUNT(*) c FROM users"), live_jobs=n("SELECT COUNT(*) c FROM jobs WHERE approved=1 AND active=1"),
+                  pending=n("SELECT COUNT(*) c FROM jobs WHERE approved=0"), reports=n("SELECT COUNT(DISTINCT job_id) c FROM reports"),
+                  emps_wait=n("SELECT COUNT(*) c FROM employers WHERE verified=0"))
+        if st["pending"]: self.issue("warning", "משרות מחכות לאישור שלך", f"{st['pending']} משרות לא יופיעו באתר עד שתאשר אותן.", "/admin")
+        if st["reports"]: self.issue("warning", "יש דיווחים על משרות", f"דיווחו על {st['reports']} משרות. כדאי לבדוק.", "/admin")
+        if st["emps_wait"]: self.issue("info", "עסקים מחכים לאימות", f"{st['emps_wait']} עסקים.", "/admin")
+        if not st["live_jobs"]: self.issue("warning", "אין משרות פעילות באתר", "נערים שנכנסים לא ימצאו כלום. כדאי להביא עסקים לפרסם.", "/jobs")
+        if DEV_MODE: self.issue("critical", "שליחת מיילים לא מחוברת", "אי אפשר להירשם בלי קוד במייל. חסר BREVO_API_KEY ב-Render.", "/admin")
+        if PAY_ON and not free_all() and not PAYPAL_LIVE: self.issue("warning", "PayPal במצב בדיקה", "עסקים לא יכולים לשלם בכסף אמיתי.", "/admin")
+        return st
+
+def agent_report():
+    try: return json.loads(get_setting("agent_report") or "null")
+    except ValueError: return None
+
+def _il_time():
+    from datetime import datetime, timezone
+    try:
+        from zoneinfo import ZoneInfo; return datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%d/%m/%Y %H:%M")
+    except Exception: return datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M") + " UTC"
+
+def run_agent(base, fetch=None, wait=False):
+    """מריץ את הסוכן ברקע ושומר את הדוח. אם נמצאה בעיה חמורה – מייל למנהל."""
+    if _AGENT["running"]: return False
+    _AGENT["running"] = True
+    def go():
+        with app.app_context():
+            try:
+                rep = SiteAgent(base, fetch).run(); rep["when"] = _il_time()
+                put_setting("agent_report", json.dumps(rep, ensure_ascii=False))
+                if rep["status"] == "critical" and ADMIN_EMAIL:
+                    send_mail(ADMIN_EMAIL, f"{BRAND} – הסוכן היומי מצא בעיה באתר", rep["summary"] + f"\n\nכל הפרטים: {base}/admin#agent")
+            except Exception as err: print("⚠ הסוכן היומי נכשל:", err)
+            finally: _AGENT["running"] = False
+    if wait: go()
+    else: threading.Thread(target=go, daemon=True).start()
+    return True
+
+def agent_tick():
+    """נקרא מ-/health (ש-UptimeRobot בודק כל 5 דקות): פעם ב-24 שעות מפעיל את הסוכן. רק באתר החי."""
+    if not PROD or _AGENT["running"]: return
+    try:
+        if time.time() - float(get_setting("agent_last") or 0) < 86400: return
+        put_setting("agent_last", str(time.time())); run_agent(site())
+    except Exception as err: print("⚠ הפעלת הסוכן נכשלה:", err)
+
 def biz_paid(uid):
     """האם המעסיק רשאי לפרסם: שילם, או שהתשלום כבוי, או שהפרסום חינם לכולם, או שהוא מנהל."""
     if not pay_required() or is_admin(): return True
@@ -1905,6 +1966,9 @@ def admin_action(f):
             flash(f"✖ המפתחות תקינים, אבל PayPal לא מאפשר ליצור תשלום ({mode}): " + pp_explain(err)); return True
         flash(f"✔ החיבור ל-PayPal תקין ({mode}, Client ID שמתחיל ב-{cid}), והחשבון מוכן לקבל תשלום. אפשר לנסות תשלום בדיקה בדף התשלום.")
         return True
+    if act == "agent_run":
+        flash("⏳ הסוכן התחיל לבדוק את האתר. זה לוקח בערך דקה – אחר כך רעננו את הדף." if run_agent(site()) else "הסוכן כבר בודק עכשיו. רעננו את הדף בעוד דקה.")
+        return True
     if act in ("free_all_on", "free_all_off"):
         set_free_all(act == "free_all_on")
         flash("✔ מעכשיו הפרסום בחינם לכל העסקים. אף אחד לא יתבקש לשלם עד שתכבה את זה." if act == "free_all_on"
@@ -1988,7 +2052,7 @@ def admin():
                            pend=q("SELECT j.id,j.title,j.city,j.description,j.min_age,j.ai_verdict,j.ai_note,e.business,e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.approved=0 ORDER BY j.id DESC"),
                            reps=q("""SELECT j.id job_id, j.title, j.approved, COUNT(*) n, MAX(r.reason) reason FROM reports r JOIN jobs j ON j.id=r.job_id
                                      GROUP BY j.id, j.title, j.approved ORDER BY COUNT(*) DESC"""),
-                           banned=q("SELECT id, email FROM users WHERE banned=1"), pay_on=PAY_ON, passes=q("SELECT * FROM free_passes ORDER BY created DESC"),
+                           banned=q("SELECT id, email FROM users WHERE banned=1"), pay_on=PAY_ON, agent=agent_report(), agent_busy=_AGENT["running"], passes=q("SELECT * FROM free_passes ORDER BY created DESC"),
                            diag=dict(pp_id=bool(PAYPAL_CLIENT_ID), pp_sec=bool(PAYPAL_SECRET), live=PAYPAL_LIVE, ai=AI_ON, mail=not DEV_MODE,
                                      mail_kind="Brevo" if BREVO_API_KEY else "Resend" if RESEND_API_KEY else "", admins=sorted(ADMINS),
                                      me_admin=((q("SELECT email FROM users WHERE id=?", (session.get("uid"),), True) or {"email": ""})["email"])), pay_live=PAYPAL_LIVE, price=price_now(),
@@ -2877,7 +2941,7 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(255,206,140,.85),transparent 6
 .phn[data-pos=e]{transform:translate(-50%,-50%) translateX(-52%) rotate(-7deg) scale(.8)}
 .pst b{font-size:2rem}.pst>span{font-size:.88rem}}
 @media(prefers-reduced-motion:reduce){.phn{transition:none}}
-.freeall.on{border-color:var(--v) !important;background:color-mix(in srgb,var(--v) 12%,var(--sf)) !important}
+.agent .aiss{padding:8px 0;border-top:1px dashed var(--soft)}.freeall.on{border-color:var(--v) !important;background:color-mix(in srgb,var(--v) 12%,var(--sf)) !important}
 /* 8.3: עובדות המשרה בשתי עמודות בטלפון */
 @media(max-width:760px){.facts{grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:8px !important}.facts>div{padding:10px 12px !important;min-width:0}.facts b{font-size:.98rem;overflow-wrap:anywhere}}
 .skl{display:block;height:.62em;border-radius:99px;background:color-mix(in srgb,var(--ink) 16%,transparent);margin:.28em 0}.skl.w70{width:72%}.skl.w45{width:46%;opacity:.65}.sc-w.skw{display:block;width:3.2em;height:1.5em;border-radius:99px;background:color-mix(in srgb,var(--v) 38%,transparent)}.sc-job.sk .sc-jt{flex:1}.xr .skl{flex:1;max-width:8em;height:.7em}.xr>span{display:flex;align-items:center;gap:8px}
@@ -3051,6 +3115,14 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <div><span class="tag {{ 'g' if diag.mail else 'p' }}">{{ '✔' if diag.mail else '✖' }}</span> <b>שליחת מיילים:</b> {{ 'מחובר דרך ' ~ diag.mail_kind if diag.mail else 'לא מחובר' }}</div>
 <div><span class="tag o">!</span> <b>חשבונות מנהל (פטורים מתשלום):</b> <span dir="ltr">{{ diag.admins|join(', ') }}</span>. אתה מחובר עכשיו כ-<span dir="ltr">{{ diag.me_admin or 'קוד ניהול' }}</span>.</div></div>
 
+<h2 id="agent">סוכן בדיקה יומי</h2><div class="card agent">
+{% if agent %}{% set col = {'healthy': 'g', 'needs_attention': 'o', 'critical': 'p'} %}
+<p style="margin-top:0"><span class="tag {{ col[agent.status] }}">{{ agent.score }}/100</span> {{ agent.summary }}</p>
+<p class="mut sm">נבדק ב-{{ agent.when }} · משרות פעילות: {{ agent.stats.live_jobs }} · משתמשים: {{ agent.stats.users }}{% if agent.slowest.path %} · העמוד האיטי ביותר: <span dir="ltr">{{ agent.slowest.path }}</span> ({{ agent.slowest.s }} שנ׳){% endif %}</p>
+{% for i in agent.issues %}<div class="aiss"><span class="tag {{ {'critical': 'p', 'warning': 'o', 'info': 'g'}[i.severity] }}">{{ {'critical': 'חמור', 'warning': 'לתקן', 'info': 'הערה'}[i.severity] }}</span> <b>{{ i.title }}</b> <span class="mut sm">{{ i.detail }}</span>{% if i.path %} <a dir="ltr" href="{{ i.path }}">{{ i.path }}</a>{% endif %}</div>{% endfor %}
+{% else %}<p class="mut" style="margin-top:0">הסוכן עוד לא רץ. הוא בודק את האתר לבד פעם ביום (בחינם), או כשלוחצים על הכפתור.</p>{% endif %}
+<form method="post" style="margin-top:12px"><button class="btn sm white" name="act" value="agent_run"{{ ' disabled' if agent_busy }}>{{ '⏳ בודק עכשיו…' if agent_busy else 'להריץ בדיקה עכשיו' }}</button></form></div>
+
 <h2 id="free">כניסה חינם לעסקים</h2><div class="card"><p class="mut" style="margin-top:0">עסק עם כניסה חינם לא מתבקש לשלם. אפשר לתת אותה גם לעסק שעוד לא נרשם: כשיירשם עם האימייל הזה, הוא יהיה פטור.</p>
 <form method="post" class="row" style="justify-content:flex-start"><input type="email" name="email" required placeholder="אימייל של בעל העסק" dir="ltr" style="max-width:300px"><input name="note" maxlength="80" placeholder="הערה (לא חובה), למשל: שותף ראשון" style="max-width:280px"><button class="btn" name="act" value="free_add">מתן כניסה חינם</button></form>
 {% for fp in passes %}<form method="post" class="row" style="margin-top:10px;padding-top:10px;border-top:2px dashed var(--soft)"><span><b dir="ltr">{{fp.email}}</b>{% if fp.note %} · <span class="mut">{{fp.note}}</span>{% endif %}</span><input type="hidden" name="email" value="{{fp.email}}"><button class="btn sm ghost" name="act" value="free_del">ביטול</button></form>{% endfor %}</div>
@@ -3162,7 +3234,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 8.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 8.5 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
