@@ -128,3 +128,17 @@ def test_db_pool_retries_dead_connection(mod, monkeypatch):
     with mod.app.app_context():
         assert mod.q("SELECT 1") == [{"x": 1}]
     assert back == [(True, True), (False, False)]
+
+def test_login_without_email_code(client, make, mod, sent, monkeypatch):
+    """כשהקוד במייל כבוי (ברירת המחדל באתר): סיסמה נכונה = נכנסים מיד, בלי מייל."""
+    monkeypatch.setattr(mod, "LOGIN_CODE", False); sent.clear()
+    e = make.user(); c = client(ip="10.41.0.4")
+    assert "נכנסים עם האימייל והסיסמה" in c.get("/login").get_data(as_text=True)
+    r = c.post("/login", {"email": e, "pw": "password1"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/choose") and not sent
+    assert c.get("/choose").status_code == 200
+    assert c.post("/login", {"email": e, "pw": "wrong-pass"}).status_code in (302, 400)
+    c2 = client(ip="10.41.0.5")
+    r = c2.post("/register", {"name": "רוני", "email": "new9@t.test", "pw": "password1", "role": "teen"})
+    assert r.status_code == 302 and r.headers["Location"] == "/switch/teen" and not sent
+    assert client(ip="10.41.0.6").post("/login", {"email": e, "pw": "wrong-pass"}).status_code == 400

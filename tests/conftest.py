@@ -6,6 +6,7 @@ for k in ("DATABASE_URL", "BREVO_API_KEY", "RESEND_API_KEY", "PAYPAL_CLIENT_ID",
     os.environ.pop(k, None)
 _tmp = tempfile.mkdtemp()
 os.environ["SQLITE_PATH"] = os.path.join(_tmp, "test.db")
+os.environ["LOGIN_CODE"] = "1"      # רוב הבדיקות בודקות גם את הקוד במייל
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app as A  # noqa: E402

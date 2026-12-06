@@ -25,6 +25,7 @@ PUBLIC_URL = os.environ.get("PUBLIC_URL", "")
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 EMAIL_FROM = os.environ.get("EMAIL_FROM", "TeenJobs <onboarding@resend.dev>")
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")  # חלופה חינמית ל-Resend שלא דורשת דומיין (EMAIL_FROM = כתובת שאומתה ב-Brevo)
+LOGIN_CODE = os.environ.get("LOGIN_CODE", "0") == "1"   # 1 = קוד חד-פעמי במייל אחרי הסיסמה. כבוי כברירת מחדל: מיילים מ-Gmail דרך Brevo לא מגיעים תמיד. להדליק אחרי חיבור דומיין
 DEV_MODE = not (RESEND_API_KEY or BREVO_API_KEY)                     # בלי מפתח – הקוד מודפס ללוגים (לבדיקות בלבד)
 DATABASE_URL = os.environ.get("DATABASE_URL", "")  # PostgreSQL (Neon). ריק = SQLite מקומי לפיתוח
 PG = DATABASE_URL.startswith("postgres")
@@ -459,7 +460,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(LOGIN_CODE=LOGIN_CODE, pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -1227,6 +1228,7 @@ def register():
             hit("reg:" + ip())
             uid = ex("INSERT INTO users(email,pw,name) VALUES(?,?,?)", (email, generate_password_hash(f["pw"]), f["name"].strip()[:40]))
             if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]     # אחרי האימות נכנסים ישר למצב שבחרו
+            if not LOGIN_CODE: return finish_login(uid)
             send_code(uid); return redirect("/verify")
         # השגיאה מוצגת ליד הטופס, ומה שהוקלד נשמר (חוץ מהסיסמה)
         return render_template("auth", reg=True, role=f.get("role", ""), err=err, field=field, v_name=f.get("name", "")[:40], v_email=email[:120],
@@ -1248,9 +1250,21 @@ def login():
             if u and u["banned"] and check_password_hash(u["pw"], request.form["pw"]):
                 flash("החשבון הזה נחסם. לבירור פנו לתמיכה."); return render_template("auth", reg=False)
             if u and check_password_hash(u["pw"], request.form["pw"]):
-                hits_clear("fail:" + k); send_code(u["id"]); return redirect("/verify")
+                hits_clear("fail:" + k)
+                if not LOGIN_CODE: return finish_login(u["id"])      # סיסמה נכונה → נכנסים מיד
+                send_code(u["id"]); return redirect("/verify")
             failed(k); return render_template("auth", reg=False, err="אימייל או סיסמה שגויים.", field="pw", v_email=email[:120]), 400
     return render_template("auth", reg=False, v_email=request.args.get("email", "")[:120])
+
+def finish_login(uid):
+    """מכניס את המשתמש ומחזיר לאן להמשיך (משותף לכניסה עם קוד ובלי קוד)."""
+    session.pop("pending", None)
+    session["uid"] = uid; session["t"] = secrets.token_hex(16); session.permanent = True
+    session.pop("mode", None); nx = session.pop("next", "")
+    u = q("SELECT email FROM users WHERE id=?", (uid,), True)
+    if not nx and u and (u["email"] or "").lower() in ADMINS: nx = "/admin"     # המנהל נוחת ישר בלוח הניהול
+    if nx.startswith("/job/"): session["mode"] = "teen"          # חזרו למשרה כדי להגיש מועמדות
+    return redirect(nx if nx.startswith(("/admin", "/job/", "/switch/")) else "/choose")
 
 @app.route("/verify", methods=["GET", "POST"])
 def verify():
@@ -1266,13 +1280,8 @@ def verify():
         good = [x for x in o["h"].split("\n") if x and len(typed) == 6 and check_password_hash(x, typed)]
         if good:
             # לא מוחקים מיד: אם הטופס נשלח פעמיים (מילוי אוטומטי + לחיצה), גם השליחה השנייה תכניס ולא תחזיר למסך ההתחברות
-            ex("UPDATE otps SET h=?, exp=?, tries=0 WHERE uid=?", (good[0], min(o["exp"], time.time() + 60), uid)); session.pop("pending", None)
-            session["uid"] = uid; session["t"] = secrets.token_hex(16); session.permanent = True
-            session.pop("mode", None); nx = session.pop("next", "")
-            u = q("SELECT email FROM users WHERE id=?", (uid,), True)
-            if not nx and u and (u["email"] or "").lower() in ADMINS: nx = "/admin"     # המנהל נוחת ישר בלוח הניהול
-            if nx.startswith("/job/"): session["mode"] = "teen"          # חזרו למשרה כדי להגיש מועמדות
-            return redirect(nx if nx.startswith(("/admin", "/job/", "/switch/")) else "/choose")
+            ex("UPDATE otps SET h=?, exp=?, tries=0 WHERE uid=?", (good[0], min(o["exp"], time.time() + 60), uid))
+            return finish_login(uid)
         ex("UPDATE otps SET tries=tries+1 WHERE uid=?", (uid,)); flash("קוד שגוי.")
     mail = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
     return render_template("verify", dev=DEV_MODE, email=mail[0] + "***" + mail[mail.index("@"):])
@@ -2953,7 +2962,7 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(255,206,140,.85),transparent 6
 # ===================== תבניות =====================
 T = {}
 T["auth"] = """{% extends 'base' %}{% block c %}<div class="authw"><div class="card"><h1>{{ 'הרשמה' if reg else 'התחברות' }}</h1>
-<p class="mut sub">{{ 'חשבון אחד לחיפוש עבודה ולפרסום משרות.' if reg else 'אחרי הסיסמה נשלח קוד חד-פעמי לאימייל.' }}</p>
+<p class="mut sub">{{ 'חשבון אחד לחיפוש עבודה ולפרסום משרות.' if reg else ('אחרי הסיסמה נשלח קוד חד-פעמי לאימייל.' if LOGIN_CODE else 'נכנסים עם האימייל והסיסמה.') }}</p>
 {% if err %}<div class="ferr" role="alert"><svg class="i"><use href="#i-flag"/></svg> <span>{{ err|tr }}{% if exists %} <a href="/login?email={{ v_email|urlencode }}"><u>להתחברות</u></a>{% endif %}</span></div>{% endif %}
 <form class="f" method="post">{% if reg %}<fieldset class="roles"><legend>מה אתם מחפשים?</legend>
 <label class="role"><input type="radio" name="role" value="teen"{{ ' checked' if role != 'employer' }}><span><svg class="i"><use href="#i-search"/></svg><b>אני מחפש עבודה</b><small>מציאת משרות, שמירת מועדפים ומעקב אחר מועמדויות.</small></span></label>
@@ -3238,7 +3247,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.0 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -3584,6 +3593,7 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+נכנסים עם האימייל והסיסמה. => Sign in with your email and password.
 משרה פתוחה אחת => 1 open job
 יצירת קשר => Contact
 מצב כהה או בהיר => Dark or light mode
