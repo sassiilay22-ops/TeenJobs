@@ -91,3 +91,40 @@ def test_login_with_code_from_email(client, make, mod, sent, monkeypatch):
     assert code in subj and code in text
     r = c.post("/verify", {"code": code})
     assert r.status_code == 302 and "/verify" not in r.headers["Location"] and "/login" not in r.headers["Location"]
+
+
+def test_double_submit_of_code_logs_in(client, make, mod, sent):
+    """מילוי אוטומטי + לחיצה = הטופס נשלח פעמיים. שתי השליחות צריכות להכניס, לא להחזיר למסך ההתחברות."""
+    e = make.user(); c = client(ip="10.41.0.3")
+    c.post("/login", {"email": e, "pw": "password1"}); code = re.search(r"\d{6}", sent[-1][1]).group(0)
+    with c.c.session_transaction() as s: old = dict(s)
+    r1 = c.post("/verify", {"code": code})
+    with c.c.session_transaction() as s: s.clear(); s.update(old)       # השליחה השנייה יוצאת עם העוגייה הישנה
+    r2 = c.post("/verify", {"code": code})
+    for r in (r1, r2):
+        assert r.status_code == 302 and "/login" not in r.headers["Location"] and "/verify" not in r.headers["Location"]
+    assert "/login" not in c.get("/login").headers.get("Location", "/login")
+
+def test_db_pool_retries_dead_connection(mod, monkeypatch):
+    """חיבור שנסגר בצד של המסד: מנסים שוב פעם אחת עם חיבור חדש."""
+    class Err(Exception): pass
+    class FakePg: OperationalError = Err; InterfaceError = Err
+    class Conn:
+        def __init__(s, dead): s.dead = dead; s.closed = 0; s.puts = 0
+        def cursor(s):
+            conn = s
+            class Cur:
+                def execute(self, sql, a):
+                    if conn.dead: raise Err("gone")
+                def fetchall(self): return [{"x": 1}]
+            return Cur()
+        def rollback(s): pass
+    conns = [Conn(True), Conn(False)]; back = []
+    class Pool:
+        def getconn(s): return conns.pop(0)
+        def putconn(s, c, close=False): back.append((c.dead, close))
+    monkeypatch.setattr(mod, "PG", True); monkeypatch.setattr(mod, "psycopg2", FakePg, raising=False)
+    monkeypatch.setitem(mod._POOL, "p", Pool())
+    with mod.app.app_context():
+        assert mod.q("SELECT 1") == [{"x": 1}]
+    assert back == [(True, True), (False, False)]

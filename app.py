@@ -135,20 +135,56 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config.update(SEND_FILE_MAX_AGE_DEFAULT=604800, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=PROD, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
 
+# מאגר חיבורים: פתיחת חיבור חדש ל-Neon לוקחת כמעט שנייה, אז שומרים חיבורים פתוחים ומשתמשים בהם שוב.
+# נוצר בפעם הראשונה שצריך אותו (אחרי ש-gunicorn מפצל תהליכים), אחד לכל תהליך.
+_POOL = {"p": None}
+_POOL_LOCK = threading.Lock()
+def _pool():
+    if _POOL["p"] is None:
+        with _POOL_LOCK:
+            if _POOL["p"] is None:
+                import psycopg2.pool
+                _POOL["p"] = psycopg2.pool.ThreadedConnectionPool(1, 12, DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor,
+                                                                  keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
+    return _POOL["p"]
+
 def db():
     if "db" not in g:
-        if PG: g.db = psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+        if PG:
+            c = _pool().getconn()
+            if c.closed: _pool().putconn(c, close=True); c = _pool().getconn()
+            g.db = c; g.db_used = False
         else: g.db = sqlite3.connect(DB); g.db.row_factory = sqlite3.Row
     return g.db
+
+def _drop_db():
+    """חיבור שנסגר מהצד של Neon (למשל אחרי שהמסד נרדם) – זורקים אותו מהמאגר."""
+    d = g.pop("db", None)
+    if d is not None:
+        try: _pool().putconn(d, close=True)
+        except Exception: pass
 
 @app.teardown_appcontext
 def _close(e):
     d = g.pop("db", None)
-    if d: d.close()
+    if d is None: return
+    if not PG: d.close(); return
+    try:
+        if not d.closed: d.rollback()        # מנקים טרנזקציה פתוחה לפני שמחזירים למאגר
+        _pool().putconn(d, close=bool(d.closed))
+    except Exception:
+        try: _pool().putconn(d, close=True)
+        except Exception: pass
 
 def _run(sql, a=()):
     if PG:
-        c = db().cursor(); c.execute(sql.replace("?", "%s").replace(" LIKE ", " ILIKE "), a); return c
+        s = sql.replace("?", "%s").replace(" LIKE ", " ILIKE ")
+        for attempt in (0, 1):
+            try:
+                c = db().cursor(); c.execute(s, a); g.db_used = True; return c
+            except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                if attempt or g.get("db_used"): raise      # מנסים שוב רק אם זו הפקודה הראשונה על חיבור ישן
+                _drop_db()
     return db().execute(sql, a)
 
 def q(sql, a=(), one=False):
@@ -937,10 +973,8 @@ got_request_exception.connect(_on_error, app)
 @app.route("/")
 def home():
     latest = q(JOB_SQL + "ORDER BY j.id DESC LIMIT 10")          # משרות אמיתיות בלבד: 4 במסך הפתיחה, השאר ברצועה מתחת
-    st = dict(jobs=q("SELECT COUNT(*) c FROM jobs WHERE active=1 AND approved=1", one=True)["c"],
-              biz=q("SELECT COUNT(*) c FROM employers", one=True)["c"],                 # עסקים שהצטרפו
-              users=q("SELECT COUNT(*) c FROM users", one=True)["c"],                   # כל מי שנרשם
-              filled=q("SELECT COUNT(DISTINCT job_id) c FROM apps WHERE status=?", (STATUSES[3],), True)["c"])   # משרות שמישהו התקבל אליהן
+    st = dict(q("""SELECT (SELECT COUNT(*) FROM jobs WHERE active=1 AND approved=1) jobs, (SELECT COUNT(*) FROM employers) biz,
+                  (SELECT COUNT(*) FROM users) users, (SELECT COUNT(DISTINCT job_id) FROM apps WHERE status=?) filled""", (STATUSES[3],), True))   # שאילתה אחת במקום 4
     cats = {r["jtype"]: r["c"] for r in q("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
     ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": BRAND, "alternateName": ["Teen Jobs", "טין ג'ובס"], "url": site() + "/", "inLanguage": "he"},
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/", "logo": site() + "/logo.png"}]
@@ -1203,6 +1237,9 @@ def register():
 def login():
     nx = request.args.get("next", "")
     if nx.startswith("/") and not nx.startswith("//"): session["next"] = nx      # אחרי הכניסה חוזרים לדף שביקשו (למשל קישור מהמייל)
+    if request.method == "GET" and session.get("uid") and q("SELECT 1 FROM users WHERE id=?", (session["uid"],), True):
+        n2 = session.pop("next", "")      # כבר מחובר → לא מציגים שוב את מסך ההתחברות
+        return redirect(n2 if n2.startswith(("/admin", "/job/", "/switch/", "/employer", "/me")) else "/choose")
     if request.method == "POST":
         email = request.form["email"].strip().lower(); k = email + str(request.remote_addr)
         if locked(k): return render_template("auth", reg=False, err="יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.", v_email=email[:120]), 429
@@ -1218,6 +1255,7 @@ def login():
 @app.route("/verify", methods=["GET", "POST"])
 def verify():
     uid = session.get("pending")
+    if not uid and session.get("uid"): return redirect(session.pop("next", "") or "/choose")      # כבר מחובר
     o = uid and q("SELECT * FROM otps WHERE uid=?", (uid,), True)
     if not o: return redirect("/login")
     if request.method == "POST":
@@ -1225,8 +1263,10 @@ def verify():
             ex("DELETE FROM otps WHERE uid=?", (uid,)); session.pop("pending", None)
             flash("הקוד פג תוקף. התחברו מחדש."); return redirect("/login")
         typed = re.sub(r"\D", "", request.form.get("code", ""))      # מתעלמים מרווחים ומתווים שנדבקו בהעתקה
-        if len(typed) == 6 and any(check_password_hash(x, typed) for x in o["h"].split("\n") if x):
-            ex("DELETE FROM otps WHERE uid=?", (uid,)); session.pop("pending", None)
+        good = [x for x in o["h"].split("\n") if x and len(typed) == 6 and check_password_hash(x, typed)]
+        if good:
+            # לא מוחקים מיד: אם הטופס נשלח פעמיים (מילוי אוטומטי + לחיצה), גם השליחה השנייה תכניס ולא תחזיר למסך ההתחברות
+            ex("UPDATE otps SET h=?, exp=?, tries=0 WHERE uid=?", (good[0], min(o["exp"], time.time() + 60), uid)); session.pop("pending", None)
             session["uid"] = uid; session["t"] = secrets.token_hex(16); session.permanent = True
             session.pop("mode", None); nx = session.pop("next", "")
             u = q("SELECT email FROM users WHERE id=?", (uid,), True)
@@ -3162,7 +3202,7 @@ onError(e){pmsg((e&&e.message&&e.message.length<160&&/[\u0590-\u05FFa-z]/i.test(
 T["verify"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1> אימות כניסה</h1>
 <p class="mut">שלחנו קוד בן 6 ספרות לאימייל <b dir="ltr">{{email}}</b></p>
 {% if dev %}<div class="flash">מצב פיתוח: שירות האימייל לא הוגדר, הקוד מודפס בלוג השרת.</div>{% endif %}
-<form class="f" method="post"><input name="code" class="otp" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" aria-label="קוד אימות" autofocus required oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,6);if(this.value.length==6&&!this.dataset.s){this.dataset.s=1;this.form.requestSubmit()}"><button class="btn">אישור</button></form>
+<form class="f" method="post" onsubmit="if(this.dataset.s2)return false;this.dataset.s2=1"><input name="code" class="otp" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" aria-label="קוד אימות" autofocus required oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,6);if(this.value.length==6&&!this.dataset.s){this.dataset.s=1;this.form.requestSubmit()}"><button class="btn">אישור</button></form>
 <p class="mut sm">הקוד לא הגיע? בדקו גם בתיקיית הספאם או "קידומי מכירות". אפשר לבקש קוד חדש אחרי 30 שניות.</p>
 <form method="post" action="/resend" style="margin-top:10px"><button class="btn ghost sm">שליחת קוד חדש</button></form></div>{% endblock %}"""
 
@@ -3198,7 +3238,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 8.9 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.0 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
