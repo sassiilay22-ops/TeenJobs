@@ -63,13 +63,31 @@ def test_header_buttons_have_hebrew_names(client):
     assert 'aria-label="תפריט"' in b and 'aria-label="מצב כהה או בהיר"' in b and 'aria-label="English"' in b
     assert 'aria-label="Menu"' not in b and 'aria-label="Theme"' not in b
 
-def test_login_code_email_uses_image_design(mod, monkeypatch):
+def test_login_code_email_is_text_with_big_code(mod, monkeypatch):
     monkeypatch.setitem(mod._SITE, "url", "https://example.org")
     h = mod.mail_html("TeenJobs – קוד הכניסה שלך: 482913", "שלום!\nקוד האימות שלך ל-TeenJobs הוא: 482913\nהקוד תקף ל-10 דקות.")
-    assert "/static/mail/code-top.jpg" in h and ">482913</td>" in h and "code-bot.jpg" in h
-    en = mod.mail_html("TeenJobs – Your login code: 482913", "Your TeenJobs code is: 482913")
-    assert "code-top.jpg" not in en and "482913" in en
-    other = mod.mail_html("TeenJobs – משרה חדשה", "יש משרה חדשה באזור שלך")
-    assert "code-top.jpg" not in other
-    for n in ("top", "ml", "mr", "bot"):
-        assert mod.app.test_client().get(f"/static/mail/code-{n}.jpg").status_code == 200
+    assert ">482913</div>" in h and "code-top.jpg" not in h and "שלום!" in h
+
+def test_previous_code_still_works_after_resend(client, make, mod, sent):
+    e = make.user(); c = client(ip="10.41.0.2")
+    c.post("/login", {"email": e, "pw": "password1"}); first = re.search(r"\d{6}", sent[-1][1]).group(0)
+    uid = mod.q("SELECT id FROM users WHERE email=?", (e,), True)["id"]
+    mod.ex("UPDATE otps SET sent=sent-60 WHERE uid=?", (uid,))
+    c.post("/resend"); second = re.search(r"\d{6}", sent[-1][1]).group(0)
+    assert c.post("/verify", {"code": "000000" if first != "000000" else "111111"}).headers.get("Location") is None
+    r = c.post("/verify", {"code": " " + first[:3] + " " + first[3:] + " "})
+    assert r.status_code == 302 and "/login" not in r.headers["Location"] and "/verify" not in r.headers["Location"]
+
+def test_login_with_code_from_email(client, make, mod, sent, monkeypatch):
+    """הזרימה המלאה: סיסמה -> מייל מעוצב -> מעתיקים את הקוד מהמייל -> נכנסים."""
+    monkeypatch.setitem(mod._SITE, "url", "https://example.org")
+    e = make.user()
+    c = client(ip="10.41.0.1")
+    r = c.post("/login", {"email": e, "pw": "password1"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/verify")
+    to, subj, text = sent[-1]
+    html = mod.mail_html(subj, text)
+    code = re.search(r">(\d{6})</div>", html).group(1)
+    assert code in subj and code in text
+    r = c.post("/verify", {"code": code})
+    assert r.status_code == 302 and "/verify" not in r.headers["Location"] and "/login" not in r.headers["Location"]
