@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, user_id INTEGER, city 
 CREATE TABLE IF NOT EXISTS alert_log(job_id INTEGER PRIMARY KEY, sent INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS hits(k TEXT, t REAL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, app_id INTEGER, sender_id INTEGER, body TEXT, t REAL, seen INTEGER DEFAULT 0);
 """
 SCHEMA_PG = (SCHEMA.replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
              .replace("TEXT DEFAULT CURRENT_TIMESTAMP", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
@@ -111,7 +112,8 @@ INDEXES = ["CREATE INDEX IF NOT EXISTS ix_jobs_live ON jobs(approved, active, id
            "CREATE INDEX IF NOT EXISTS ix_favs_job ON favs(job_id)",
            "CREATE INDEX IF NOT EXISTS ix_payments_user ON payments(user_id)",
            "CREATE INDEX IF NOT EXISTS ix_alerts_user ON alerts(user_id)",
-           "CREATE INDEX IF NOT EXISTS ix_hits_k ON hits(k, t)"]
+           "CREATE INDEX IF NOT EXISTS ix_hits_k ON hits(k, t)",
+           "CREATE INDEX IF NOT EXISTS ix_messages_app ON messages(app_id, id)"]
 
 def init_db():
     if PG:
@@ -425,6 +427,7 @@ def need_admin(fn):
 
 def purge_job(jid):
     """מוחק משרה לגמרי, עם כל המועמדויות, השמירות, הדירוגים והדיווחים שלה."""
+    ex("DELETE FROM messages WHERE app_id IN (SELECT id FROM apps WHERE job_id=?)", (jid,))
     for t in ("apps", "favs", "ratings", "reports"): ex(f"DELETE FROM {t} WHERE job_id=?", (jid,))
     ex("DELETE FROM jobs WHERE id=?", (jid,))
 
@@ -1340,6 +1343,7 @@ def account():
     if request.method == "POST":
         if not check_password_hash(u["pw"], request.form.get("pw", "")):
             flash("סיסמה שגויה."); return redirect("/account")
+        ex("DELETE FROM messages WHERE app_id IN (SELECT a.id FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.employer_id=?) OR app_id IN (SELECT id FROM apps WHERE user_id=?)", (uid, uid))
         for t in ("apps", "favs", "ratings", "reports"):      # קודם כל מה שקשור למשרות שהמשתמש פרסם
             ex(f"DELETE FROM {t} WHERE job_id IN (SELECT id FROM jobs WHERE employer_id=?)", (uid,))
         for sql in ("DELETE FROM jobs WHERE employer_id=?", "DELETE FROM employers WHERE user_id=?", "DELETE FROM apps WHERE user_id=?",
@@ -1389,8 +1393,9 @@ def me_page():
         return redirect("/me")
     u = q("SELECT * FROM users WHERE id=?", (uid,), True)
     favs = q(JOB_SQL + "AND j.id IN (SELECT job_id FROM favs WHERE user_id=?)", (uid,))
-    aps = q("""SELECT a.*, j.title, j.wage, j.wage_period, j.start_h, j.end_h, j.days, j.days_per_week, j.city, e.business FROM apps a
-               JOIN jobs j ON j.id=a.job_id JOIN employers e ON e.user_id=j.employer_id WHERE a.user_id=? ORDER BY a.id DESC""", (uid,))
+    aps = q("""SELECT a.*, j.title, j.wage, j.wage_period, j.start_h, j.end_h, j.days, j.days_per_week, j.city, e.business,
+               (SELECT COUNT(*) FROM messages m WHERE m.app_id=a.id AND m.sender_id<>? AND m.seen=0) unread FROM apps a
+               JOIN jobs j ON j.id=a.job_id JOIN employers e ON e.user_id=j.employer_id WHERE a.user_id=? ORDER BY a.id DESC""", (uid, uid))
     # השלמת פרופיל: כל שדה שמילאו מקדם את המד
     fields = [("name", "שם"), ("age", "גיל"), ("city", "עיר"), ("skills", "כישורים"), ("experience", "ניסיון"), ("bio", "קצת עליי")]
     missing = [lbl for k, lbl in fields if not u[k]]
@@ -1927,8 +1932,9 @@ def toggle(jid):
 @need("employer")
 def applicants(jid):
     j = q("SELECT * FROM jobs WHERE id=? AND employer_id=?", (jid, session["uid"]), True) or abort(404)
-    aps = q("""SELECT a.*, u.name,u.age,u.city,u.skills,u.experience,u.bio FROM apps a
-               JOIN users u ON u.id=a.user_id WHERE a.job_id=? ORDER BY a.id DESC""", (jid,))
+    aps = q("""SELECT a.*, u.name,u.age,u.city,u.skills,u.experience,u.bio,
+               (SELECT COUNT(*) FROM messages m WHERE m.app_id=a.id AND m.sender_id<>? AND m.seen=0) unread FROM apps a
+               JOIN users u ON u.id=a.user_id WHERE a.job_id=? ORDER BY a.id DESC""", (session["uid"], jid))
     return render_template("applicants", j=j, aps=aps)
 
 @app.route("/employer/app/<int:aid>", methods=["POST"])
@@ -1944,6 +1950,60 @@ def app_status(aid):
         if t: mail_async(t["email"], f"{BRAND} – עדכון במועמדות שלך: {t['title']}",
                          f"שלום!\nהסטטוס של המועמדות שלך למשרה \"{t['title']}\" התעדכן ל: {status}\nלפרטים: {site()}/me#apps")
     return redirect(f"/employer/job/{a['job_id']}/applicants")
+
+# ===================== צ'אט בין מועמד/ת למעסיק =====================
+# כל מועמדות היא שיחה. רק שני הצדדים (והמנהל, לבדיקת דיווחים) יכולים לראות אותה. ההודעות נשמרות באתר.
+def _hm(t):
+    from datetime import datetime, timezone, timedelta
+    try:
+        from zoneinfo import ZoneInfo; d = datetime.fromtimestamp(t or 0, ZoneInfo("Asia/Jerusalem"))
+    except Exception: d = datetime.fromtimestamp(t or 0, timezone(timedelta(hours=2)))
+    return d.strftime("%d/%m %H:%M")
+app.jinja_env.filters["hm"] = _hm
+
+def chat_app(aid):
+    a = q("""SELECT a.id, a.user_id, a.job_id, a.status, j.title, j.employer_id, e.business, u.name tname, u.age tage FROM apps a
+             JOIN jobs j ON j.id=a.job_id JOIN employers e ON e.user_id=j.employer_id JOIN users u ON u.id=a.user_id WHERE a.id=?""", (aid,), True)
+    if not a: abort(404)
+    uid = session.get("uid")
+    if uid and uid in (a["user_id"], a["employer_id"]): return a, uid
+    if is_admin(): return a, None          # המנהל רואה (לבדיקת דיווחים), לא כותב
+    abort(404)
+
+@app.route("/chat/<int:aid>", methods=["GET", "POST"])
+def chat(aid):
+    if not session.get("uid") and not session.get("admin"): return redirect(f"/login?next=/chat/{aid}")
+    if session.get("uid") and (q("SELECT banned FROM users WHERE id=?", (session["uid"],), True) or {"banned": 1})["banned"]:
+        session.clear(); flash("החשבון הזה נחסם."); return redirect("/")
+    a, uid = chat_app(aid)
+    if request.method == "POST":
+        if uid is None: abort(403)
+        body = (request.form.get("body") or "").strip()[:1000]
+        if not body: err = "כתבו הודעה."
+        elif hits_count("msg:%d" % uid, 3600) >= 60: err = "שלחתם הרבה הודעות בשעה האחרונה. נסו שוב בעוד קצת."
+        else:
+            err = ""; hit("msg:%d" % uid)
+            last = q("SELECT sender_id, seen FROM messages WHERE app_id=? ORDER BY id DESC LIMIT 1", (aid,), True)
+            ex("INSERT INTO messages(app_id, sender_id, body, t, seen) VALUES(?,?,?,?,0)", (aid, uid, body, time.time()))
+            if not (last and last["sender_id"] == uid and not last["seen"]):      # מייל אחד עד שקוראים, לא על כל הודעה
+                other = a["employer_id"] if uid == a["user_id"] else a["user_id"]
+                who = a["tname"] if uid == a["user_id"] else a["business"]
+                em = q("SELECT email FROM users WHERE id=?", (other,), True)
+                if em: mail_async(em["email"], f"{BRAND} – הודעה חדשה מ{who}",
+                                  f"שלום!\nקיבלת הודעה חדשה מ{who} לגבי המשרה \"{a['title']}\".\nלקריאה ולתשובה: {site()}/chat/{aid}")
+        if request.form.get("ajax"): return ({"ok": not err, "err": tr(err) if err else ""}, 400 if err else 200)
+        if err: flash(err)
+        return redirect(f"/chat/{aid}#end")
+    if uid: ex("UPDATE messages SET seen=1 WHERE app_id=? AND sender_id<>? AND seen=0", (aid, uid))
+    after = request.args.get("after", type=int)
+    msgs = q("SELECT id, sender_id, body, t FROM messages WHERE app_id=? AND id>? ORDER BY id", (aid, after or 0))
+    if after is not None:      # בדיקה שקטה של הדף כל כמה שניות: רק הודעות חדשות
+        return {"m": [{"id": m["id"], "mine": m["sender_id"] == uid, "body": m["body"], "t": _hm(m["t"])} for m in msgs]}
+    teen_side = uid == a["user_id"]
+    return render_template("chat", a=a, msgs=msgs, uid=uid, teen_side=teen_side,
+                           other=a["business"] if teen_side else a["tname"],
+                           back=("/me#apps" if teen_side else f"/employer/job/{a['job_id']}/applicants" if uid else "/admin"),
+                           title=L("צ'אט", "Chat"), noindex=True)
 
 # ===================== ניהול (אימות מעסיקים + דיווחים) =====================
 def notify_decision(jid, ok):
@@ -2564,6 +2624,14 @@ body{min-width:0}.xh>*{min-width:0}      /* html מוגדר כ-grid, ולכן ב
 .fxc p{position:relative;margin:0;color:var(--mut);font-size:.93rem;line-height:1.6}
 .xempty{text-align:center;max-width:620px;margin:0 auto;background:var(--sf);border:1px solid var(--soft);border-radius:26px;padding:30px 26px}.xempty b{display:block;font-size:1.4rem;font-weight:900;margin:4px 0 6px}.xempty p{color:var(--mut);margin:0 0 18px}.xempty .jcta{justify-content:center}
 
+/* צ'אט */
+.chatw{max-width:760px;margin:20px auto}.chath{display:flex;align-items:center;gap:14px}.chath h1{margin:0;font-size:1.6rem}.chath p{margin:2px 0 0}
+.chatn{font-size:.85rem;color:var(--mut);background:var(--sf);border:1px solid var(--soft);border-radius:14px;padding:10px 14px;margin:14px 0}
+.chatl{height:min(58vh,520px);overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--soft);border-radius:18px;background:var(--sf)}
+.msg{max-width:78%;padding:10px 14px;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}.msg p{margin:0}.msg small{display:block;font-size:.72rem;opacity:.75;margin-top:4px}
+.msg.me{align-self:flex-end;background:var(--on);color:var(--n);border-bottom-left-radius:5px}.msg.them{align-self:flex-start;background:var(--lv);border:1px solid var(--soft);border-bottom-right-radius:5px}
+.chate{margin:auto;text-align:center;max-width:380px}.chatf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin-top:12px;align-items:end}.chatf textarea{min-height:52px;resize:vertical}
+.badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#E5484D;color:#fff;font-size:.75rem;font-weight:800}
 /* מפת אזורים */
 
 
@@ -3002,7 +3070,7 @@ T["me"] = """{% extends 'base' %}{% block c %}
 <div class="dgrid"><div class="st"><svg class="i"><use href="#i-send"/></svg><small>מועמדויות</small><b>{{aps|length}}</b></div><div class="st"><svg class="i"><use href="#i-users"/></svg><small>זימונים לראיון</small><b>{{counts[STATUSES[2]]}}</b></div>
 <div class="st"><svg class="i"><use href="#i-heart"/></svg><small>משרות שמורות</small><b>{{favs|length}}</b></div><div class="st hl"><small>הכנסה חודשית משוערת</small><b>₪ {{ '{:,}'.format(total) }}</b></div></div>
 <div class="cols"><div><h2 id="apps">סטטוס המועמדויות</h2><div class="track">{% for a in aps %}{% set k = STATUSES.index(a.status) if a.status in STATUSES else 0 %}
-<div class="tr"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">· {{a.business}}</span></span><span class="tag {{ 'g' if k==3 else 'p' if k==4 else '' }}">{{a.status|tr}}</span></div>
+<div class="tr"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">· {{a.business}}</span></span><span><a class="btn ghost sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט עם המעסיק{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a> <span class="tag {{ 'g' if k==3 else 'p' if k==4 else '' }}">{{a.status|tr}}</span></span></div>
 <div class="steps5">{% for i in range(4) %}<i class="{{ 'no' if k==4 and i>0 else 'on' if i<=k else '' }}"></i>{% endfor %}</div><div class="steps5x"><span>נשלחה</span><span>נצפתה</span><span>ראיון</span><span>התקבלת</span></div></div>
 {% else %}<div class="card empty">עוד לא הגשת מועמדות. <a href="/jobs"><u>למציאת עבודה</u></a></div>{% endfor %}</div>
 <h2>משרות מומלצות בשבילך</h2>{% if rec %}<div class="grid">{% for j in rec %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty">עדיין אין משרות שמתאימות לגיל ולעיר שלך. נעדכן כשיהיו!</div>{% endif %}</div>
@@ -3082,7 +3150,8 @@ document.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{const x=TP[b.d
 
 T["applicants"] = """{% extends 'base' %}{% block c %}<h1>מועמדים – {{j.title}}</h1>
 {% for a in aps %}<div class="card" style="margin-bottom:10px"><div class="row"><b>{{a.name}} · גיל {{a.age}} · {{a.city|tr}}</b>
-<form method="post" action="/employer/app/{{a.id}}" class="row"><select name="status" style="width:auto">{% for s in STATUSES %}<option {{'selected' if a.status==s}} value="{{s}}">{{s|tr}}</option>{% endfor %}</select><button class="btn sm">עדכון</button></form></div>
+<div class="row"><a class="btn sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a>
+<form method="post" action="/employer/app/{{a.id}}" class="row"><select name="status" style="width:auto">{% for s in STATUSES %}<option {{'selected' if a.status==s}} value="{{s}}">{{s|tr}}</option>{% endfor %}</select><button class="btn sm">עדכון</button></form></div></div>
 <p><b>כישורים:</b> {{a.skills}}<br><b>ניסיון:</b> {{a.experience}}<br><b>הודעה:</b> {{a.message}}</p></div>
 {% else %}<div class="card empty">עדיין אין מועמדים</div>{% endfor %}<a href="/employer">→ חזרה</a>{% endblock %}"""
 
@@ -3229,7 +3298,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=3"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=3"><link rel="apple-touch-icon" href="/static/icon-192.png?v=3"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..900&display=swap" rel="stylesheet"><link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
 <script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'dark';if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body><a class="skip" href="#mn">דלג לתוכן</a>
-<svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
+<svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.1A8 8 0 1 1 21 12z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
 <div id="ld"><span class="mark ld-m"><svg class="i"><use href="#i-bolt"/></svg></span></div>
 <header class="nav" id="nv"><a class="logo" href="/"><span class="mark"><svg class="i"><use href="#i-bolt"/></svg></span>{{BRAND}}</a>
 <nav class="links" id="lk" aria-label="תפריט ראשי"><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}>חיפוש עבודה</a><a href="/map"{{ ' aria-current=page' if request.path == '/map' }}>מפת משרות</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a></nav>
@@ -3247,7 +3316,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.2 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -3322,7 +3391,7 @@ T["job"] = """{% extends 'base' %}{% block c %}
 <aside class="card side" id="apply"><div class="wage" style="font-size:2rem">{{ '%g'|format(j.wage) }} <small>₪ {{ per }}</small></div>
 {% if j.phone %}{% if me %}<p>טלפון ליצירת קשר: <a href="tel:{{j.phone|tel}}" dir="ltr"><b>{{j.phone|phone}}</b></a></p>{% else %}<p class="mut sm">התחברו כדי לראות את הטלפון של המעסיק.</p>{% endif %}{% endif %}
 {% if j.address %}{% if me %}<p><svg class="i"><use href="#i-pin"/></svg> כתובת: <b>{{j.address}}</b></p>{% else %}<p class="mut sm">התחברו כדי לראות את הכתובת.</p>{% endif %}{% endif %}
-{% if ap %}<p><span class="tag g">הגשת מועמדות · סטטוס: {{ap.status|tr}}</span></p>
+{% if ap %}<p><span class="tag g">הגשת מועמדות · סטטוס: {{ap.status|tr}}</span></p><a class="btn lg" href="/chat/{{ap.id}}" style="width:100%"><svg class="i"><use href="#i-chat"/></svg> צ'אט עם המעסיק</a>
 {% elif mode=='teen' %}<form class="f" method="post" action="/apply/{{j.id}}"><textarea name="message" placeholder="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)" aria-label="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)"></textarea><button class="btn lg">שליחת מועמדות</button></form>
 {% elif not me %}<a class="btn lg" href="/login?next=/job/{{j.id}}" style="width:100%">התחברו כדי להגיש מועמדות</a><p class="mut sm" style="margin:10px 0 0">אין לכם חשבון? <a href="/register?role=teen"><u>הרשמה בדקה</u></a></p>
 {% else %}<p class="mut">עברו למצב "מחפש עבודה" בתפריט כדי להגיש מועמדות.</p>{% endif %}
@@ -3333,6 +3402,21 @@ T["job"] = """{% extends 'base' %}{% block c %}
 {% if more %}<h2>עוד משרות באזור</h2><div class="grid">{% for j in more %}{% include 'card' %}{% endfor %}</div>{% endif %}
 {% if not ap and mode != 'employer' %}<div class="mbar-sp"></div><div class="mbar"><span><b>{{ '%g'|format(j.wage) }} ₪</b> {{ per }}</span><a class="btn" href="{{ '#apply' if mode=='teen' else '/login?next=/job/' ~ j.id }}">הגשת מועמדות</a></div>{% endif %}
 <script>(()=>{const s=document.getElementById('share');if(s)s.onclick=()=>{if(navigator.share)navigator.share({title:document.title,url:location.href}).catch(()=>{});else if(navigator.clipboard)navigator.clipboard.writeText(location.href).then(()=>{s.lastChild.textContent=' '+s.dataset.done})}})()</script>{% endblock %}"""
+
+T["chat"] = """{% extends 'base' %}{% block c %}<div class="chatw">
+<div class="chath"><a href="{{back}}" class="btn ghost sm">→ חזרה</a><div><h1>{{other}}</h1><p class="mut sm">{{a.title}}{% if not teen_side %} · {{a.tname}}{% if a.tage %}, גיל {{a.tage}}{% endif %}{% endif %}</p></div></div>
+<p class="chatn"><svg class="i"><use href="#i-lock"/></svg> השיחה נשמרת באתר. אל תשלחו תעודת זהות, פרטי בנק או כתובת מגורים. ראיון עבודה עושים במקום העבודה או במקום ציבורי, ובידיעת ההורים. משהו מרגיש לא בסדר? <a href="/support"><u>דווחו לנו</u></a></p>
+<div class="chatl" id="cl" data-last="{{ msgs[-1].id if msgs else 0 }}" aria-live="polite">{% for m in msgs %}<div class="msg {{ 'me' if m.sender_id == uid else 'them' }}"><p>{{m.body}}</p><small>{{m.t|hm}}</small></div>
+{% else %}<p class="mut chate" id="ce">{{ 'עוד אין הודעות. אפשר לשאול על המשמרות, על הראיון או על כל מה שלא כתוב במשרה.' if teen_side else 'עוד אין הודעות. אפשר להזמין לראיון או לשאול שאלה.' }}</p>{% endfor %}<span id="end"></span></div>
+{% if uid %}<form class="chatf" method="post" id="cf"><textarea name="body" maxlength="1000" required aria-label="הודעה" placeholder="כתבו הודעה…" rows="2"></textarea><button class="btn">שליחה</button></form>
+{% else %}<p class="mut">צפייה של מנהל בלבד.</p>{% endif %}</div>
+<script>(()=>{const l=document.getElementById('cl'),f=document.getElementById('cf');l.scrollTop=l.scrollHeight;
+const add=m=>{const e=document.getElementById('ce');if(e)e.remove();const d=document.createElement('div');d.className='msg '+(m.mine?'me':'them');const p=document.createElement('p');p.textContent=m.body;const s=document.createElement('small');s.textContent=m.t;d.append(p,s);l.insertBefore(d,document.getElementById('end'));l.dataset.last=m.id;l.scrollTop=l.scrollHeight};
+const poll=()=>{if(document.hidden)return;fetch(location.pathname+'?after='+l.dataset.last,{headers:{'Accept':'application/json'}}).then(r=>r.json()).then(d=>d.m.forEach(add)).catch(()=>{})};
+setInterval(poll,6000);
+if(f){const ta=f.querySelector('textarea');ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();f.requestSubmit()}});
+f.addEventListener('submit',e=>{e.preventDefault();const v=ta.value.trim();if(!v||f.dataset.b)return;f.dataset.b=1;const fd=new FormData(f);fd.set('ajax','1');
+fetch(location.pathname,{method:'POST',body:fd}).then(r=>r.json()).then(d=>{if(d.ok){ta.value='';poll()}else alert(d.err)}).catch(()=>f.submit()).finally(()=>{delete f.dataset.b})})}})()</script>{% endblock %}"""
 
 T["map"] = """{% extends 'base' %}{% block c %}
 <section class="doc"><span class="xkick"><b>מפת אזורים</b> פרטיות מלאה</span><h1>משרות לפי אזור</h1><p class="lead">מראה אזורים כלליים בלבד. כתובת מדויקת ופרטי קשר מוצגים רק בדף משרה מאושר.</p>
@@ -3593,6 +3677,14 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+צ'אט עם המעסיק => Chat with the employer
+השיחה נשמרת באתר. אל תשלחו תעודת זהות, פרטי בנק או כתובת מגורים. ראיון עבודה עושים במקום העבודה או במקום ציבורי, ובידיעת ההורים. משהו מרגיש לא בסדר? => This chat is saved on the site. Do not send ID numbers, bank details or a home address. Job interviews happen at the workplace or in a public place, with parents in the loop. Something feels wrong?
+עוד אין הודעות. אפשר לשאול על המשמרות, על הראיון או על כל מה שלא כתוב במשרה. => No messages yet. You can ask about shifts, the interview or anything not written in the job.
+עוד אין הודעות. אפשר להזמין לראיון או לשאול שאלה. => No messages yet. You can invite them to an interview or ask a question.
+כתבו הודעה… => Write a message…
+צפייה של מנהל בלבד. => Admin view only.
+שלחתם הרבה הודעות בשעה האחרונה. נסו שוב בעוד קצת. => You sent a lot of messages in the last hour. Try again soon.
+כתבו הודעה. => Write a message.
 נכנסים עם האימייל והסיסמה. => Sign in with your email and password.
 משרה פתוחה אחת => 1 open job
 יצירת קשר => Contact
