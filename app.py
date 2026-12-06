@@ -16,6 +16,8 @@ from markupsafe import escape, Markup
 ADMIN_CODE = os.environ.get("ADMIN_CODE", "")      # קוד כניסה לדף /admin (חובה להגדיר, אחרת הדף נעול)
 BRAND = os.environ.get("BRAND", "TeenJobs")
 SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", "")
+A11Y_NAME = os.environ.get("A11Y_NAME", "").strip()      # רכז/ת הנגישות (מוצג בהצהרת הנגישות)
+A11Y_PHONE = os.environ.get("A11Y_PHONE", "").strip()
 ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL", "") or "sassi.ilay22@gmail.com").strip().lower()   # המנהל: מקבל את כל ההתראות, ומי שמתחבר עם האימייל הזה נכנס לניהול בלי קוד
 OWNER_EMAIL = "sassi.ilay22@gmail.com"     # בעל האתר: תמיד מנהל, גם אם ב-Render הוגדר ADMIN_EMAIL אחר
 ADMINS = {e.strip().lower() for e in (OWNER_EMAIL + "," + ADMIN_EMAIL + "," + os.environ.get("ADMIN_EMAILS", "")).split(",") if e.strip()}   # אפשר להוסיף עוד מנהלים, מופרדים בפסיק
@@ -126,10 +128,11 @@ def init_db():
 init_db()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
+if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=PROD, SESSION_COOKIE_SAMESITE="Lax",
+app.config.update(SEND_FILE_MAX_AGE_DEFAULT=604800, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=PROD, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
 
 def db():
@@ -420,7 +423,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -524,7 +527,7 @@ def _headers(r):                   # כותרות אבטחה
     r.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         f"font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'{pp}; img-src 'self' data:{pp}; connect-src 'self'{pp}; "
         f"frame-src 'self'{pp}; frame-ancestors 'self'")
-    if (session.get("uid") or session.get("admin")) and request.path != "/logo.png": r.headers["Cache-Control"] = "no-store"
+    if (session.get("uid") or session.get("admin")) and request.path != "/logo.png" and not request.path.startswith(("/static/", "/s/")): r.headers["Cache-Control"] = "no-store"
     return r
 
 @app.route("/lang/<l>")
@@ -754,13 +757,30 @@ def health():
 
 for _n in ("faq", "employers"):
     app.add_url_rule("/" + _n, _n, (lambda n: lambda: render_template(n))(_n))
+@app.route("/support", methods=["GET", "POST"])
+def support():
+    """טופס פנייה: נשלח במייל לתמיכה (או למנהל). עם הגבלת קצב ושדה מלכודת לבוטים."""
+    if request.method == "POST":
+        f = request.form; email = f.get("email", "").strip().lower()[:120]; msg = f.get("msg", "").strip()[:3000]
+        topic = f.get("topic", "") if f.get("topic", "") in ("שאלה כללית", "בעיה באתר", "נגישות", "פרטיות ומחיקת מידע", "תשלום", "דיווח") else "שאלה כללית"
+        back = dict(page="support", v_email=email, v_msg=msg, v_topic=topic)
+        if f.get("website"): return render_template("legal", sent=True, page="support")       # בוט – לא שולחים, לא מגלים
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): return render_template("legal", err=tr("כתובת האימייל אינה תקינה."), **back), 400
+        if len(msg) < 10: return render_template("legal", err=tr("כתבו הודעה של לפחות 10 תווים."), **back), 400
+        if hits_count("support:" + ip(), 3600) >= 5: return render_template("legal", err=tr("שלחתם כמה פניות בשעה האחרונה. נסו שוב מאוחר יותר."), **back), 429
+        hit("support:" + ip())
+        ok = send_mail(SUPPORT_EMAIL or ADMIN_EMAIL, f"{BRAND} – פנייה מהאתר: {topic}", f"פנייה חדשה מטופס התמיכה.\nנושא: {topic}\nלהשיב אל: {email}\n\n{msg}")
+        if not ok: return render_template("legal", err=tr("השליחה נכשלה. נסו שוב בעוד רגע."), **back), 502
+        return render_template("legal", sent=True, page="support")
+    return render_template("legal", page="support")
+
 @app.route("/accessibility")
 def accessibility():
     return render_template("a11y", title=L("הצהרת נגישות", "Accessibility statement"),
                            desc=L("הצהרת הנגישות של TeenJobs: ההתאמות שבוצעו באתר, ואיך לפנות אלינו אם נתקלתם בבעיית נגישות.",
                                   "TeenJobs accessibility statement: the adjustments made on the site, and how to contact us about an accessibility issue."))
 
-for _n in ("terms", "privacy", "support"):
+for _n in ("terms", "privacy"):
     app.add_url_rule("/" + _n, _n, (lambda n: lambda: render_template("legal", page=n))(_n))
 
 BENTO = [(TYPES[0], "b1", "smile"), (TYPES[1], "b2", "heart"), (TYPES[5], "b3", "utensils"), (TYPES[10], "b4", "users"), (TYPES[11], "b5", "bolt")]   # הקוביות במסך הפתיחה
@@ -1518,6 +1538,9 @@ def report(jid):
     uid = session["uid"]; reason = " · ".join(x for x in (request.form.get("reason", "").strip(), request.form.get("details", "").strip()) if x)[:500]
     if q("SELECT 1 FROM reports WHERE job_id=? AND user_id=?", (jid, uid), True):
         flash("כבר דיווחת על המשרה הזו. הדיווח שלך בטיפול."); return redirect(f"/job/{jid}")
+    if hits_count("report:%d" % uid, 86400) >= 10:      # מונע הורדה המונית של משרות בדיווחים
+        flash("דיווחת על הרבה משרות היום. נסו שוב מחר, או כתבו לנו בדף התמיכה."); return redirect(f"/job/{jid}")
+    hit("report:%d" % uid)
     ex("INSERT INTO reports(job_id,user_id,reason) VALUES(?,?,?)", (jid, uid, reason))
     n = q("SELECT COUNT(DISTINCT user_id) c FROM reports WHERE job_id=?", (jid,), True)["c"]
     hidden = n >= (1 if not j["verified"] else REPORT_LIMIT)     # מעסיק לא מאומת: יורדת כבר מהדיווח הראשון
@@ -1848,7 +1871,8 @@ def employer():
     emp = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     if request.method == "POST":
         f = request.form
-        reg = f.get("reg_no", "").strip(); about = f.get("about", "").strip()
+        reg = f.get("reg_no", "").strip()[:20]; about = f.get("about", "").strip()[:1000]; bz = f.get("business", "").strip()[:80]
+        if len(bz) < 2: flash("כתבו את שם העסק."); return redirect("/employer")
         e2 = city_err(f)
         if e2: flash(e2); return redirect("/employer")
         if junk(f.get("business", ""), 2):
@@ -1858,12 +1882,12 @@ def employer():
         if reg and reg.lower() not in ("פרטי", "private") and not valid_id(reg):
             flash("מספר העוסק/ח\"פ אינו תקין. כתבו את המספר האמיתי, או את המילה \"פרטי\" אם אתם אדם פרטי."); return redirect("/employer")
         if emp: ex("UPDATE employers SET verified=CASE WHEN business=? AND COALESCE(reg_no,'')=? THEN verified ELSE 0 END, business=?,city=?,about=?,reg_no=? WHERE user_id=?",
-                   (f["business"], f["reg_no"], f["business"], pick(f, "city", CITIES), f["about"], f["reg_no"], uid))
+                   (bz, reg, bz, pick(f, "city", CITIES), about, reg, uid))
         else:      # עסק חדש מתחיל כלא משולם, אלא אם המנהל נתן לאימייל הזה כניסה חינם
             em = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
             free = int(bool(q("SELECT 1 FROM free_passes WHERE email=?", ((em or "").lower(),), True)))
             ex("INSERT INTO employers(user_id,business,city,about,reg_no,paid) VALUES(?,?,?,?,?,?)",
-               (uid, f["business"], pick(f, "city", CITIES), f["about"], f["reg_no"], free))
+               (uid, bz, pick(f, "city", CITIES), about, reg, free))
         verify_async(uid)
         flash("פרופיל העסק נשמר  – הבקשה לאימות הועברה לצוות."); return redirect("/employer")
     js = q("""SELECT j.*, (SELECT COUNT(*) FROM apps WHERE job_id=j.id) napps,
@@ -2053,7 +2077,7 @@ def admin():
                            reps=q("""SELECT j.id job_id, j.title, j.approved, COUNT(*) n, MAX(r.reason) reason FROM reports r JOIN jobs j ON j.id=r.job_id
                                      GROUP BY j.id, j.title, j.approved ORDER BY COUNT(*) DESC"""),
                            banned=q("SELECT id, email FROM users WHERE banned=1"), pay_on=PAY_ON, agent=agent_report(), agent_busy=_AGENT["running"], passes=q("SELECT * FROM free_passes ORDER BY created DESC"),
-                           diag=dict(pp_id=bool(PAYPAL_CLIENT_ID), pp_sec=bool(PAYPAL_SECRET), live=PAYPAL_LIVE, ai=AI_ON, mail=not DEV_MODE,
+                           diag=dict(sk=bool(os.environ.get("SECRET_KEY")), sup=bool(SUPPORT_EMAIL), pp_id=bool(PAYPAL_CLIENT_ID), pp_sec=bool(PAYPAL_SECRET), live=PAYPAL_LIVE, ai=AI_ON, mail=not DEV_MODE,
                                      mail_kind="Brevo" if BREVO_API_KEY else "Resend" if RESEND_API_KEY else "", admins=sorted(ADMINS),
                                      me_admin=((q("SELECT email FROM users WHERE id=?", (session.get("uid"),), True) or {"email": ""})["email"])), pay_live=PAYPAL_LIVE, price=price_now(),
                            pays=q("""SELECT p.*, e.business, u.email FROM payments p LEFT JOIN employers e ON e.user_id=p.user_id
@@ -2094,7 +2118,7 @@ mark{background:var(--n);color:var(--on);padding:0 .14em;border-radius:.12em;box
 /* ניווט */
 .nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:18px;padding:12px max(20px,calc((100% - 1180px)/2));background:var(--sf);border-bottom:var(--bw) solid var(--line)}
 .logo{display:flex;align-items:center;gap:10px;font-weight:900;font-size:1.3rem;letter-spacing:-.02em}
-.mark{width:46px;height:46px;border-radius:50%;border:0;background:url(/logo.png?v=2) center/cover no-repeat;box-shadow:3px 3px 0 var(--line);transform:rotate(-4deg);transition:.2s}.logo:hover .mark{transform:rotate(4deg) scale(1.05)}.mark .i{display:none}
+.mark{width:46px;height:46px;border-radius:50%;border:0;background:url(/static/logo-96.png?v=1) center/cover no-repeat;box-shadow:3px 3px 0 var(--line);transform:rotate(-4deg);transition:.2s}.logo:hover .mark{transform:rotate(4deg) scale(1.05)}.mark .i{display:none}
 .links{display:flex;gap:4px;margin-inline:auto}.links a,.nav-r>a:not(.btn):not(.ib){padding:8px 14px;border-radius:10px;font-weight:700;font-size:.95rem;border:var(--bw) solid transparent;transition:.15s}
 .links a:hover,.nav-r>a:not(.btn):not(.ib):hover{border-color:var(--line);background:var(--n);color:var(--on)}
 .nav-r{display:flex;align-items:center;gap:8px}.ib{width:40px;height:40px;display:grid;place-items:center;border-radius:10px;border:var(--bw) solid var(--line);background:var(--sf);color:var(--ink);cursor:pointer;font:inherit;transition:.15s}.ib:hover{background:var(--n);color:var(--on);transform:translate(-1px,-1px);box-shadow:3px 3px 0 var(--line)}.burger{display:none}
@@ -2794,7 +2818,7 @@ html:not(.x3d) .fly.in .fly-c{opacity:1;transform:none}
 .hc{scroll-snap-align:start;flex:none;width:clamp(230px,24vw,320px);min-height:300px;display:flex;flex-direction:column;gap:10px;padding:26px;border-radius:28px;background:var(--sf);border:1px solid var(--soft);position:relative;overflow:hidden;box-shadow:0 30px 50px -40px rgba(43,26,18,.6)}
 .hc.c0{background:var(--n);border-color:transparent;color:var(--on)}.hc.c1{background:var(--on);color:#FBF5EC;border-color:transparent}.hc.c2{background:var(--peach);border-color:transparent;color:var(--on)}.hc.c3{background:var(--mint);border-color:transparent;color:var(--on)}
 .hc-ic{width:64px;height:64px;border-radius:20px;display:grid;place-items:center;background:rgba(255,255,255,.6);color:var(--on);margin-bottom:auto}.hc.c1 .hc-ic{background:rgba(251,245,236,.12);color:var(--n)}.hc.c4 .hc-ic{background:var(--lv);color:var(--v)}.hc-ic .i{width:30px;height:30px}
-.hc b{font-size:1.45rem;font-weight:900;line-height:1.15;letter-spacing:-.02em}.hc small{font-weight:700;opacity:.75}
+.hc b{font-size:1.45rem;font-weight:900;line-height:1.15;letter-spacing:-.02em}.hc small{font-weight:700;color:inherit;opacity:.85} footer nav a{display:inline-block;padding:3px 0}
 .hc-go{position:absolute;top:22px;inset-inline-end:22px;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;border:1.5px solid currentColor;opacity:.6;transition:.3s}
 [dir=ltr] .hc-go .i{scale:-1 1}.hc:hover .hc-go{opacity:1;rotate:-45deg}
 .x3d .hcat-st{position:sticky;top:0;height:100vh;height:100svh;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
@@ -2911,7 +2935,7 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(255,206,140,.85),transparent 6
 .phn[data-pos=e]{z-index:1;transform:translate(-50%,-50%) translateX(-58%) rotate(-8deg) scale(.84);filter:brightness(.82)}
 .ph-dots{display:flex;gap:8px;padding:8px 12px;border-radius:999px;background:rgba(18,8,3,.4);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 .ph-dots button{width:8px;height:8px;padding:0;border:0;border-radius:999px;background:rgba(255,255,255,.45);cursor:pointer;transition:width .3s,background .3s}
-.ph-dots button.on{width:26px;background:#fff}
+.ph-dots button.on{width:26px;background:#fff} .ph-dots{gap:0;padding:2px 6px} .ph-dots button,.ph-dots button.on{width:auto;min-width:24px;height:24px;padding:0 2px;background:none;display:grid;place-items:center} .ph-dots button::after{content:"";width:8px;height:8px;border-radius:999px;background:rgba(255,255,255,.45);transition:width .3s,background .3s} .ph-dots button.on::after{width:26px;background:#fff} .hp{position:absolute;inset-inline-start:-9999px;width:1px;height:1px;overflow:hidden}
 
 /* כרטיסי מספרים */
 .ph-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;width:min(1360px,calc(100vw - 32px));margin:16px calc(50% - min(680px,calc(50vw - 16px))) 0}
@@ -3113,6 +3137,8 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 {% if diag.pp_id and diag.pp_sec %}מוגדר · {{ 'כסף אמיתי (live)' if diag.live else 'מצב בדיקה (sandbox)' }} <form method="post" style="display:inline"><input type="hidden" name="act" value="pp_test"><button class="btn sm white">בדיקת חיבור</button></form> <a class="btn sm white" href="/admin/pay-preview">תשלום בדיקה</a>{% else %}לא מחובר – {% if not diag.pp_id %}חסר PAYPAL_CLIENT_ID{% endif %}{% if not diag.pp_id and not diag.pp_sec %} ו-{% endif %}{% if not diag.pp_sec %}חסר PAYPAL_SECRET{% endif %} ב-Render (השם צריך להיות בדיוק כך, באותיות גדולות){% endif %}</div>
 <div><span class="tag {{ 'g' if diag.ai else 'o' }}">{{ '✔' if diag.ai else '–' }}</span> <b>Claude (בדיקת משרות אוטומטית):</b> {{ 'מחובר' if diag.ai else 'לא מחובר – לא חובה. בלעדיו כל משרה מחכה לאישור ידני שלך. להפעלה: ANTHROPIC_API_KEY ב-Render' }}</div>
 <div><span class="tag {{ 'g' if diag.mail else 'p' }}">{{ '✔' if diag.mail else '✖' }}</span> <b>שליחת מיילים:</b> {{ 'מחובר דרך ' ~ diag.mail_kind if diag.mail else 'לא מחובר' }}</div>
+<div><span class="tag {{ 'g' if diag.sk else 'p' }}">{{ '✔' if diag.sk else '✖' }}</span> <b>SECRET_KEY (מפתח ההצפנה של ההתחברות):</b> {{ 'מוגדר' if diag.sk else 'לא מוגדר – להוסיף ב-Render משתנה SECRET_KEY עם 50 תווים אקראיים' }}</div>
+<div><span class="tag {{ 'g' if diag.sup else 'o' }}">{{ '✔' if diag.sup else '–' }}</span> <b>אימייל תמיכה ציבורי:</b> {{ 'מוגדר' if diag.sup else 'לא מוגדר – פניות מטופס התמיכה מגיעות אליך במייל. להצגת כתובת ציבורית: SUPPORT_EMAIL ב-Render' }}</div>
 <div><span class="tag o">!</span> <b>חשבונות מנהל (פטורים מתשלום):</b> <span dir="ltr">{{ diag.admins|join(', ') }}</span>. אתה מחובר עכשיו כ-<span dir="ltr">{{ diag.me_admin or 'קוד ניהול' }}</span>.</div></div>
 
 <h2 id="agent">סוכן בדיקה יומי</h2><div class="card agent">
@@ -3214,33 +3240,35 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title|tr }}"><meta property="og:description" content="{{ desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary_large_image">
 {% if ld %}<script type="application/ld+json">{{ ld|tojson }}</script>{% endif %}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=3"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=3"><link rel="apple-touch-icon" href="/static/icon-192.png?v=3"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
-<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><style>{{CSS|safe}}</style>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..900&display=swap" rel="stylesheet"><link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
 <script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'dark';if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body><a class="skip" href="#mn">דלג לתוכן</a>
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
 <div id="ld"><span class="mark ld-m"><svg class="i"><use href="#i-bolt"/></svg></span></div>
 <header class="nav" id="nv"><a class="logo" href="/"><span class="mark"><svg class="i"><use href="#i-bolt"/></svg></span>{{BRAND}}</a>
 <nav class="links" id="lk" aria-label="תפריט ראשי"><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}>חיפוש עבודה</a><a href="/map"{{ ' aria-current=page' if request.path == '/map' }}>מפת משרות</a><a href="/assistant"{{ ' aria-current=page' if request.path == '/assistant' }}>עוזר AI</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a></nav>
-<div class="nav-r"><button class="ib" type="button" id="thm" aria-label="Theme"><svg class="i"><use href="#i-moon"/></svg></button>
-<a class="ib" href="/lang/{{ 'he' if lang=='en' else 'en' }}" title="Language"><svg class="i"><use href="#i-globe"/></svg></a>
-{% if me %}<div class="user"><button class="ubtn" type="button" onclick="this.parentNode.classList.toggle('open')"><span class="av">{{ (me.name or me.email)[0]|upper }}</span><b>{{ me.name or me.email.split('@')[0] }}</b>{% if is_admin %} <span class="crown">מנהל</span>{% endif %}</button>
+<div class="nav-r"><button class="ib" type="button" id="thm" aria-label="מצב כהה או בהיר"><svg class="i"><use href="#i-moon"/></svg></button>
+<a class="ib" href="/lang/{{ 'he' if lang=='en' else 'en' }}" lang="{{ 'he' if lang=='en' else 'en' }}" aria-label="{{ 'עברית' if lang=='en' else 'English' }}" title="{{ 'עברית' if lang=='en' else 'English' }}"><svg class="i"><use href="#i-globe"/></svg></a>
+{% if me %}<div class="user"><button class="ubtn" type="button" aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute('aria-expanded',this.parentNode.classList.toggle('open'))"><span class="av">{{ (me.name or me.email)[0]|upper }}</span><b>{{ me.name or me.email.split('@')[0] }}</b>{% if is_admin %} <span class="crown">מנהל</span>{% endif %}</button>
 <div class="menu"><div class="mail">{{me.email}}</div>
 <a href="{{ '/employer' if mode=='employer' else '/me' if mode=='teen' else '/choose' }}">הפרופיל שלי</a>
 {% if is_admin %}<a class="adm-l" href="/admin"><b>לוח הניהול</b></a>{% endif %}<a href="/account">הגדרות חשבון</a>
 <a href="/switch/{{ 'teen' if mode=='employer' else 'employer' }}">{{ 'מעבר לחשבון נוער' if mode=='employer' else 'מעבר לחשבון עסק' }}</a>
 <form method="post" action="/logout"><button class="out">התנתקות</button></form></div></div>
 {% else %}<a href="/login">התחברות</a><a class="btn sm" href="/jobs">מציאת עבודה</a>{% endif %}
-<button class="ib burger" type="button" id="bg" aria-label="Menu" aria-controls="lk" aria-expanded="false"><svg class="i"><use href="#i-menu"/></svg></button></div></header>
+<button class="ib burger" type="button" id="bg" aria-label="תפריט" aria-controls="lk" aria-expanded="false"><svg class="i"><use href="#i-menu"/></svg></button></div></header>
 {% if is_admin and request.path != '/admin' %}<div class="adminbar"><span>שלום {{ (me.name if me and me.name else 'אדמין') }}, מה שלומך? אתה מחובר כ<b>מנהל האתר</b>{% if ast.pend %} · <b>{{ast.pend}}</b> משרות מחכות לאישור שלך{% endif %}{% if ast.reps %} · <b>{{ast.reps}}</b> משרות עם דיווחים{% endif %}</span><a href="/admin">ללוח הניהול</a></div>{% endif %}
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 8.5 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 8.6 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
 addEventListener('scroll',()=>$('#nv').classList.toggle('sc',scrollY>8),{passive:true});
 $('#thm').onclick=()=>{const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.dataset.theme=n;try{localStorage.setItem('th',n)}catch(e){}};
 $('#bg').onclick=()=>{const o=$('#lk').classList.toggle('open');$('#bg').setAttribute('aria-expanded',o)};
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if($('#lk').classList.contains('open')){$('#lk').classList.remove('open');$('#bg').setAttribute('aria-expanded','false');$('#bg').focus()}const u=$('.user.open');if(u){u.classList.remove('open');const b=u.querySelector('.ubtn');b.setAttribute('aria-expanded','false');b.focus()}});
+let lid=0;document.querySelectorAll('label:not([for])').forEach(l=>{if(l.querySelector('input,select,textarea'))return;let c=null;for(let n=l.nextElementSibling;n&&!c;n=n.nextElementSibling){if(n.tagName==='LABEL')break;c=n.matches('input:not([type=hidden]),select,textarea')?n:n.querySelector('input:not([type=hidden]),select,textarea')}if(c){if(!c.id)c.id='fld'+(++lid);l.htmlFor=c.id}});
 document.addEventListener('click',e=>{const u=$('.user');if(u&&!u.contains(e.target))u.classList.remove('open')});
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
 document.querySelectorAll('.rv').forEach(e=>io.observe(e));
@@ -3273,7 +3301,7 @@ T["jobs"] = """{% extends 'base' %}{% block c %}<h1 style="font-size:2rem">{{ h1
 <label><input type="checkbox" name="no_exp" value="1" {{'checked' if a.no_exp}}> ללא ניסיון</label><label><input type="checkbox" name="weekend" value="1" {{'checked' if a.weekend}}> סופ"ש/חופשות</label>
 <button class="btn">סינון</button><a class="btn ghost" href="/jobs">נקה</a></form></details>
 <section><div class="row" style="margin-bottom:14px"><b>{{res|length}} משרות נמצאו</b>
-<select name="sort" form="ff" style="width:auto" onchange="this.form.submit()"><option value="new">החדשות ביותר</option><option value="pay" {{'selected' if a.sort=='pay'}}>השכר הגבוה ביותר</option><option value="near" {{'selected' if a.sort=='near'}}>הקרובות אליי</option><option value="rel" {{'selected' if a.sort=='rel'}}>הרלוונטיות ביותר</option></select></div>
+<select name="sort" form="ff" style="width:auto" aria-label="מיון התוצאות (הרשימה מתעדכנת מיד אחרי הבחירה)" onchange="this.form.submit()"><option value="new">החדשות ביותר</option><option value="pay" {{'selected' if a.sort=='pay'}}>השכר הגבוה ביותר</option><option value="near" {{'selected' if a.sort=='near'}}>הקרובות אליי</option><option value="rel" {{'selected' if a.sort=='rel'}}>הרלוונטיות ביותר</option></select></div>
 {% set ac = a.city if a.city in CITY_URL else '' %}{% set at = a.jtype if a.jtype in TYPE_URL else '' %}
 {% if mode != 'employer' %}<div class="alertb"><span class="ab-i"><svg class="i"><use href="#i-bell"/></svg></span><span class="ab-t"><b>קבלו מייל כשעולה משרה חדשה</b><small>{{ (at|tr) if at else 'כל סוגי העבודה' }} · {{ (ac|tr) if ac else 'בכל הארץ' }}</small></span>
 {% if me %}<form method="post" action="/alerts"><input type="hidden" name="city" value="{{ac}}"><input type="hidden" name="jtype" value="{{at}}"><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}"><button class="btn sm">הפעלת התראה</button></form>
@@ -3357,11 +3385,19 @@ T["employers"] = """{% extends 'base' %}{% block c %}<section class="hero emph">
 <div class="card step"><b class="n">3</b><span class="fi t"><svg class="i"><use href="#i-user"/></svg></span><h3>מקבלים מועמדים</h3><p class="mut">מנהלים את המועמדויות ומעדכנים סטטוס במקום אחד.</p></div></div>
 <h2>מה אסור לפרסם</h2><div class="card rv"><ul><li>משרות שלא עומדות בחוק עבודת הנוער: גיל, שעות או שכר.</li><li>עבודות מסוכנות או לא מתאימות לקטינים.</li><li>בקשות למידע אישי רגיש או לתשלום מהמועמד.</li></ul></div>{% endblock %}"""
 
-T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc"><div class="flash">טיוטה: יש לאשר את הנוסח מול עורך דין לפני השקה.</div>
+T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 {% if page=='terms' %}<h1>תנאי שימוש</h1><ul><li>הפלטפורמה מחברת בין בני נוער בגילאי 14–21 לבין מעסיקים, ואינה המעסיק.</li><li>קטינים משתמשים בפלטפורמה בידיעת הוריהם ובאחריותם.</li><li>מעסיקים מתחייבים לעמוד בחוק עבודת הנוער, כולל גיל, שעות ושכר.</li><li>משרות נבדקות לפני פרסום, ואנו רשאים להסיר משרה או לחסום משתמש.</li><li>אסור למסור מידע כוזב או לבקש תשלום ממועמדים.</li></ul>
 <h2 id="pay">תשלום על פרסום עסק</h2><ul><li>פרסום עסק באתר כרוך בתשלום חד-פעמי, בסכום שמוצג בדף התשלום לפני החיוב. אין מנוי ואין חיובים חוזרים.</li><li>מדי פעם האתר רשאי להציע פרסום בחינם לכל העסקים, לתקופה שהוא קובע. עסק שכבר שילם לא מקבל החזר בגלל מבצע כזה.</li><li>התשלום מתבצע דרך PayPal, בחשבון PayPal או בכרטיס אשראי. פרטי הכרטיס אינם נשמרים אצלנו.</li><li>התשלום אינו מבטיח אישור: כל עסק ומשרה נבדקים. אם העסק לא אושר לפרסום על ידי הצוות, התשלום יוחזר במלואו.</li><li>ביטול עסקה והחזר כספי בהתאם לחוק הגנת הצרכן. לבקשת ביטול פנו לתמיכה.</li><li>עסק שיוסר בגלל הפרת התנאים (למשל משרה מזויפת או לא חוקית) לא יקבל החזר.</li></ul>
-{% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><ul><li>אנו שומרים אימייל, שם, גיל, עיר וכישורים שהמשתמש מזין.</li><li>אין חשיפה ציבורית של טלפון או כתובת. מעסיק רואה פרופיל רק לאחר הגשת מועמדות.</li><li>הכניסה מאובטחת בקוד חד-פעמי לאימייל.</li><li>איננו מוכרים מידע לצדדים שלישיים.</li><li>אפשר לבקש מחיקת חשבון דרך עמוד התמיכה.</li></ul>
-{% else %}<h1>תמיכה ויצירת קשר</h1><p>לשאלות, בקשות מחיקת מידע ודיווחים: {% if SUPPORT %}<a href="mailto:{{SUPPORT}}"><b>{{SUPPORT}}</b></a>{% else %}כתובת התמיכה תתעדכן בקרוב.{% endif %}</p><p>לדיווח על משרה חשודה השתמשו בכפתור הדיווח בדף המשרה.</p>{% endif %}</div>{% endblock %}"""
+{% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><p>עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפת מצב כהה או בהיר שנשמרת בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul><h2>שירותים חיצוניים שמקבלים מידע</h2><ul><li>Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li><li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות, ושאלות לעוזר הקריירה נשלחות כדי לקבל תשובה. לא נשלחים אימייל או טלפון של בני נוער.</li></ul><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון.</li></ul><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון וכל המידע שלו (פרופיל, מועמדויות, משרות, שמירות, דירוגים והתראות) מיד.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, כל כניסה דורשת קוד חד-פעמי למייל, והחיבור לאתר מוצפן (HTTPS).</li></ul><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul>
+{% else %}<h1>תמיכה ויצירת קשר</h1><p>לשאלות, בעיות באתר, נגישות, בקשות בנושא פרטיות או מחיקת מידע: כתבו לנו כאן ונחזור אליכם במייל.{% if SUPPORT %} אפשר גם לכתוב ישירות ל-<a href="mailto:{{SUPPORT}}" dir="ltr"><b>{{SUPPORT}}</b></a>.{% endif %}</p>
+{% if sent %}<div class="card" role="status"><b>✔ הפנייה נשלחה.</b> נחזור אליכם לאימייל שכתבתם.</div>{% else %}
+<form method="post" action="/support" class="card" novalidate>{% if err %}<div class="err" role="alert">{{ err }}</div>{% endif %}
+<div><label>אימייל לתשובה</label><input type="email" name="email" required maxlength="120" autocomplete="email" dir="ltr" value="{{ v_email or (me.email if me else '') }}"></div>
+<div><label>נושא</label><select name="topic">{% for t in ['שאלה כללית', 'בעיה באתר', 'נגישות', 'פרטיות ומחיקת מידע', 'תשלום', 'דיווח'] %}<option{{ ' selected' if v_topic == t }}>{{ t }}</option>{% endfor %}</select></div>
+<div><label>ההודעה</label><textarea name="msg" required minlength="10" maxlength="3000" rows="6">{{ v_msg or '' }}</textarea></div>
+<div class="hp" aria-hidden="true"><label>לא למילוי</label><input name="website" tabindex="-1" autocomplete="off"></div>
+<button class="btn">שליחה</button></form>{% endif %}
+<p>לדיווח על משרה חשודה השתמשו בכפתור הדיווח בדף המשרה.</p>{% endif %}</div>{% endblock %}"""
 
 
 
@@ -3434,7 +3470,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <div class="jcta"><a class="btn neon" href="{{ '/switch/employer' if me else '/register?role=employer' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}</section>
 
 <section class="hcat" id="cats"><div class="hcat-st"><div class="xs-h"><span class="xkick"><b>{{ TYPES|length - 1 }} תחומים</b> לכל אחד יש משהו</span><h2 class="rvw">מה מעניין אותך?</h2></div>
-<div class="hcat-tr" id="hcat">{% for t in TYPES %}{% if t != OTHER %}<a class="hc tilt c{{ loop.index % 5 }}" href="{{ TYPE_URL[t] }}"><span class="hc-ic"><svg class="i"><use href="#i-{{ TICON.get(t,'briefcase') }}"/></svg></span><b>{{t|tr}}</b><small>{% if cats.get(t) %}{{cats[t]}} משרות פתוחות{% else %}לכל המשרות בתחום{% endif %}</small><span class="hc-go"><svg class="i"><use href="#i-chev"/></svg></span></a>{% endif %}{% endfor %}</div></div></section>
+<div class="hcat-tr" id="hcat">{% for t in TYPES %}{% if t != OTHER %}<a class="hc tilt c{{ loop.index % 5 }}" href="{{ TYPE_URL[t] }}"><span class="hc-ic"><svg class="i"><use href="#i-{{ TICON.get(t,'briefcase') }}"/></svg></span><b>{{t|tr}}</b><small>{% if cats.get(t) == 1 %}משרה פתוחה אחת{% elif cats.get(t) %}{{cats[t]}} משרות פתוחות{% else %}לכל המשרות בתחום{% endif %}</small><span class="hc-go"><svg class="i"><use href="#i-chev"/></svg></span></a>{% endif %}{% endfor %}</div></div></section>
 
 <section class="xs spot" id="trust"><div class="xs-h"><span class="xkick"><b>למה {{BRAND}}</b> גם להורים</span><h2 class="rvw">עובדים בראש שקט</h2><p class="lead">בנינו את הפלטפורמה סביב הבטיחות של בני נוער, ולא רק סביב המשרות.</p></div>
 <div class="fx">
@@ -3486,7 +3522,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 </div><a class="btn white" href="/faq">לכל השאלות</a></section>
 <section class="rv gsec"><h2>מדריכים: מה החוק אומר</h2><div class="ggrid">{% for s, x in guides %}<a class="gcard" href="/guides/{{s}}">{{ art(s, 'art gart') }}<b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div></section>
 <h2 class="rv">עבודות לפי עיר</h2><div class="chips rv">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<a href="{{ CITY_URL[c] }}">{{ c|tr }}</a>{% endif %}{% endfor %}</div>
-<script src="/static/home.js" defer></script>
+<script src="/static/home.js?v={{ JS_V }}" defer></script>
 {% endblock %}"""
 
 T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><h1>מדריכים לבני נוער</h1><p class="lead">כל מה שצריך לדעת לפני העבודה הראשונה: שכר, גיל, שעות וזכויות. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p>
@@ -3521,9 +3557,9 @@ T["ui"] = """{% extends 'base' %}{% block c %}<div class="doc uik"><h1>שפה ע
 
 T["a11y"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><h1>הצהרת נגישות</h1>
 <p class="lead">אנחנו רוצים שכל בני הנוער וכל המעסיקים יוכלו להשתמש באתר בקלות, כולל אנשים עם מוגבלות. האתר נבנה בשאיפה לעמוד בתקן הישראלי 5568 ובהנחיות WCAG 2.1 ברמה AA.</p>
-<p class="mut sm">עודכן: נובמבר 2026</p>
+<p class="mut sm">עודכן: דצמבר 2026</p>
 <h2>מה עשינו באתר</h2><ul>
-<li>אפשר לנווט בכל האתר במקלדת, ורכיב שנבחר מסומן במסגרת כחולה ברורה.</li>
+<li>אפשר לנווט בכל האתר במקלדת, ורכיב שנבחר מסומן במסגרת צבעונית בולטת. מקש Esc סוגר תפריטים.</li>
 <li>קישור "דלג לתוכן" בתחילת כל דף.</li>
 <li>מבנה כותרות מסודר, שפה וכיוון כתיבה מוגדרים בכל דף.</li>
 <li>לכל שדה בטופס יש תווית, והודעות שגיאה מופיעות ליד הטופס ומוקראות לקוראי מסך.</li>
@@ -3532,8 +3568,9 @@ T["a11y"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><h1>ה
 <li>מי שהגדיר במכשיר "הפחתת תנועה" יקבל אתר בלי אנימציות.</li>
 <li>האתר זמין גם באנגלית.</li></ul>
 <h2>מה עוד לא מושלם</h2><p>ייתכן שיש באתר רכיבים שעדיין אינם נגישים במלואם. התשלום מתבצע בחלון של PayPal, שהנגישות שלו באחריות PayPal. אנחנו ממשיכים לבדוק ולשפר.</p>
-<h2>נתקלתם בבעיה?</h2><p>נשמח לשמוע ולתקן. כתבו לנו איזה דף, מה ניסיתם לעשות ובאיזה מכשיר ודפדפן השתמשתם.</p>
-<div class="gcta"><b>פנייה בנושא נגישות</b><a class="btn" href="{{ ('mailto:' ~ SUPPORT) if SUPPORT else '/support' }}">כתבו לנו</a></div></article>{% endblock %}"""
+<h2>נתקלתם בבעיה?</h2><p>נשמח לשמוע ולתקן. כתבו לנו איזה דף, מה ניסיתם לעשות ובאיזה מכשיר ודפדפן השתמשתם. נענה תוך 7 ימי עבודה.</p>
+<h2>רכז/ת הנגישות</h2><ul>{% if A11Y_NAME %}<li>שם: {{ A11Y_NAME }}</li>{% endif %}{% if A11Y_PHONE %}<li>טלפון: <a href="tel:{{ A11Y_PHONE }}" dir="ltr">{{ A11Y_PHONE }}</a></li>{% endif %}{% if SUPPORT %}<li>אימייל: <a href="mailto:{{ SUPPORT }}" dir="ltr">{{ SUPPORT }}</a></li>{% endif %}<li>טופס פנייה: <a href="/support">דף התמיכה ויצירת קשר</a> (לבחור בנושא "נגישות")</li></ul>
+<div class="gcta"><b>פנייה בנושא נגישות</b><a class="btn" href="/support">כתבו לנו</a></div></article>{% endblock %}"""
 
 T["err"] = """{% extends 'base' %}{% block c %}<div class="card narrow empty">{{ art('empty', 'art nart') }}<h1 class="grad">{{code}}</h1><p>{{msg|tr}}</p><a class="btn" href="/">חזרה לדף הבית</a></div>{% endblock %}"""
 
@@ -3585,6 +3622,64 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+משרה פתוחה אחת => 1 open job
+יצירת קשר => Contact
+מצב כהה או בהיר => Dark or light mode
+תפריט => Menu
+מיון התוצאות (הרשימה מתעדכנת מיד אחרי הבחירה) => Sort results (the list updates right after you choose)
+דיווחת על הרבה משרות היום. נסו שוב מחר, או כתבו לנו בדף התמיכה. => You reported many jobs today. Try again tomorrow, or write to us on the support page.
+כתבו את שם העסק. => Enter the business name.
+לשאלות, בעיות באתר, נגישות, בקשות בנושא פרטיות או מחיקת מידע: כתבו לנו כאן ונחזור אליכם במייל. => For questions, site problems, accessibility, privacy requests or data deletion: write to us here and we'll reply by email.
+אפשר גם לכתוב ישירות ל- => You can also write directly to 
+✔ הפנייה נשלחה. => ✔ Your message was sent.
+נחזור אליכם לאימייל שכתבתם. => We'll reply to the email you entered.
+אימייל לתשובה => Email for our reply
+נושא => Topic
+ההודעה => Message
+לא למילוי => Leave empty
+שאלה כללית => General question
+בעיה באתר => Site problem
+פרטיות ומחיקת מידע => Privacy and data deletion
+כתבו הודעה של לפחות 10 תווים. => Write a message of at least 10 characters.
+שלחתם כמה פניות בשעה האחרונה. נסו שוב מאוחר יותר. => You sent several messages in the last hour. Try again later.
+השליחה נכשלה. נסו שוב בעוד רגע. => Sending failed. Try again in a moment.
+עודכן: דצמבר 2026 => Updated: December 2026
+אפשר לנווט בכל האתר במקלדת, ורכיב שנבחר מסומן במסגרת צבעונית בולטת. מקש Esc סוגר תפריטים. => You can navigate the whole site by keyboard, and the focused element has a clear colored outline. The Esc key closes menus.
+נשמח לשמוע ולתקן. כתבו לנו איזה דף, מה ניסיתם לעשות ובאיזה מכשיר ודפדפן השתמשתם. נענה תוך 7 ימי עבודה. => We'd love to hear and fix it. Tell us which page, what you tried to do and which device and browser you used. We reply within 7 business days.
+רכז/ת הנגישות => Accessibility coordinator
+שם: => Name:
+אימייל: => Email:
+טופס פנייה: => Contact form:
+(לבחור בנושא "נגישות") => (choose the topic 'Accessibility')
+עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח. => Updated: December 2026. This explains what information the site collects, why, who sees it and where it is sent.
+איזה מידע אנחנו אוספים => What we collect
+בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים. => Teens: email, name, age, city, skills, experience and 'about me' (only what you filled in), saved jobs, alerts, applications and the message you attached, ratings and reports.
+מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו. => Employers: email, business name, city, description, business number, and job details including phone and address if entered.
+תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו. => Payments: the order number, amount, status and the email of the PayPal account that paid. Card details never reach us.
+מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפת מצב כהה או בהיר שנשמרת בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב. => Technical: one sign-in cookie (required), and your dark or light mode preference saved in your browser. To block break-in attempts, an encrypted identifier of an IP address or email is kept temporarily and deleted after a day. There are no advertising or tracking cookies.
+מי רואה את המידע => Who sees the information
+משרות מוצגות לכולם. הטלפון והכתובת של משרה מוצגים רק למשתמשים מחוברים. => Jobs are public. A job's phone and address are shown only to signed-in users.
+מעסיק רואה את הפרופיל שלכם (שם, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו. => An employer sees your profile (name, age, city, skills, experience, about me and your message) only after you apply to their job.
+מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות. => The site admin sees the information to review jobs and businesses, handle reports and keep the site safe.
+איננו מוכרים מידע ואיננו משתמשים בו לפרסום. => We do not sell information or use it for advertising.
+שירותים חיצוניים שמקבלים מידע => Outside services that receive information
+Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל. => Render (hosting) and Neon (database): all site data is stored with them, on servers outside Israel.
+Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה. => Brevo: sends emails (sign-in codes, password resets, updates and alerts). It receives the email address and the message content.
+PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal. => PayPal: business payments. Payment happens on PayPal, under PayPal's privacy policy.
+Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען. => Google Fonts: the site's font loads from Google's servers, so Google receives your IP address when a page loads.
+data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח. => data.gov.il (Companies Registrar): when a business enters its number, the site checks it in the open government database.
+Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות, ושאלות לעוזר הקריירה נשלחות כדי לקבל תשובה. לא נשלחים אימייל או טלפון של בני נוער. => Anthropic (Claude): when automatic checks are on, job content and business details are sent for a safety check, and questions to the career assistant are sent to get an answer. Teens' email or phone are never sent.
+קטינים => Minors
+האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון. => The site is for ages 14–21. Under 18, use the site with your parents' knowledge, and tell them about every job and interview.
+כמה זמן שומרים ואיך מוחקים => How long we keep it and how to delete it
+המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון וכל המידע שלו (פרופיל, מועמדויות, משרות, שמירות, דירוגים והתראות) מיד. => Information is kept while the account exists. In account settings you can delete the account and all its data (profile, applications, jobs, saved jobs, ratings and alerts) immediately.
+רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות. => Payment records are kept after account deletion, as tax and bookkeeping law requires.
+אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה. => You can view and correct your details in your personal area, and request a copy or a correction through the support page.
+אבטחה => Security
+הסיסמאות נשמרות מוצפנות, כל כניסה דורשת קוד חד-פעמי למייל, והחיבור לאתר מוצפן (HTTPS). => Passwords are stored hashed, every sign-in needs a one-time code by email, and the connection is encrypted (HTTPS).
+לכל שאלה או בקשה בנושא פרטיות: דף התמיכה ויצירת קשר. => For any privacy question or request: the support and contact page.
+לכל שאלה או בקשה בנושא פרטיות: => For any privacy question or request:
+דף התמיכה ויצירת קשר => the support and contact page
 כרגע הפרסום באתר בחינם לכל העסקים. אין צורך לשלם. => Listing on the site is currently free for all businesses. No payment needed.
 מדי פעם האתר רשאי להציע פרסום בחינם לכל העסקים, לתקופה שהוא קובע. עסק שכבר שילם לא מקבל החזר בגלל מבצע כזה. => From time to time the site may offer free listing to all businesses, for a period it decides. A business that already paid does not get a refund because of such an offer.
 היי! אשמח לעבוד אצלכם אחרי בית הספר => Hi! I'd love to work with you after school
@@ -4783,6 +4878,15 @@ Claude בדק את המשרה שוב. => Claude rechecked the job.
 מספר העוסק/ח"פ אינו תקין. כתבו את המספר האמיתי, או את המילה "פרטי" אם אתם אדם פרטי. => The business/company number isn't valid. Enter the real number, or the word "private" if you're a private person.
 הבדיקה רצה ברקע. רעננו את הדף בעוד כמה שניות. => The check is running in the background. Refresh the page in a few seconds.
 """.strip().splitlines()))
+CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
+try: JS_V = hashlib.sha256(open(os.path.join(app.static_folder, "home.js"), "rb").read()).hexdigest()[:10]
+except OSError: JS_V = "1"
+@app.route("/s/app-<v>.css")
+def app_css(v):
+    r = app.response_class(CSS, mimetype="text/css")
+    r.headers["Cache-Control"] = "public, max-age=31536000, immutable" if v == CSS_V else "no-cache"
+    return r
+
 T_all = dict(T)
 def en_tpl(t):
     keep = []
