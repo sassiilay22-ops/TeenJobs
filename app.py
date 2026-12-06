@@ -1093,12 +1093,34 @@ def site():
 
 _SITE = {"url": PUBLIC_URL.rstrip("/")}      # כתובת האתר, גם למיילים שנשלחים ברקע (בלי בקשה פעילה)
 
+MAIL_IMG_V = "1"   # להעלות כשמחליפים את תמונות המייל ב-static/mail
+
+def code_mail_html(subject, code, base):
+    """מייל קוד הכניסה בעיצוב של TeenJobs: התמונה חתוכה ל-4 חלקים, והקוד עצמו הוא טקסט אמיתי באמצע התיבה הזהובה
+    (אפשר להעתיק אותו, והוא נראה גם כשהתמונות חסומות). רוחב קבוע 600, כמו שמקובל במיילים."""
+    im = lambda n, w, h, alt="": (f'<img src="{base}/static/mail/code-{n}.jpg?v={MAIL_IMG_V}" width="{w}" height="{h}" alt="{alt}" '
+                                  f'style="display:block;border:0;outline:none;width:{w}px;height:{h}px">')
+    return f"""<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light"><title>{escape(subject)}</title></head>
+<body style="margin:0;padding:0;background:#F5E7DA"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5E7DA"><tr><td align="center" style="padding:20px 0">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" dir="ltr" style="width:600px;border-collapse:collapse;font-family:Arial,Helvetica,sans-serif">
+<tr><td colspan="3" style="padding:0;font-size:0;line-height:0">{im("top", 600, 240, f"{BRAND} – קוד הכניסה שלך. שלום! קוד האימות שלך ל-{BRAND} הוא:")}</td></tr>
+<tr><td width="176" style="padding:0;font-size:0;line-height:0">{im("ml", 176, 54)}</td>
+<td width="248" height="54" align="center" valign="middle" bgcolor="#FFF0D6" style="width:239px;height:54px;padding:0 0 0 9px;background:#FFF0D6;color:#2A1A10;font-size:32px;line-height:54px;mso-line-height-rule:exactly;font-weight:900;letter-spacing:9px;direction:ltr;font-family:Arial,Helvetica,sans-serif">{code}</td>
+<td width="176" style="padding:0;font-size:0;line-height:0">{im("mr", 176, 54)}</td></tr>
+<tr><td colspan="3" style="padding:0;font-size:0;line-height:0">{im("bot", 600, 106, "הקוד תקף ל-10 דקות. אם לא ביקשת להתחבר – התעלמו מההודעה.")}</td></tr>
+<tr><td colspan="3" dir="rtl" style="padding:14px 8px;font-size:12px;color:#7a6a5c;text-align:center">קיבלת את המייל הזה כי ביקשת להתחבר ל-{escape(BRAND)}.<br><a href="{base}" style="color:#7a6a5c">{base.replace("https://", "")}</a></td></tr>
+</table></td></tr></table></body></html>"""
+
 def mail_html(subject, text):
     """הופך מייל טקסט פשוט למייל מעוצב: לוגו, צבעי האתר, כפתורים לקישורים וקוד אימות גדול.
     בנוי מטבלאות וסגנון מוטמע, כדי שייראה טוב גם ב-Gmail, Outlook ובטלפון."""
     base = _SITE["url"] or ""
     rtl = not re.fullmatch(r"[\x00-\x7F₪–\s]*", text or "")
     al, dr = ("right", "rtl") if rtl else ("left", "ltr")
+    cm = re.search(r"(?<!\d)(\d{6})(?!\d)", text or "")
+    if rtl and base and cm and "קוד הכניסה" in subject:      # מייל קוד הכניסה → העיצוב עם התמונה
+        return code_mail_html(subject, cm.group(1), base)
     rows = []
     for para in re.split(r"\n\s*\n", (text or "").strip()):
         for ln in para.split("\n"):
@@ -3194,7 +3216,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 8.7 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 8.8 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);

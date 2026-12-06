@@ -62,3 +62,14 @@ def test_header_buttons_have_hebrew_names(client):
     b = client().get("/").get_data(as_text=True)
     assert 'aria-label="תפריט"' in b and 'aria-label="מצב כהה או בהיר"' in b and 'aria-label="English"' in b
     assert 'aria-label="Menu"' not in b and 'aria-label="Theme"' not in b
+
+def test_login_code_email_uses_image_design(mod, monkeypatch):
+    monkeypatch.setitem(mod._SITE, "url", "https://example.org")
+    h = mod.mail_html("TeenJobs – קוד הכניסה שלך: 482913", "שלום!\nקוד האימות שלך ל-TeenJobs הוא: 482913\nהקוד תקף ל-10 דקות.")
+    assert "/static/mail/code-top.jpg" in h and ">482913</td>" in h and "code-bot.jpg" in h
+    en = mod.mail_html("TeenJobs – Your login code: 482913", "Your TeenJobs code is: 482913")
+    assert "code-top.jpg" not in en and "482913" in en
+    other = mod.mail_html("TeenJobs – משרה חדשה", "יש משרה חדשה באזור שלך")
+    assert "code-top.jpg" not in other
+    for n in ("top", "ml", "mr", "bot"):
+        assert mod.app.test_client().get(f"/static/mail/code-{n}.jpg").status_code == 200
