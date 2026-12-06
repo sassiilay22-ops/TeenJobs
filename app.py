@@ -946,76 +946,10 @@ def home():
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/", "logo": site() + "/logo.png"}]
     return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, guides=guide_items())
 
-ASSIST_SYSTEM = """אתה עוזר הקריירה של TeenJobs, אתר עבודה לבני נוער בישראל בגילאי 14–21.
-עונים בעברית פשוטה וחמה, בגובה העיניים, ב-3 עד 6 משפטים או רשימה קצרה. בלי markdown כבד.
-נושאים: בחירת עבודה ראשונה, כתיבת הודעה למעסיק, קורות חיים ראשונים, הכנה לראיון, זכויות לפי חוק עבודת הנוער.
-עובדות על החוק (בדוקות, נובמבר 2026): מגיל 14 רק בחופשות ובעבודה קלה; מגיל 15 גם בשנת הלימודים. עד 8 שעות ביום ו-40 בשבוע.
-מתחת ל-16 לא בין 20:00 ל-08:00; עד 18 לא בין 22:00 ל-06:00. שכר מינימום לשעה: מתחת ל-16 26.07 ₪, גיל 16 27.94 ₪, גיל 17 30.92 ₪, מ-18 35.40 ₪.
-מגיע תלוש שכר, החזר נסיעות, ותשלום גם על הדרכה. תלונות: היחידה לאכיפת חוקי עבודה ‎*2570, הסתדרות הנוער העובד ‎*1121.
-בטיחות: אתה מדבר עם קטינים. לעולם אל תבקש פרטים אישיים (טלפון, כתובת, תעודת זהות). המלץ לספר להורים על עבודה חדשה ולפני ראיון.
-אם משהו נשמע כמו ניצול, הונאה (מעסיק שמבקש כסף) או סכנה, אמור זאת בבירור והפנה להורה ול-*2570. במצוקה רגשית: ער"ן 1201.
-אל תמציא משרות או עובדות. אם השאלה לא קשורה לעבודה או לקריירה, החזר בעדינות לנושא. ייעוץ משפטי מלא: להפנות ל"כל זכות"."""
-
-def ask_claude(question, profile=""):
-    """תשובה קצרה מ-Claude לשאלת קריירה. מחזיר None אם Claude לא מחובר או נכשל (ואז עוברים לתשובות הקבועות)."""
-    if not AI_ON: return None
-    payload = {"model": CLAUDE_MODEL, "max_tokens": 2000, "system": ASSIST_SYSTEM, "output_config": {"effort": "low"},
-               "messages": [{"role": "user", "content": (f"<profile>{profile}</profile>\n" if profile else "") + f"<question>{question}</question>"}]}
-    req = urllib.request.Request("https://api.anthropic.com/v1/messages", json.dumps(payload).encode(), {"x-api-key": ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01", "content-type": "application/json", "User-Agent": "teenjobs/1.0"})
-    try:
-        out = json.loads(urllib.request.urlopen(req, timeout=25).read())
-        if out.get("stop_reason") == "refusal": return "על השאלה הזו אני לא יכול לענות. אפשר לשאול אותי על עבודה, קורות חיים, ראיונות או זכויות בעבודה."
-        txt = "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text").strip()
-        return txt[:2500] or None
-    except Exception as err:
-        print("⚠ עוזר הקריירה (Claude) נכשל:", err); return None
-
 @app.route("/assistant", methods=["GET", "POST"])
 def career_assistant():
-    uid = session.get("uid")
-    u = q("SELECT * FROM users WHERE id=?", (uid,), True) if uid else None
-    answer = None
-    question = ""
-    rec = []
-    if request.method == "POST":
-        question = " ".join(request.form.get("question", "").split())[:500]
-        if question and hits_count("assist:" + ip(), 3600) >= 30:
-            answer = "שאלתם הרבה שאלות בשעה האחרונה. נסו שוב בעוד קצת, או עברו על המדריכים בינתיים."
-        elif question and (ai := ask_claude(question, f"גיל {u['age']}, עיר {u['city']}" if u and u["age"] else "")):
-            hit("assist:" + ip()); answer = ai
-        elif not question:
-            answer = "כתוב לי בכמה מילים באיזה תחום הייתם רוצים לעבוד, כמה גיל אתם, או למה אתם צריכים עזרה."
-        else:
-            text = question.lower()
-            if any(k in text for k in ("קורות", "קורות חיים", "cv", "resume")):
-                answer = "בקורות חיים ראשונים: כתבו שם וכינוי מקצועי, עיר כללית, גיל, בתי ספר/קורסים רלוונטיים, התנדבויות, חוגים ופרויקט אישי. הוסיפו כישורים אמיתיים בלבד, ונסחו כל פעילות במשפט: הפעולה שעשיתם + התוצאה."
-            elif any(k in text for k in ("ראיון", "אינטרוויו", "מראיין")):
-                answer = "לראיון: הכירו את שם העסק והמשרה, היכונו לספר על עצמכם ב־30 שניות, ותנו דוגמה אחת ליוזמה, לעבודת צוות או לאחריות. שאלו על המשמרות, ההדרכה והשכר. הגיעו בעודף זמן ואל תמסרו פרטים אישיים רגישים לפני שאתם בטוחים במעסיק."
-            elif any(k in text for k in ("הודעה", "מעסיק", "פנייה", "מגיש")):
-                answer = "הודעה קצרה למעסיק: \"היי, אני [שם], בן/בת [גיל] מ[עיר]. מתעניין/ת במשרת [שם המשרה] ומתאים/ה לימים [ימים]. יש לי [כישורים/ניסיון רלוונטי]. אשמח לשמוע מתי אפשר לדבר.\"\nהשאירו את השיחה בתוך TeenJobs עד שתהיה התחייבות ברורה."
-            elif any(k in text for k in ("שכר", "מינימום", "שעות", "חוק")):
-                answer = "לבדיקה מהירה: ודאו שהגיל המינימלי, השעות, הימים והשכר כתובים במשרה. אם אתם מתחת לגיל 18, המעסיק חייב לעמוד במגבלות שעות ולילה ולעבודת נוער. קראו את המדריך לנוער לפני שנכנסים לעבודה."
-            else:
-                answer = "אפשר להתחיל ממטרת העבודה שלכם: תחום שמעניין אתכם, אזור העבודה, ימי זמינות וכישורים. אני אשלב את הפרטים עם המשרות הפתוחות כרגע ואציג רק משרות שנבדקו במערכת."
-
-    # המשרות בצד מוצגות תמיד, לא רק אחרי ששואלים (מתאימות לגיל ולעיר כשהם ידועים)
-    sql = JOB_SQL
-    params = []
-    if u and u["age"]:
-        sql += "AND j.min_age<=? "
-        params.append(u["age"])
-    if u and u["city"]:
-        sql += "ORDER BY CASE WHEN j.city=? THEN 0 ELSE 1 END, j.id DESC LIMIT 6"
-        params.append(u["city"])
-    else:
-        sql += "ORDER BY j.id DESC LIMIT 6"
-    rec = q(sql, tuple(params))
-    return render_template("assistant", question=question, answer=answer, rec=rec,
-                           title=L("עוזר הקריירה החכם", "Career assistant"),
-                           desc=L("עזרה ראשונה לבחירת משרה, קורות חיים, פנייה למעסיק והכנה לראיון.",
-                                  "Get help choosing a first job, writing a CV, contacting employers and preparing for interviews."),
-                           noindex=True)
+    """העוזר הוסר. קישורים ישנים עוברים למדריכים."""
+    return redirect("/guides", 301)
 
 @app.route("/map")
 def job_map():
@@ -2577,18 +2511,18 @@ body{min-width:0}.xh>*{min-width:0}      /* html מוגדר כ-grid, ולכן ב
 .fxc p{position:relative;margin:0;color:var(--mut);font-size:.93rem;line-height:1.6}
 .xempty{text-align:center;max-width:620px;margin:0 auto;background:var(--sf);border:1px solid var(--soft);border-radius:26px;padding:30px 26px}.xempty b{display:block;font-size:1.4rem;font-weight:900;margin:4px 0 6px}.xempty p{color:var(--mut);margin:0 0 18px}.xempty .jcta{justify-content:center}
 
-/* עוזר קריירה ומפת אזורים */
-.assistant-hero{display:flex;align-items:center;justify-content:space-between;gap:28px;margin:24px 0 28px;padding:34px 38px;border:1px solid var(--soft);border-radius:28px;background:linear-gradient(135deg,var(--lv),var(--sf))}
-.assistant-hero h1{margin:16px 0 8px}.assistant-hero .lead{margin:0}
-.assistant-orb{flex:none;width:110px;height:110px;border-radius:50%;display:grid;place-items:center;background:var(--on);color:var(--n);box-shadow:16px 16px 0 var(--n);animation:fl 5s ease-in-out infinite}
-.assistant-orb .i{width:48px;height:48px}
-.assistant-layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(260px,.55fr);gap:20px;align-items:start}
-.assistant-chat{min-height:520px;display:flex;flex-direction:column}
-.assistant-message{max-width:82%;padding:14px 16px;border-radius:18px;margin-bottom:12px}.assistant-message b{display:block;margin-bottom:4px;font-size:.82rem}.assistant-message p{margin:0}
-.assistant-message.ai{background:var(--lv);border:1px solid var(--soft);border-bottom-right-radius:5px}.assistant-message.user{align-self:flex-end;background:var(--on);color:#FBF5EC;border-bottom-left-radius:5px}
-.assistant-form{margin-top:auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}.assistant-form textarea{min-height:82px}
-.assistant-recs{display:grid}.assistant-recs>a{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--soft)}.assistant-recs>a:first-child{border-top:0}
-.assistant-recs a>span:nth-child(2){min-width:0}.assistant-recs b{font-size:.92rem}.assistant-recs small{display:block;color:var(--mut);font-weight:600}
+/* מפת אזורים */
+
+
+
+
+
+
+
+
+
+
+
 .region-map{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:28px}
 .region-card{display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:12px;padding:18px;border:1px solid var(--soft);border-radius:18px;background:var(--sf);box-shadow:0 12px 28px -24px rgba(43,26,18,.7);transition:.18s}
 .region-card:hover{transform:translateY(-3px);border-color:var(--v);box-shadow:0 18px 34px -22px rgba(43,26,18,.7)}
@@ -2597,7 +2531,7 @@ body{min-width:0}.xh>*{min-width:0}      /* html מוגדר כ-grid, ולכן ב
 
 @media(max-width:1000px){.xh{grid-template-columns:minmax(0,1fr);gap:24px;padding-top:36px}.xv{max-width:640px;width:100%;margin:12% auto 0}.fx{grid-template-columns:repeat(2,1fr)}.fx .fxc:nth-child(-n+4)::before{background:linear-gradient(to top,color-mix(in srgb,var(--n) 26%,transparent),transparent 70%)}}
 @media(max-width:760px){.xpaths,.xj{grid-template-columns:minmax(0,1fr)}.xh h1{font-size:clamp(2.3rem,10vw,3rem)}.xh .xsb{flex-wrap:wrap}.xh .xsb .fld{flex:1 1 100%}.xh .xsb .btn{flex:1 1 100%}.jc{padding:28px 22px}.xs{margin-top:72px}
-.assistant-hero{padding:26px 22px}.assistant-orb{width:82px;height:82px}.assistant-layout{grid-template-columns:minmax(0,1fr)}.assistant-chat{min-height:440px}.assistant-form{grid-template-columns:minmax(0,1fr)}.assistant-form .btn{width:100%}.assistant-message{max-width:92%}.region-map{grid-template-columns:minmax(0,1fr)}
+.region-map{grid-template-columns:minmax(0,1fr)}
 .xph{width:42%}.xph .scr{font-size:2.05cqw}.xb{width:80%}.masc{width:42%;top:-30%;inset-inline-end:28%}.mbub{font-size:2.6cqw;max-width:36cqw}.xt{font-size:2.3cqw;inset-inline-end:26%;top:50%}.xt small{font-size:1.9cqw}.xg{font-size:2.3cqw}}
 @media(max-width:560px){.fx{grid-template-columns:minmax(0,1fr)}.fxc{padding:28px 24px}.fxc .bar{top:30px}.fxc:hover .bar{top:25px}}
 /* 6.1: מסך מלא במחשב – ה-Hero ברוחב המסך ובגובה המסך, ותוכן רחב יותר במסכים גדולים */
@@ -3245,7 +3179,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
 <div id="ld"><span class="mark ld-m"><svg class="i"><use href="#i-bolt"/></svg></span></div>
 <header class="nav" id="nv"><a class="logo" href="/"><span class="mark"><svg class="i"><use href="#i-bolt"/></svg></span>{{BRAND}}</a>
-<nav class="links" id="lk" aria-label="תפריט ראשי"><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}>חיפוש עבודה</a><a href="/map"{{ ' aria-current=page' if request.path == '/map' }}>מפת משרות</a><a href="/assistant"{{ ' aria-current=page' if request.path == '/assistant' }}>עוזר AI</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a></nav>
+<nav class="links" id="lk" aria-label="תפריט ראשי"><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}>חיפוש עבודה</a><a href="/map"{{ ' aria-current=page' if request.path == '/map' }}>מפת משרות</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a></nav>
 <div class="nav-r"><button class="ib" type="button" id="thm" aria-label="מצב כהה או בהיר"><svg class="i"><use href="#i-moon"/></svg></button>
 <a class="ib" href="/lang/{{ 'he' if lang=='en' else 'en' }}" lang="{{ 'he' if lang=='en' else 'en' }}" aria-label="{{ 'עברית' if lang=='en' else 'English' }}" title="{{ 'עברית' if lang=='en' else 'English' }}"><svg class="i"><use href="#i-globe"/></svg></a>
 {% if me %}<div class="user"><button class="ubtn" type="button" aria-haspopup="true" aria-expanded="false" onclick="this.setAttribute('aria-expanded',this.parentNode.classList.toggle('open'))"><span class="av">{{ (me.name or me.email)[0]|upper }}</span><b>{{ me.name or me.email.split('@')[0] }}</b>{% if is_admin %} <span class="crown">מנהל</span>{% endif %}</button>
@@ -3260,7 +3194,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 8.6 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 8.7 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -3347,22 +3281,6 @@ T["job"] = """{% extends 'base' %}{% block c %}
 {% if not ap and mode != 'employer' %}<div class="mbar-sp"></div><div class="mbar"><span><b>{{ '%g'|format(j.wage) }} ₪</b> {{ per }}</span><a class="btn" href="{{ '#apply' if mode=='teen' else '/login?next=/job/' ~ j.id }}">הגשת מועמדות</a></div>{% endif %}
 <script>(()=>{const s=document.getElementById('share');if(s)s.onclick=()=>{if(navigator.share)navigator.share({title:document.title,url:location.href}).catch(()=>{});else if(navigator.clipboard)navigator.clipboard.writeText(location.href).then(()=>{s.lastChild.textContent=' '+s.dataset.done})}})()</script>{% endblock %}"""
 
-T["assistant"] = """{% extends 'base' %}{% block c %}
-<section class="assistant-hero rv">
-  <div><span class="xkick"><b>{{ 'TeenJobs AI' if AI_ON else 'TeenJobs' }}</b> עוזר קריירה</span><h1>מה נעשה בצעד הבא?</h1><p class="lead">אני יכול לעזור בכתיבת פנייה למעסיק, בהכנה לראיון, בקורות חיים ראשונים ובבחירת תחום עבודה.</p></div>
-  <div class="assistant-orb" aria-hidden="true"><svg class="i"><use href="#i-bolt"/></svg></div>
-</section>
-<div class="assistant-layout">
-  <section class="card assistant-chat">
-    {% if answer %}<div class="assistant-message user"><b>את/ה</b><p>{{question}}</p></div><div class="assistant-message ai"><b>עוזר TeenJobs</b><p style="white-space:pre-line">{{answer}}</p></div>{% else %}<div class="assistant-message ai"><b>עוזר TeenJobs</b><p>שלום! אפשר לשאול אותי למשל: "איך כותבים פנייה למעסיק?" או "האם אני יכול לעבוד בערב?"</p></div>{% endif %}
-    <form class="assistant-form" method="post">
-      <textarea name="question" maxlength="500" required aria-label="השאלה שלך" placeholder="מה תרצו לדעת על עבודה או קריירה?">{{question}}</textarea>
-      <button class="btn">שליחת שאלה</button>
-    </form>
-  </section>
-  <aside class="assistant-side"><div class="card"><h2>משרות פתוחות עכשיו</h2>{% if rec %}<div class="assistant-recs">{% for j in rec %}<a href="/job/{{j.id}}"><span class="ava"><svg class="i"><use href="#i-{{TICON.get(j.jtype,'briefcase')}}"/></svg></span><span><b>{{j.title}}</b><small>{{j.city|tr}} · {{j.business}}</small></span><b>{{'%g'|format(j.wage)}} ₪</b></a>{% endfor %}</div>{% else %}<p class="mut">עוד לא נוספו משרות פתוחות.</p>{% endif %}</div></aside>
-</div>{% endblock %}"""
-
 T["map"] = """{% extends 'base' %}{% block c %}
 <section class="doc"><span class="xkick"><b>מפת אזורים</b> פרטיות מלאה</span><h1>משרות לפי אזור</h1><p class="lead">מראה אזורים כלליים בלבד. כתובת מדויקת ופרטי קשר מוצגים רק בדף משרה מאושר.</p>
 <div class="region-map">{% for r in grouped %}<a class="region-card" href="{{r.url}}"><span class="region-dot"></span><span><b>{{r.city|tr}}</b><small>{{r.count}} משרות פתוחות</small></span><svg class="i"><use href="#i-chev"/></svg></a>{% else %}<div class="card empty"><h2>עדיין אין אזורים עם משרות פתוחות</h2><p>המערכת מתעדכנת כשצוות מאשר משרה חדשה.</p><a class="btn" href="/jobs">חזרה לחיפוש</a></div>{% endfor %}</div></section>{% endblock %}"""
@@ -3388,7 +3306,7 @@ T["employers"] = """{% extends 'base' %}{% block c %}<section class="hero emph">
 T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 {% if page=='terms' %}<h1>תנאי שימוש</h1><ul><li>הפלטפורמה מחברת בין בני נוער בגילאי 14–21 לבין מעסיקים, ואינה המעסיק.</li><li>קטינים משתמשים בפלטפורמה בידיעת הוריהם ובאחריותם.</li><li>מעסיקים מתחייבים לעמוד בחוק עבודת הנוער, כולל גיל, שעות ושכר.</li><li>משרות נבדקות לפני פרסום, ואנו רשאים להסיר משרה או לחסום משתמש.</li><li>אסור למסור מידע כוזב או לבקש תשלום ממועמדים.</li></ul>
 <h2 id="pay">תשלום על פרסום עסק</h2><ul><li>פרסום עסק באתר כרוך בתשלום חד-פעמי, בסכום שמוצג בדף התשלום לפני החיוב. אין מנוי ואין חיובים חוזרים.</li><li>מדי פעם האתר רשאי להציע פרסום בחינם לכל העסקים, לתקופה שהוא קובע. עסק שכבר שילם לא מקבל החזר בגלל מבצע כזה.</li><li>התשלום מתבצע דרך PayPal, בחשבון PayPal או בכרטיס אשראי. פרטי הכרטיס אינם נשמרים אצלנו.</li><li>התשלום אינו מבטיח אישור: כל עסק ומשרה נבדקים. אם העסק לא אושר לפרסום על ידי הצוות, התשלום יוחזר במלואו.</li><li>ביטול עסקה והחזר כספי בהתאם לחוק הגנת הצרכן. לבקשת ביטול פנו לתמיכה.</li><li>עסק שיוסר בגלל הפרת התנאים (למשל משרה מזויפת או לא חוקית) לא יקבל החזר.</li></ul>
-{% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><p>עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפת מצב כהה או בהיר שנשמרת בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul><h2>שירותים חיצוניים שמקבלים מידע</h2><ul><li>Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li><li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות, ושאלות לעוזר הקריירה נשלחות כדי לקבל תשובה. לא נשלחים אימייל או טלפון של בני נוער.</li></ul><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון.</li></ul><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון וכל המידע שלו (פרופיל, מועמדויות, משרות, שמירות, דירוגים והתראות) מיד.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, כל כניסה דורשת קוד חד-פעמי למייל, והחיבור לאתר מוצפן (HTTPS).</li></ul><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul>
+{% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><p>עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפת מצב כהה או בהיר שנשמרת בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul><h2>שירותים חיצוניים שמקבלים מידע</h2><ul><li>Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li><li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער.</li></ul><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון.</li></ul><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון וכל המידע שלו (פרופיל, מועמדויות, משרות, שמירות, דירוגים והתראות) מיד.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, כל כניסה דורשת קוד חד-פעמי למייל, והחיבור לאתר מוצפן (HTTPS).</li></ul><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul>
 {% else %}<h1>תמיכה ויצירת קשר</h1><p>לשאלות, בעיות באתר, נגישות, בקשות בנושא פרטיות או מחיקת מידע: כתבו לנו כאן ונחזור אליכם במייל.{% if SUPPORT %} אפשר גם לכתוב ישירות ל-<a href="mailto:{{SUPPORT}}" dir="ltr"><b>{{SUPPORT}}</b></a>.{% endif %}</p>
 {% if sent %}<div class="card" role="status"><b>✔ הפנייה נשלחה.</b> נחזור אליכם לאימייל שכתבתם.</div>{% else %}
 <form method="post" action="/support" class="card" novalidate>{% if err %}<div class="err" role="alert">{{ err }}</div>{% endif %}
@@ -3668,7 +3586,7 @@ Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכ
 PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal. => PayPal: business payments. Payment happens on PayPal, under PayPal's privacy policy.
 Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען. => Google Fonts: the site's font loads from Google's servers, so Google receives your IP address when a page loads.
 data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח. => data.gov.il (Companies Registrar): when a business enters its number, the site checks it in the open government database.
-Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות, ושאלות לעוזר הקריירה נשלחות כדי לקבל תשובה. לא נשלחים אימייל או טלפון של בני נוער. => Anthropic (Claude): when automatic checks are on, job content and business details are sent for a safety check, and questions to the career assistant are sent to get an answer. Teens' email or phone are never sent.
+Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער. => Anthropic (Claude): when automatic checks are on, job content and business details are sent for a safety check. Teens' email or phone are never sent.
 קטינים => Minors
 האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון. => The site is for ages 14–21. Under 18, use the site with your parents' knowledge, and tell them about every job and interview.
 כמה זמן שומרים ואיך מוחקים => How long we keep it and how to delete it

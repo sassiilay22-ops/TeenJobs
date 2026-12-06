@@ -3,7 +3,7 @@
 import re, time
 import pytest
 
-PUBLIC = ["/", "/jobs", "/map", "/assistant", "/employers", "/guides", "/guides/youth-minimum-wage", "/guides/working-age", "/guides/work-hours",
+PUBLIC = ["/", "/jobs", "/map", "/employers", "/guides", "/guides/youth-minimum-wage", "/guides/working-age", "/guides/work-hours",
           "/guides/summer-jobs", "/faq", "/terms", "/privacy", "/support", "/accessibility", "/login", "/register", "/forgot"]
 
 # ---------- דפים, שפות ו-SEO ----------
@@ -158,12 +158,11 @@ def test_alert_limits(client, make, mod):
     assert mod.q("SELECT COUNT(*) c FROM alerts a JOIN users u ON u.id=a.user_id WHERE u.email=?", (e,), True)["c"] == 5
 
 # ---------- שונות ----------
-def test_assistant_and_map(client):
+def test_assistant_removed_and_map(client):
     c = client()
-    assert c.get("/assistant").status_code == 200
-    r = c.post("/assistant", {"question": "איך כותבים הודעה למעסיק?"})
-    b = r.get_data(as_text=True)
-    assert r.status_code == 200 and "עוזר TeenJobs" in b and "פנייה" in b
+    r = c.get("/assistant")
+    assert r.status_code == 301 and r.headers["Location"].endswith("/guides")
+    assert 'href="/assistant"' not in c.get("/").get_data(as_text=True)
     assert c.get("/map").status_code == 200
 
 def test_whatsapp_share(client, make):
