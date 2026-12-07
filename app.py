@@ -49,8 +49,17 @@ CURRENCY = "ILS"
 PRICE = Decimal(os.environ.get("PRICE", "9.90")).quantize(Decimal("0.01"))             # מחיר ההשקה
 LIST_PRICE = Decimal(os.environ.get("LIST_PRICE", "19.90")).quantize(Decimal("0.01"))  # המחיר הרגיל
 LAUNCH_UNTIL = date.fromisoformat(os.environ.get("LAUNCH_UNTIL", "2027-02-28"))        # עד מתי מחיר ההשקה. אחרי התאריך הזה האתר גובה את המחיר הרגיל לבד
-def launch_on(): return date.today() <= LAUNCH_UNTIL and PRICE < LIST_PRICE
-def price_now(): return PRICE if launch_on() else LIST_PRICE
+def _money_env(k, v): return Decimal(os.environ.get(k, v)).quantize(Decimal("0.01"))
+# מחיר חד-פעמי לפי סוג המעסיק: (מחיר השקה, מחיר רגיל). אפשר לשנות ב-Render בלי לגעת בקוד
+TIERS = ("private", "small", "enterprise")
+TIER_LABEL = {"private": "אדם פרטי", "small": "עסק קטן", "enterprise": "רשת"}
+TIER_RANK = {"private": 0, "small": 1, "enterprise": 2}
+TIER_PRICES = {"private": (_money_env("PRICE_PRIVATE", "0"), _money_env("LIST_PRICE_PRIVATE", "9.90")),
+               "small": (PRICE, LIST_PRICE),
+               "enterprise": (_money_env("PRICE_CHAIN", "49.90"), _money_env("LIST_PRICE_CHAIN", "99.90"))}
+def launch_on(t="small"):
+    p, lp = TIER_PRICES[t]; return date.today() <= LAUNCH_UNTIL and p < lp
+def price_now(t="small"): return TIER_PRICES[t][0] if launch_on(t) else TIER_PRICES[t][1]
 if PG:
     import psycopg2, psycopg2.extras
 MIN_WAGE = 35.40          # שכר מינימום לשעה לבגירים, מ-1.4.2026 (לעדכן כשמשתנה)
@@ -168,12 +177,16 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("employers", "verification_status TEXT CHECK (verification_status IN ('unverified','pending','verified','rejected'))"),
             ("employers", "subscription_plan TEXT DEFAULT 'free' CHECK (subscription_plan IN ('free','basic','enterprise'))"),
             ("employers", "flagged INTEGER DEFAULT 0"), ("employers", "review_flags TEXT"),
-            ("jobs", "branch_id INTEGER")]
+            ("jobs", "branch_id INTEGER"),
+            ("employers", "paid_tier TEXT")]       # הסוג שעליו שולם. ריק אצל מי ששילם = פטור מכל סוג (ותיק / כניסה חינם)
 # משלים ערכים רק בשורות ישנות שבהן העמודה החדשה עוד ריקה. לא דורס שום מידע קיים
 EMP_BACKFILL = ["UPDATE employers SET account_type=CASE WHEN LOWER(TRIM(COALESCE(reg_no,''))) IN ('פרטי','private') THEN 'private' ELSE 'business' END WHERE account_type IS NULL",
                 "UPDATE employers SET business_size='small' WHERE account_type='business' AND business_size IS NULL",
                 "UPDATE employers SET verification_status=CASE WHEN verified=1 THEN 'verified' ELSE 'pending' END WHERE verification_status IS NULL",
-                "UPDATE employers SET subscription_plan='free' WHERE subscription_plan IS NULL"]
+                "UPDATE employers SET subscription_plan='free' WHERE subscription_plan IS NULL",
+                # 9.4: מחיר לפי סוג. כל מעסיק שכבר רשום פטור מתשלום לתמיד. רץ פעם אחת בלבד, לפי סימון בטבלת ההגדרות
+                "UPDATE employers SET paid=1, paid_tier=NULL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='grandfather_94')",
+                "INSERT INTO settings(k, v) SELECT 'grandfather_94', '1' WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='grandfather_94')"]
 
 def init_db():
     if PG:
@@ -524,7 +537,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(LOGIN_CODE=LOGIN_CODE, pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -1647,17 +1660,38 @@ def pp(method, path, data=None, req_id=None):
     hdr = {"PayPal-Request-Id": req_id} if req_id else {}
     return _pp_http(method, path, data, hdr, auth="Bearer " + _pp_token())
 
-_FREE = {"v": False, "t": 0.0}
-def free_all():
-    """המנהל יכול להפוך את הפרסום לחינם לכל העסקים בלחיצה. נשמר במסד, עם זיכרון קצר כדי לא לשאול בכל בקשה."""
-    if time.time() - _FREE["t"] > 15:
-        r = q("SELECT v FROM settings WHERE k='free_all'", (), True)
-        _FREE.update(v=bool(r and r["v"] == "1"), t=time.time())
-    return _FREE["v"]
+_FREE = {}
+def free_flag(k):
+    """מתגי "חינם" של המנהל (לכולם, או לסוג מעסיק אחד). נשמרים במסד, עם זיכרון קצר כדי לא לשאול בכל בקשה."""
+    c = _FREE.get(k)
+    if not c or time.time() - c[1] > 15:
+        r = q("SELECT v FROM settings WHERE k=?", (k,), True); c = (bool(r and r["v"] == "1"), time.time()); _FREE[k] = c
+    return c[0]
 
-def set_free_all(on):
-    ex("INSERT INTO settings(k, v) VALUES('free_all', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", ("1" if on else "0",))
-    _FREE.update(v=bool(on), t=time.time())
+def set_free(k, on):
+    ex("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, "1" if on else "0"))
+    _FREE[k] = (bool(on), time.time())
+
+def free_all(): return free_flag("free_all")
+def set_free_all(on): set_free("free_all", on)
+def tier_free(t): return free_all() or free_flag("free_" + t)
+
+def emp_tier(e): return "private" if emp_kind(e) == "private" else (emp_size(e) or "small")
+
+def tier_prices():
+    """לכל סוג: המחיר עכשיו, המחיר הרגיל, האם במחיר השקה, והאם המנהל הפך אותו לחינם."""
+    return {t: dict(now=price_now(t), list=TIER_PRICES[t][1], launch=launch_on(t), free=tier_free(t) or price_now(t) <= 0) for t in TIERS}
+
+def amount_due(e):
+    """כמה המעסיק צריך לשלם עכשיו כדי לפרסם. 0 = אפשר לפרסם."""
+    zero = Decimal("0.00"); t = emp_tier(e)
+    if tier_free(t) or price_now(t) <= 0: return zero
+    if e["paid"]:
+        pt = e["paid_tier"]
+        if not pt or TIER_RANK.get(pt, 2) >= TIER_RANK[t]: return zero      # שילם על הסוג הזה או יותר, או פטור (ותיק / כניסה חינם)
+        got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED'", (e["user_id"],))), zero)
+        return max(zero, price_now(t) - got)          # עבר לסוג יקר יותר: משלמים רק את ההפרש
+    return price_now(t)
 
 def pay_required(): return PAY_ON and not free_all()
 
@@ -1724,8 +1758,8 @@ def agent_tick():
 def biz_paid(uid):
     """האם המעסיק רשאי לפרסם: שילם, או שהתשלום כבוי, או שהפרסום חינם לכולם, או שהוא מנהל."""
     if not pay_required() or is_admin(): return True
-    e = q("SELECT paid FROM employers WHERE user_id=?", (uid,), True)
-    return bool(e and e["paid"])
+    e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+    return bool(e) and amount_due(e) <= 0
 
 def _money(v):
     try: return Decimal(str(v)).quantize(Decimal("0.01"))
@@ -1752,8 +1786,14 @@ def _finish_payment(row, status, cap_id, payer):
     """מעדכן את התשלום והעסק. בטוח לקרוא כמה פעמים לאותה הזמנה."""
     ex("UPDATE payments SET status=?, capture_id=?, payer=? WHERE order_id=?", (status, cap_id, payer, row["order_id"]))
     if status != "COMPLETED": return
-    first = not q("SELECT paid FROM employers WHERE user_id=?", (row["user_id"],), True)["paid"]
-    ex("UPDATE employers SET paid=1 WHERE user_id=?", (row["user_id"],))
+    e = q("SELECT * FROM employers WHERE user_id=?", (row["user_id"],), True)
+    if not e: return
+    # הסוג הגבוה ביותר שהסכום ששולם עד עכשיו מכסה
+    got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED'", (row["user_id"],))), Decimal("0.00"))
+    cover = [t for t in TIERS if price_now(t) <= got]
+    best = max(cover + ([e["paid_tier"]] if e["paid"] and e["paid_tier"] in TIER_RANK else []), key=TIER_RANK.get, default=emp_tier(e))
+    first = not e["paid"] or bool(e["paid_tier"] and e["paid_tier"] != best)      # מייל רק כשהתשלום באמת פתח משהו חדש
+    ex("UPDATE employers SET paid=1, paid_tier=? WHERE user_id=?", (best, row["user_id"]))
     if first:
         u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (row["user_id"],), True)
         if u:
@@ -1775,11 +1815,12 @@ def pay_page():
         flash("אתה מחובר כמנהל, ולכן פטור מתשלום ולא תתבקש לשלם. כדי לנסות תשלום אמיתי, התחבר עם אימייל אחר שאינו מנהל.")
         return redirect("/admin/pay-preview")
     if biz_paid(uid):
-        if free_all(): flash("כרגע הפרסום באתר בחינם לכל העסקים. אין צורך לשלם.")
+        if tier_free(emp_tier(emp)): flash("כרגע הפרסום בחינם. אין צורך לשלם.")
         return redirect("/employer")
     pend = q("SELECT 1 FROM payments WHERE user_id=? AND status='PENDING'", (uid,), True)
-    return render_template("pay", emp=emp, price=price_now(), list_price=LIST_PRICE, launch=launch_on(), until=LAUNCH_UNTIL,
-                           client_id=PAYPAL_CLIENT_ID, pend=pend, title="תשלום על פרסום העסק")
+    t = emp_tier(emp); due = amount_due(emp); upgrade = bool(emp["paid"])
+    return render_template("pay", emp=emp, price=due, list_price=TIER_PRICES[t][1], launch=launch_on(t) and not upgrade, until=LAUNCH_UNTIL,
+                           tier=t, upgrade=upgrade, client_id=PAYPAL_CLIENT_ID, pend=pend, title="תשלום על פרסום העסק")
 
 @app.route("/admin/pay-preview")
 @need_admin
@@ -1795,7 +1836,7 @@ def pay_create():
     if not PAY_ON: return {"error": tr("התשלום לא מוגדר כרגע.")}, 503
     if not q("SELECT 1 FROM employers WHERE user_id=?", (uid,), True): return {"error": tr("קודם יוצרים פרופיל עסקי.")}, 400
     if biz_paid(uid): return {"error": tr("כבר שילמת. אין צורך לשלם שוב."), "done": True}, 409
-    return _create_order(uid)
+    return _create_order(uid, amount=amount_due(q("SELECT * FROM employers WHERE user_id=?", (uid,), True)))
 
 def pp_explain(err):
     """מסביר בעברית פשוטה מה PayPal ענה ומה עושים. לא מציג מפתחות."""
@@ -1829,8 +1870,8 @@ def _pp_fail_notice(stage, err):
     except Exception as e2:
         print("⚠", e2)
 
-def _create_order(uid, test=False):
-    amount = price_now()
+def _create_order(uid, test=False, amount=None):
+    amount = amount or price_now()
     body = {"intent": "CAPTURE",
             "purchase_units": [{"reference_id": f"biz-{uid}", "custom_id": str(uid), "invoice_id": f"tj-{uid}-{secrets.token_hex(6)}",
                                 "description": f"{BRAND} – פרסום עסק (תשלום חד-פעמי)"[:127],
@@ -2000,7 +2041,9 @@ def employer():
         groups = [g for g in groups if g[1]]
     else: groups = [("", js)]
     need_info = bool(emp) and kind == "business" and not (emp["branch_count"] and emp["category"])
-    return render_template("emp", emp=emp, js=js, st=st, paid=(not emp) or biz_paid(uid), price=price_now(), list_price=LIST_PRICE, launch=launch_on(),
+    t = emp_tier(emp) if emp else ("private" if kind == "private" else "small")
+    return render_template("emp", emp=emp, js=js, st=st, paid=(not emp) or biz_paid(uid), price=amount_due(emp) if emp else price_now(t),
+                           list_price=TIER_PRICES[t][1], launch=launch_on(t) and not (emp and emp["paid"]), upgrade=bool(emp and emp["paid"]), tier=t,
                            just_paid=request.args.get("paid") == "1" and emp and biz_paid(uid), kind=kind, size=size, vs=vstatus(emp),
                            branches=branches, bmax=branch_max(emp), groups=groups, bsel=bsel, need_info=need_info, PRIVATE_TPL=PRIVATE_TPL)
 
@@ -2199,7 +2242,7 @@ def admin_action(f):
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em): flash("כתובת האימייל אינה תקינה."); return True
         if not q("SELECT 1 FROM free_passes WHERE email=?", (em,), True):
             ex("INSERT INTO free_passes(email,note) VALUES(?,?)", (em, f.get("note", "").strip()[:80]))
-        ex("UPDATE employers SET paid=1 WHERE user_id=(SELECT id FROM users WHERE email=?)", (em,))
+        ex("UPDATE employers SET paid=1, paid_tier=NULL WHERE user_id=(SELECT id FROM users WHERE email=?)", (em,))
         flash(f"{em} קיבל כניסה חינם. אם העסק כבר רשום, הוא יכול לפרסם מעכשיו; אם לא, זה יחול כשיירשם."); return True
     if act == "pp_test":
         if not PAY_ON: flash("PayPal לא מוגדר: חסרים PAYPAL_CLIENT_ID ו-PAYPAL_SECRET ב-Render."); return True
@@ -2219,6 +2262,11 @@ def admin_action(f):
     if act == "agent_run":
         flash("⏳ הסוכן התחיל לבדוק את האתר. זה לוקח בערך דקה – אחר כך רעננו את הדף." if run_agent(site()) else "הסוכן כבר בודק עכשיו. רעננו את הדף בעוד דקה.")
         return True
+    if act in ("free_tier_on", "free_tier_off"):
+        t = f.get("tier", "")
+        if t not in TIERS: flash("סוג לא תקין."); return True
+        set_free("free_" + t, act == "free_tier_on")
+        flash(f"✔ מעכשיו {TIER_LABEL[t]} מפרסם/ת בחינם." if act == "free_tier_on" else f"✔ התשלום חזר ל{TIER_LABEL[t]}. מי שכבר פטור או שילם לא מושפע."); return True
     if act in ("free_all_on", "free_all_off"):
         set_free_all(act == "free_all_on")
         flash("✔ מעכשיו הפרסום בחינם לכל העסקים. אף אחד לא יתבקש לשלם עד שתכבה את זה." if act == "free_all_on"
@@ -2270,8 +2318,8 @@ def admin_action(f):
         if act == "ban": ex("UPDATE users SET banned=1 WHERE id=?", (n,)); flash("המשתמש נחסם, והעסק וכל המשרות שלו נמחקו.")
         else: flash("העסק וכל המשרות שלו נמחקו.")
     elif act == "unban": ex("UPDATE users SET banned=0 WHERE id=?", (n,)); flash("החסימה הוסרה.")
-    elif act == "mark_paid": ex("UPDATE employers SET paid=1 WHERE user_id=?", (n,)); flash("העסק סומן כמשולם (פטור מתשלום).")
-    elif act == "mark_unpaid": ex("UPDATE employers SET paid=0 WHERE user_id=?", (n,)); flash("העסק סומן כלא משולם.")
+    elif act == "mark_paid": ex("UPDATE employers SET paid=1, paid_tier=NULL WHERE user_id=?", (n,)); flash("העסק סומן כמשולם (פטור מתשלום).")
+    elif act == "mark_unpaid": ex("UPDATE employers SET paid=0, paid_tier=NULL WHERE user_id=?", (n,)); flash("העסק סומן כלא משולם.")
     elif act == "recheck_pay":
         r = q("SELECT order_id FROM payments WHERE id=?", (n,), True)
         flash("בדיקה מול PayPal: " + (recheck_payment(r["order_id"]) if r else "לא נמצא"))
@@ -2488,6 +2536,9 @@ footer{border-top:var(--bw) solid var(--line);background:var(--sf);padding:34px 
 .klass{display:flex;flex-wrap:wrap;gap:2px;margin:-4px 0 8px}.tag.v{background:var(--v);color:#fff}
 .brs{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin-bottom:8px}.br{display:grid;gap:8px;align-content:start}.br.off{opacity:.62}
 .brst{display:flex;flex-wrap:wrap;gap:12px;font-size:.88rem}.br summary{cursor:pointer}.br .acts form{display:inline}h3.grp{margin:22px 0 10px;font-size:1.15rem}
+.ptiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:12px}
+.pt{display:grid;gap:6px;align-content:start;padding:14px 16px;border:2px solid var(--line);border-radius:14px;background:var(--sf)}.pt.on{background:var(--n);color:var(--on)}.pt.on .mut{color:#2a3150}
+.ptp{font-size:1.5rem;font-weight:900}.ptp s{font-size:.9rem;opacity:.6}.pt .btn{justify-self:start}.kpr{margin-top:6px;font-weight:800!important}
 .pnote{background:var(--pl);border:2px solid var(--line);border-radius:14px;padding:12px 16px;margin:14px 0}
 .adm-row{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;padding:16px 20px}
 .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:4px 0}
@@ -3328,7 +3379,7 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 <p>{% if not emp %}בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה.{% elif vs == 'verified' %}{{ 'החשבון מאומת.' if priv else 'העסק מאומת.' }} משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% elif vs == 'rejected' %}האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה.{% else %}{{ 'החשבון' if priv else 'העסק' }} ממתין לאימות. המשרות יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
 {% if emp %}<a class="btn lg neon" href="{{ '/employer/job/0' if paid else '/employer/pay' }}">+ {{ 'בקשת עזרה חדשה' if priv else 'פרסום משרה חדשה' }}</a>{% endif %}</section>
 {% if just_paid %}<div class="ok-ov" onclick="this.remove()"><div class="ok-card"><svg class="ck" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 8 8 14-16"/></svg><h2 style="margin:12px 0 6px">התשלום התקבל, תודה!</h2><p class="mut">שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות.</p><a class="btn" href="/employer/job/0">לפרסום המשרה הראשונה</a></div></div>{% endif %}
-{% if emp and not paid %}<div class="paybar"><div><b>עוד צעד אחד: תשלום על פרסום העסק</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
+{% if emp and not paid %}<div class="paybar"><div><b>{{ 'עברתם ל' ~ TIER_LABEL[tier] ~ ': משלמים רק את ההפרש' if upgrade else 'עוד צעד אחד: תשלום על הפרסום' }}</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
 {% if need_info %}<div class="pnote"><b>עדכון קטן:</b> ספרו לנו כמה סניפים יש לעסק ובאיזה תחום הוא, כדי שנתאים לכם את הכלים. <a href="#prof" onclick="document.getElementById('prof').open=true"><u>להשלמת הפרטים</u></a></div>{% endif %}
 {% if emp and priv and paid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> במה צריך עזרה?</b>{% for k in PRIVATE_TPL %}<a class="qc" href="/employer/job/0?tpl={{k}}">{{ JOB_TPL[k].label|tr }}</a>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 {% if emp %}<div class="dgrid"><div class="st"><svg class="i"><use href="#i-briefcase"/></svg><small>{{ 'בקשות פעילות' if priv else 'משרות באוויר' }}</small><b>{{st.live}}</b></div><div class="st"><svg class="i"><use href="#i-users"/></svg><small>מועמדים בסך הכול</small><b>{{st.apps}}</b></div>
@@ -3336,8 +3387,8 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 <details class="edit" id="prof" {{ 'open' if not emp or need_info }}><summary><h2>{{ 'פרטי החשבון' if emp else 'בואו נכיר' }}</h2></summary>
 <form class="card f empf" method="post" data-k="{{ kind }}"><h3 style="margin:0">מי מגייס?</h3>
 <p class="mut sm" style="margin:-6px 0 0">הבחירה קובעת אילו שאלות נשאל ואילו כלים תקבלו. אפשר לשנות אחר כך.</p>
-<div class="kind" role="radiogroup" aria-label="מי מגייס?"><label class="kc"><input type="radio" name="account_type" value="business" {{ 'checked' if not priv }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>עסק</b><small>מסעדה, חנות, רשת או חברה</small></span></label>
-<label class="kc"><input type="radio" name="account_type" value="private" {{ 'checked' if priv }}><span><svg class="i"><use href="#i-user"/></svg><b>אדם פרטי</b><small>בייביסיטר, דוג ווקר, שיעור פרטי או עזרה בבית</small></span></label></div>
+<div class="kind" role="radiogroup" aria-label="מי מגייס?"><label class="kc"><input type="radio" name="account_type" value="business" {{ 'checked' if not priv }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>עסק</b><small>מסעדה, חנות, רשת או חברה</small>{% if pay_on %}<small class="kpr">{% for t in ('small', 'enterprise') %}{{ TIER_LABEL[t] }}: {{ 'חינם' if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if loop.first }}{% endfor %} · חד-פעמי</small>{% endif %}</span></label>
+<label class="kc"><input type="radio" name="account_type" value="private" {{ 'checked' if priv }}><span><svg class="i"><use href="#i-user"/></svg><b>אדם פרטי</b><small>בייביסיטר, דוג ווקר, שיעור פרטי או עזרה בבית</small>{% if pay_on %}<small class="kpr">{{ 'חינם' if TP.private.free else '%.2f ₪ · חד-פעמי'|format(TP.private.now) }}</small>{% endif %}</span></label></div>
 <div class="grid"><div><label for="bzn"><span class="kb">שם העסק</span><span class="kp">איך להציג אתכם</span></label><input id="bzn" name="business" required maxlength="60" value="{{emp.business if emp}}" placeholder="למשל: הקפה של דנה / משפחת כהן"></div>
 <div><label>עיר</label>{{ sel('city', CITIES, emp.city if emp else '') }}</div>
 <div class="bo"><label for="cat">תחום העסק</label><select id="cat" name="category"><option value="">בחרו תחום</option>{% for c in BIZ_CATS %}<option value="{{c}}" {{ 'selected' if emp and emp.category == c }}>{{c|tr}}</option>{% endfor %}</select></div>
@@ -3473,6 +3524,11 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 {% for fp in passes %}<form method="post" class="row" style="margin-top:10px;padding-top:10px;border-top:2px dashed var(--soft)"><span><b dir="ltr">{{fp.email}}</b>{% if fp.note %} · <span class="mut">{{fp.note}}</span>{% endif %}</span><input type="hidden" name="email" value="{{fp.email}}"><button class="btn sm ghost" name="act" value="free_del">ביטול</button></form>{% endfor %}</div>
 
 <h2 id="pays">תשלומים</h2>
+<div class="card" style="margin-bottom:12px"><b>מחירים לפי סוג המעסיק</b> <span class="mut sm">· תשלום חד-פעמי · מעסיקים שנרשמו לפני גרסה 9.4 פטורים לתמיד</span>
+<div class="ptiers">{% for t in TIERS %}{% set x = TP[t] %}<form method="post" class="pt{{ ' on' if x.free }}"><b>{{ TIER_LABEL[t] }}</b>
+<span class="ptp">{% if x.free %}חינם{% else %}{% if x.launch %}<s>{{ '%.2f'|format(x.list) }}</s> {% endif %}{{ '%.2f'|format(x.now) }} ₪{% endif %}</span>
+<small class="mut">{% if FREE_ALL %}חינם, כי הפרסום חינם לכולם{% elif x.free and x.now > 0 %}הפכת לחינם{% elif x.free %}חינם בתקופת ההשקה (אחר כך {{ '%.2f'|format(x.list) }} ₪){% elif x.launch %}מחיר השקה עד {{ LAUNCH_UNTIL.strftime('%d/%m/%Y') }}{% else %}משלמים לפני המשרה הראשונה{% endif %}</small>
+<input type="hidden" name="tier" value="{{t}}">{% if not FREE_ALL and x.now > 0 %}{% set on = x.free %}<button class="btn sm {{ 'white' if on else 'ghost' }}" name="act" value="{{ 'free_tier_off' if on else 'free_tier_on' }}">{{ 'להחזיר תשלום' if on else 'להפוך לחינם' }}</button>{% endif %}</form>{% endfor %}</div></div>
 <form method="post" class="card row freeall{{ ' on' if FREE_ALL else '' }}" style="margin-bottom:12px"><div class="grow"><b>{{ '🎁 הפרסום חינם לכל העסקים' if FREE_ALL else 'פרסום בחינם לכולם' }}</b><br><span class="mut sm">{{ 'כרגע אף עסק לא מתבקש לשלם. עסקים שכבר שילמו לא מושפעים.' if FREE_ALL else 'בלחיצה אחת כל העסקים יכולים לפרסם בלי לשלם, עד שתכבה את זה. מתאים לתקופת השקה או למבצע.' }}</span></div>
 <button class="btn{{ ' white' if FREE_ALL else ' neon' }}" name="act" value="{{ 'free_all_off' if FREE_ALL else 'free_all_on' }}">{{ 'להחזיר את התשלום' if FREE_ALL else 'להפוך לחינם לכולם' }}</button></form>
 {% if not pay_on %}<div class="card"><b>התשלומים כבויים.</b> <span class="mut">כדי להפעיל, מוסיפים ב-Render את PAYPAL_CLIENT_ID ו-PAYPAL_SECRET (הסבר ב-README). עד אז עסקים יכולים לפרסם בחינם.</span></div>
@@ -3510,7 +3566,7 @@ T["admin_job"] = """{% extends 'base' %}{% block c %}<a class="mut" href="/admin
 
 T["pay"] = """{% extends 'base' %}{% block c %}<div class="payw">
 <div class="card pricec"><span class="sticker">{% if launch %}<svg class="i"><use href="#i-bolt"/></svg> מחיר השקה · {{ ((1 - price / list_price) * 100)|round|int }}% הנחה{% else %}<svg class="i"><use href="#i-briefcase"/></svg> פרסום עסק{% endif %}</span>
-<h1>פרסום העסק שלך ב-{{BRAND}}</h1><p class="mut">{{emp.business}}</p>
+<h1>פרסום העסק שלך ב-{{BRAND}}</h1><p class="mut">{{emp.business}}{% if tier %} · {{ TIER_LABEL[tier] }}{% endif %}</p>{% if upgrade %}<p class="sm"><b>שדרוג:</b> כבר שילמתם בעבר, ולכן משלמים עכשיו רק את ההפרש.</p>{% endif %}
 <div class="pr-big">{% if launch %}<s class="was">{{ '%.2f'|format(list_price) }} ₪</s>{% endif %}<b>{{ '%.2f'|format(price) }} ₪</b></div>
 <p class="sm"><b>תשלום חד-פעמי.</b> בלי מנוי ובלי חיובים חוזרים.{% if launch %} מחיר ההשקה בתוקף עד {{ until.strftime('%d/%m/%Y') }}, ואחר כך המחיר יהיה {{ '%.2f'|format(list_price) }} ₪.{% endif %}</p>
 <ul class="perks"><li><svg class="i"><use href="#i-check"/></svg> פרסום משרות ללא הגבלה</li><li><svg class="i"><use href="#i-check"/></svg> קבלת מועמדים וניהול שלהם במקום אחד</li><li><svg class="i"><use href="#i-check"/></svg> בדיקת כל משרה לפי חוק עבודת הנוער</li><li><svg class="i"><use href="#i-shield"/></svg> תג "עסק מאומת" אחרי אישור הצוות</li></ul></div>
@@ -3579,7 +3635,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.3 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -3819,7 +3875,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <div class="jcta"><a class="btn mag" href="{{ '/switch/teen' if me else '/jobs' }}">מתחילים לחפש</a>{% if not me %}<a class="btn white" href="/register?role=teen">הרשמה לבני נוער</a>{% endif %}</div></article>
 <article class="jc b tilt"><span class="jk">לעסקים ולמעסיקים פרטיים</span><h3>מגייסים עובדים צעירים</h3><p>{{BRAND}} מחברת את העסק שלכם לדור הבא של העובדים, עם בדיקה לפי החוק ומועמדים שמגיעים ישר למייל.</p>
 <ol class="js"><li><b>1</b><span><strong>פרטי העסק</strong><small>שם העסק, עיר ומספר עוסק או "פרטי".</small></span></li>
-{% if pay_on %}<li><b>2</b><span><strong>תשלום חד-פעמי</strong><small>{{ '%.2f'|format(price) }} ₪ ב-PayPal או בכרטיס אשראי, בלי מנוי.</small></span></li>{% endif %}
+{% if pay_on %}<li><b>2</b><span><strong>תשלום חד-פעמי</strong><small>{% for t in TIERS %}{{ TIER_LABEL[t] }}: {{ 'חינם' if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if not loop.last }}{% endfor %}. ב-PayPal או בכרטיס אשראי, בלי מנוי.</small></span></li>{% endif %}
 <li><b>{{ 3 if pay_on else 2 }}</b><span><strong>פרטי המשרה</strong><small>שכר, שעות, גיל מינימלי ותיאור קצר.</small></span></li>
 <li><b>{{ 4 if pay_on else 3 }}</b><span><strong>בדיקה ופרסום</strong><small>המשרה עולה אחרי בדיקה, ומקבלים מייל על כל מועמדות.</small></span></li></ol>
 <div class="jcta"><a class="btn neon mag" href="{{ '/switch/employer' if me else '/register?role=employer' }}">פרסום משרה ראשונה</a><a class="btn white" href="/employers">איך זה עובד למעסיקים</a></div></article>
@@ -3941,6 +3997,12 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+מחירים לפי סוג המעסיק => Prices by employer type
+להפוך לחינם => Make it free
+להחזיר תשלום => Bring back payment
+הפכת לחינם => You made it free
+חד-פעמי => one-time
+רשת => Chain
 מי מגייס? => Who is hiring?
 עסק => Business
 אדם פרטי => Private individual
