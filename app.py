@@ -1657,7 +1657,8 @@ def _pp_token():
         return _PP_TOKEN["v"]
 
 def pp(method, path, data=None, req_id=None):
-    hdr = {"PayPal-Request-Id": req_id} if req_id else {}
+    hdr = {"Prefer": "return=representation"}      # בלי זה PayPal מחזיר רק id ו-status, בלי הסכום ובלי מי שילם
+    if req_id: hdr["PayPal-Request-Id"] = req_id
     return _pp_http(method, path, data, hdr, auth="Bearer " + _pp_token())
 
 _FREE = {}
@@ -1773,7 +1774,8 @@ def _check_order(o, row):
     except (KeyError, IndexError, TypeError):
         return "BAD", "", ""
     amt = cap.get("amount") or {}
-    right = (o.get("id") == row["order_id"] and str(pu.get("custom_id")) == str(row["user_id"])
+    cid = pu.get("custom_id") if pu.get("custom_id") is not None else cap.get("custom_id")     # PayPal שם את זה באחד משני המקומות
+    right = (o.get("id") == row["order_id"] and str(cid) == str(row["user_id"])
              and amt.get("currency_code") == row["currency"] and _money(amt.get("value")) == _money(row["amount"]))
     payer = ((o.get("payer") or {}).get("email_address") or "")[:120]
     if not right: return "BAD", cap.get("id", ""), payer
@@ -1781,6 +1783,13 @@ def _check_order(o, row):
     if o.get("status") == "COMPLETED" and st == "COMPLETED": return "COMPLETED", cap["id"], payer
     if st == "PENDING": return "PENDING", cap["id"], payer
     return "BAD", cap.get("id", ""), payer
+
+def _full_order(o, oid):
+    """אם התשובה מ-PayPal קצרה ואין בה את פרטי הגבייה, מבקשים את ההזמנה המלאה."""
+    try:
+        o["purchase_units"][0]["payments"]["captures"][0]; return o
+    except (KeyError, IndexError, TypeError):
+        return pp("GET", f"/v2/checkout/orders/{oid}")
 
 def _finish_payment(row, status, cap_id, payer):
     """מעדכן את התשלום והעסק. בטוח לקרוא כמה פעמים לאותה הזמנה."""
@@ -1912,6 +1921,11 @@ def pay_capture():
     except Exception as err:      # תקלת רשת: לא ידוע אם נגבה. לא מסמנים כנכשל, כדי שאפשר יהיה לבדוק שוב
         print("⚠ תקלה בגבייה ב-PayPal:", err)
         return {"error": tr("לא הצלחנו לאמת את התשלום. אם חויבתם, הוא יאומת בקרוב. אל תשלמו שוב.")}, 502
+    try: o = _full_order(o, oid)
+    except Exception as err:      # נגבה, אבל לא הצלחנו לקרוא את הפרטים. ההזמנה נשארת פתוחה, והמנהל יכול לבדוק שוב בלחיצה
+        print("⚠ קריאת ההזמנה מ-PayPal נכשלה:", err)
+        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום לבדיקה", f"תשלום {oid} נגבה אבל לא הצלחנו לאמת אותו. בדיקה חוזרת בלחיצה: {site()}/admin#pays")
+        return {"error": tr("לא הצלחנו לאמת את התשלום. אם חויבתם, הוא יאומת בקרוב. אל תשלמו שוב.")}, 502
     st, cap, payer = _check_order(o, row)
     if st == "BAD":
         print("⚠ תשלום לא תואם:", oid, json.dumps(o)[:500])
@@ -1942,6 +1956,9 @@ def pay_test_capture():
         _pp_fail_notice("גבייה (בדיקה)", err); return {"error": tr("הגבייה נכשלה: ") + (err.issue() or str(err))[:120]}, 400
     except Exception as err:
         _pp_fail_notice("גבייה (בדיקה)", err); return {"error": tr("לא הצלחנו לאמת את התשלום מול PayPal.")}, 502
+    try: o = _full_order(o, oid)
+    except Exception as err:
+        _pp_fail_notice("קריאת הזמנה (בדיקה)", err); return {"error": tr("לא הצלחנו לאמת את התשלום מול PayPal.")}, 502
     st, cap, payer = _check_order(o, row)
     ex("UPDATE payments SET status=?, capture_id=?, payer=? WHERE order_id=?", ("TEST-" + st, cap, payer, oid))
     return {"ok": st in ("COMPLETED", "PENDING"), "error": None if st != "BAD" else tr("התשלום לא תאם לסכום.")}
@@ -3635,7 +3652,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.4.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
