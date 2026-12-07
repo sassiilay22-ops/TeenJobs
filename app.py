@@ -2,7 +2,7 @@
 # TeenJobs – פלטפורמת עבודה לבני נוער (Flask). גרסת Production: Render + PostgreSQL (Neon) + Resend.
 # הגדרות דרך משתני סביבה – ראו README.md
 import os, sqlite3, time, secrets, io, re, json, math, hashlib, base64, threading, urllib.request, urllib.parse, urllib.error
-from datetime import timedelta, date
+from datetime import timedelta, date, datetime
 from decimal import Decimal
 from functools import wraps
 from flask import (Flask, g, request, session, redirect, render_template as _rt,
@@ -179,7 +179,10 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("employers", "flagged INTEGER DEFAULT 0"), ("employers", "review_flags TEXT"),
             ("jobs", "branch_id INTEGER"),
             ("employers", "paid_tier TEXT"),
-            ("users", "terms_at TEXT")]           # מתי המשתמש אישר את תנאי השימוש ומדיניות הפרטיות       # הסוג שעליו שולם. ריק אצל מי ששילם = פטור מכל סוג (ותיק / כניסה חינם)
+            ("users", "terms_at TEXT"),
+            ("jobs", "renewed BIGINT"),          # מתי המשרה עלתה לאוויר או שהמעסיק אישר שהיא עדיין רלוונטית (שניות)
+            ("jobs", "stale_sent BIGINT"),       # מתי נשלח למעסיק "המשרה עדיין רלוונטית?"
+            ("apps", "nudge INTEGER")]           # תזכורות: 0 = עוד לא נשלחה, 1 = תזכורת למעסיק נשלחה, 2 = גם הנער/ה עודכנ/ה           # מתי המשתמש אישר את תנאי השימוש ומדיניות הפרטיות       # הסוג שעליו שולם. ריק אצל מי ששילם = פטור מכל סוג (ותיק / כניסה חינם)
 # משלים ערכים רק בשורות ישנות שבהן העמודה החדשה עוד ריקה. לא דורס שום מידע קיים
 EMP_BACKFILL = ["UPDATE employers SET account_type=CASE WHEN LOWER(TRIM(COALESCE(reg_no,''))) IN ('פרטי','private') THEN 'private' ELSE 'business' END WHERE account_type IS NULL",
                 "UPDATE employers SET business_size='small' WHERE account_type='business' AND business_size IS NULL",
@@ -872,7 +875,7 @@ def sitemap():
 
 @app.route("/health")
 def health():
-    agent_tick(); pay_tick()
+    agent_tick(); pay_tick(); jobs_tick()
     return "ok"      # לבדיקת זמינות (UptimeRobot)
 
 for _n in ("faq", "employers"):
@@ -1531,7 +1534,7 @@ def apply(jid):
     if u["age"] < j["min_age"]: flash(f"המשרה מיועדת מגיל {j['min_age']}.")
     elif q("SELECT 1 FROM apps WHERE user_id=? AND job_id=?", (u["id"], jid), True): flash("כבר הגשת מועמדות למשרה הזו.")
     else:
-        ex("INSERT INTO apps(user_id,job_id,message) VALUES(?,?,?)", (u["id"], jid, request.form.get("message", "")[:500]))
+        ex("INSERT INTO apps(user_id,job_id,message,nudge) VALUES(?,?,?,0)", (u["id"], jid, request.form.get("message", "")[:500]))
         session["celebrate"] = 1
         em = q("SELECT email FROM users WHERE id=?", (j["employer_id"],), True)
         if em: mail_async(em["email"], f"{BRAND} – מועמדות חדשה למשרה: {j['title']}",
@@ -1548,6 +1551,7 @@ def alert_ok_type(t): return t if t in TYPE_URL else ""
 
 def job_live(jid):
     """נקרא כשמשרה עולה לאוויר. שולח מייל לכל מי שההתראה שלו מתאימה, פעם אחת בלבד לכל משרה."""
+    ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))      # השעון של "עדיין רלוונטית?" מתחיל מחדש
     try:
         if q("SELECT 1 FROM alert_log WHERE job_id=?", (jid,), True): return
         j = q(JOB_SQL + "AND j.id=?", (jid,), True)
@@ -1757,6 +1761,93 @@ def run_agent(base, fetch=None, wait=False):
     if wait: go()
     else: threading.Thread(target=go, daemon=True).start()
     return True
+
+# ===================== משרות ישנות ומועמדויות בלי תשובה =====================
+STALE_DAYS, STALE_GRACE, NUDGE_EMP, NUDGE_TEEN = 30, 7, 3, 14      # ימים
+DAY = 86400
+
+def _epoch(v):
+    """זמן מהמסד (טקסט ב-SQLite, תאריך ב-Postgres, שניהם UTC) -> שניות. אם לא מצליחים לקרוא: עכשיו."""
+    try:
+        import calendar
+        return calendar.timegm(datetime.fromisoformat(str(v)[:19].replace("T", " ")).timetuple())
+    except Exception:
+        return int(time.time())
+
+def _keep_ser(): return URLSafeTimedSerializer(app.secret_key, salt="keep-job")
+
+def stale_jobs(now=None):
+    """משרה שפתוחה 30 יום: המעסיק מקבל מייל "עדיין רלוונטית?" עם כפתור אחד. לא ענה תוך 7 ימים: המשרה יורדת מהאתר (אפשר להחזיר בלחיצה)."""
+    now = int(now or time.time())
+    for j in q("SELECT j.id, j.title, j.renewed, j.stale_sent, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.approved=1 AND j.active=1"):
+        if j["renewed"] is None:                      # משרה מלפני העדכון: מתחילים לספור מהיום
+            ex("UPDATE jobs SET renewed=? WHERE id=?", (now, j["id"])); continue
+        keep = f"{site()}/job/keep/{_keep_ser().dumps(j['id'])}"
+        if not j["stale_sent"] and now - j["renewed"] >= STALE_DAYS * DAY:
+            ex("UPDATE jobs SET stale_sent=? WHERE id=?", (now, j["id"]))
+            mail_async(j["email"], f"{BRAND} – המשרה \"{j['title']}\" עדיין רלוונטית?",
+                       f"שלום,\nהמשרה \"{j['title']}\" מפורסמת אצלנו כבר חודש.\n"
+                       f"אם אתם עדיין מחפשים עובדים, לחצו כאן כדי להשאיר אותה באתר לחודש נוסף:\n{keep}\n\n"
+                       f"אם כבר מצאתם עובד, אין צורך לעשות כלום: בעוד {STALE_GRACE} ימים המשרה תרד מהאתר לבד, כדי שבני נוער לא יגישו מועמדות למשרה שכבר אוישה.")
+        elif j["stale_sent"] and now - j["stale_sent"] >= STALE_GRACE * DAY:
+            ex("UPDATE jobs SET active=0 WHERE id=?", (j["id"],))
+            mail_async(j["email"], f"{BRAND} – המשרה \"{j['title']}\" הורדה מהאתר",
+                       f"שלום,\nלא קיבלנו אישור שהמשרה \"{j['title']}\" עדיין רלוונטית, ולכן הורדנו אותה מהאתר.\n"
+                       f"עדיין מחפשים? מחזירים אותה בלחיצה אחת:\n{keep}")
+
+@app.route("/job/keep/<tok>")
+def job_keep(tok):
+    """הקישור מהמייל: משאיר את המשרה (או מחזיר אותה) לעוד חודש, בלי להתחבר."""
+    try: jid = int(_keep_ser().loads(tok, max_age=90 * DAY))
+    except (BadData, ValueError, TypeError): flash("הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק."); return redirect("/employer")
+    j = q("SELECT id, title, approved FROM jobs WHERE id=?", (jid,), True)
+    if not j: flash("המשרה הזו כבר לא קיימת."); return redirect("/")
+    ex("UPDATE jobs SET active=1, renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))
+    flash(f"מעולה! המשרה \"{j['title']}\" נשארת באתר לעוד חודש.")
+    return redirect(f"/job/{jid}" if j["approved"] == 1 else "/employer")
+
+def nudge_apps(now=None):
+    """מועמדות שמחכה 3 ימים בלי תשובה: תזכורת אחת למעסיק (מייל אחד לכל המשרות שלו).
+    14 יום בלי תשובה: הנער/ה מקבל/ת עדכון מנומס שכדאי לחפש גם משרות נוספות. "תשובה" = שינוי סטטוס או הודעה בצ'אט מהמעסיק."""
+    now = int(now or time.time())
+    rows = q("""SELECT a.id, a.user_id, a.created, a.nudge, a.status, j.id job_id, j.title, j.city, j.employer_id, eu.email emp_email, tu.email teen_email
+                FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users eu ON eu.id=j.employer_id JOIN users tu ON tu.id=a.user_id
+                WHERE a.nudge IN (0, 1) AND a.status IN ('התקבלה', 'נצפתה')""")
+    emp = {}
+    for a in rows:
+        if q("SELECT 1 FROM messages WHERE app_id=? AND sender_id=?", (a["id"], a["employer_id"]), True):
+            ex("UPDATE apps SET nudge=2 WHERE id=?", (a["id"],)); continue          # המעסיק כבר ענה בצ'אט
+        age = now - _epoch(a["created"])
+        if a["nudge"] == 0 and age >= NUDGE_EMP * DAY:
+            ex("UPDATE apps SET nudge=1 WHERE id=?", (a["id"],))
+            emp.setdefault(a["emp_email"], {}).setdefault((a["job_id"], a["title"]), 0)
+            emp[a["emp_email"]][(a["job_id"], a["title"])] += 1
+        elif a["nudge"] == 1 and age >= NUDGE_TEEN * DAY:
+            ex("UPDATE apps SET nudge=2 WHERE id=?", (a["id"],))
+            mail_async(a["teen_email"], f"{BRAND} – עדכון על המועמדות שלך: {a['title']}",
+                       f"שלום!\nהגשת מועמדות למשרה \"{a['title']}\" לפני שבועיים, והמעסיק עוד לא ענה.\n"
+                       "זה קורה, ולא אומר שום דבר עליך. לפעמים המשרה כבר אוישה או שהמעסיק עמוס.\n"
+                       f"כדאי להגיש מועמדות גם למשרות נוספות. הנה משרות פתוחות עכשיו:\n{site()}/jobs\n\nבהצלחה!")
+    for em, jobs in emp.items():
+        lines = "\n".join(f"• {t}: {n} {'מועמד/ת' if n == 1 else 'מועמדים'} – {site()}/employer/job/{jid}/applicants" for (jid, t), n in jobs.items())
+        mail_async(em, f"{BRAND} – יש מועמדים שמחכים לתשובה",
+                   f"שלום,\nיש מועמדים שהגישו מועמדות לפני כמה ימים ועוד לא קיבלו תשובה:\n{lines}\n\n"
+                   "גם תשובה קצרה עוזרת: אפשר לשנות סטטוס (למשל \"זימון לראיון\" או \"לא התקדמנו\") או לכתוב בצ'אט. "
+                   "בני נוער שמקבלים תשובה חוזרים לאתר, וזה מביא לכם יותר מועמדים.")
+
+def jobs_tick():
+    """נקרא מ-/health: פעם ב-6 שעות בודק משרות ישנות ומועמדויות בלי תשובה, ברקע. רק באתר החי."""
+    if not PROD: return
+    try:
+        if time.time() - float(get_setting("jobtick_last") or 0) < 6 * 3600: return
+        put_setting("jobtick_last", str(time.time()))
+        def go():
+            with app.test_request_context(base_url=_SITE["url"] or "http://localhost/"):
+                for fn in (stale_jobs, nudge_apps):
+                    try: fn()
+                    except Exception as err: print("⚠", fn.__name__, err)
+        threading.Thread(target=go, daemon=True).start()
+    except Exception as err: print("⚠ בדיקת משרות נכשלה:", err)
 
 def agent_tick():
     """נקרא מ-/health (ש-UptimeRobot בודק כל 5 דקות): פעם ב-24 שעות מפעיל את הסוכן. רק באתר החי."""
@@ -2224,7 +2315,9 @@ def job_form(jid):
 @app.route("/employer/job/<int:jid>/toggle", methods=["POST"])
 @need("employer")
 def toggle(jid):
-    ex("UPDATE jobs SET active=1-active WHERE id=? AND employer_id=?", (jid, session["uid"])); return redirect("/employer")
+    ex("UPDATE jobs SET active=1-active WHERE id=? AND employer_id=?", (jid, session["uid"]))
+    ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=? AND employer_id=? AND active=1", (int(time.time()), jid, session["uid"]))
+    return redirect("/employer")
 
 @app.route("/employer/job/<int:jid>/applicants")
 @need("employer")
@@ -3734,7 +3827,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.5.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.6 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -5079,6 +5172,8 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 לא הצלחנו לטעון את PayPal. בדקו את החיבור לאינטרנט ורעננו את הדף. => We could not load PayPal. Check your connection and refresh the page.
 כדי להמשיך יש לסמן שקראת את התנאים. => To continue, confirm that you have read the terms.
 כדי להירשם צריך לאשר את תנאי השימוש ומדיניות הפרטיות. => To sign up, please accept the terms of use and the privacy policy.
+הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק. => This link is invalid or expired. You can manage your jobs in your business area.
+המשרה הזו כבר לא קיימת. => This job no longer exists.
 ול => and the
 מתחת לגיל 18: ההורים שלי יודעים שאני משתמש/ת באתר. => Under 18: my parents know I use this site.
 יש לך תשלום קודם שעדיין בבדיקה מול PayPal. אל תשלמו שוב. נעדכן במייל ברגע שיאושר. => A previous payment is still being checked with PayPal. Do not pay again. We will email you once it is confirmed.

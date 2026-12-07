@@ -149,7 +149,7 @@ def test_admin_review_tools(client, make, mod, sent):
     assert "גלידה של יעל" not in adm.get("/admin?ek=private").get_data(as_text=True)
     sent.clear()
     adm.post("/admin", {"act": "vstatus", "id": str(uid), "v": "verified"})
-    e = _emp(mod, uid); assert e["verified"] == 1 and e["verification_status"] == "verified" and len(sent) == 1
+    e = _emp(mod, uid); assert e["verified"] == 1 and e["verification_status"] == "verified" and sum("אומת" in s for _, s, _ in sent) == 1
     adm.post("/admin", {"act": "vstatus", "id": str(uid), "v": "rejected"})
     e = _emp(mod, uid); assert e["verified"] == 0 and e["verification_status"] == "rejected"
     adm.post("/admin", {"act": "vstatus", "id": str(uid), "v": "hacked"})
