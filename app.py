@@ -71,6 +71,48 @@ FREQ = {1: "פעם בשבוע", 2: "פעמיים בשבוע", 3: "3 פעמים �
         -2: "פעם בשבועיים", -1: "פעם בחודש", 0: "לפי הצורך"}
 STATUSES = ["התקבלה", "נצפתה", "זימון לראיון", "התקבלת!", "לא התקדמנו"]
 
+# ---------- סיווג מעסיקים: עסק קטן / רשת / מעסיק פרטי ----------
+ACCOUNT_TYPES = ("business", "private")
+BRANCH_BUCKETS = ("1", "2-3", "4-10", "11+")
+BRANCH_MAX = {"1": 1, "2-3": 3, "4-10": 10, "11+": 300}      # כמה סניפים פעילים מותר לנהל, לפי מה שהעסק הצהיר
+V_STATUSES = ("unverified", "pending", "verified", "rejected")
+VLABEL = {"unverified": "לא אומת", "pending": "ממתין לאימות", "verified": "מאומת", "rejected": "האימות נדחה"}
+PLANS = ("free", "basic", "enterprise")
+PLAN_LABEL = {"free": "חינם", "basic": "בסיסית", "enterprise": "רשתות"}
+SIZE_LABEL = {"small": "עסק קטן", "enterprise": "רשת / ארגון גדול", None: "מעסיק פרטי"}
+BIZ_CATS = ["מסעדה / בית קפה", "רשת מזון / מזון מהיר", "קמעונאות / אופנה", "סופרמרקט / מכולת", "חינוך, חוגים וקייטנות",
+            "אירועים ופנאי", "שירותים ומשרדים", "אחר"]
+PRIVATE_TYPES = [TYPES[0], TYPES[1], TYPES[2], TYPES[9], OTHER]          # מה שאדם פרטי צריך: בייביסיטר, כלבים, שיעורים, עזרה בבית
+BIZ_TYPES = [t for t in TYPES if t not in PRIVATE_TYPES] + [t for t in PRIVATE_TYPES if t != OTHER] + [OTHER]   # כל הסוגים, העסקיים קודם
+PRIVATE_TPL = ("babysit", "dog", "tutor"); BIZ_TPL = ("waiter", "shop", "camp", "tutor")
+
+def classify(kind, branches=None, reg_no="", prev=None):
+    """הסיווג כולו במקום אחד, לפי התשובות בהרשמה. מחזיר סוג חשבון, גודל עסק, מספר סניפים וסיבות לבדיקה ידנית.
+    לא נוגע באימות: אף אחד לא הופך ל"מאומת" בגלל מה שהוא כתב על עצמו. רק המנהל מאמת."""
+    flags, digits = [], "".join(ch for ch in (reg_no or "") if ch.isdigit())
+    if kind == "private":
+        if digits[:2] in ("51", "52"): flags.append("נרשם כאדם פרטי אבל מסר מספר של חברה")
+        if prev and (prev["account_type"] or "business") == "business" and prev["verified"]: flags.append("עסק מאומת עבר לחשבון פרטי")
+        return dict(account_type="private", business_size=None, branch_count=None, flags=flags)
+    b = branches if branches in BRANCH_BUCKETS else "1"
+    size = "enterprise" if b in ("4-10", "11+") else "small"          # 1 או 2–3 סניפים = עסק קטן; 4 ומעלה = מועמד לרשת
+    if size == "enterprise" and not digits: flags.append("רשת עם %s סניפים בלי מספר חברה" % b)
+    if prev and prev["business_size"] and prev["business_size"] != size:
+        flags.append("גודל העסק השתנה: %s ← %s" % (SIZE_LABEL[size], SIZE_LABEL.get(prev["business_size"], prev["business_size"])))
+    return dict(account_type="business", business_size=size, branch_count=b, flags=flags)
+
+def emp_kind(e): return "private" if e and e["account_type"] == "private" else "business"
+def emp_size(e):
+    if not e or emp_kind(e) == "private": return None
+    return e["business_size"] if e["business_size"] in ("small", "enterprise") else "small"
+def vstatus(e):
+    """סטטוס האימות. העמודה verified (שרק המנהל משנה) קובעת את התג באתר, אז היא גוברת."""
+    if not e: return "unverified"
+    if e["verified"]: return "verified"
+    v = e["verification_status"]
+    return v if v in ("unverified", "pending", "rejected") else "pending"
+def branch_max(e): return BRANCH_MAX.get(e["branch_count"] or "1", 1) if e and emp_kind(e) == "business" else 0
+
 # ===================== שכבת נתונים =====================
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, pw TEXT, name TEXT,
@@ -97,6 +139,8 @@ CREATE TABLE IF NOT EXISTS alert_log(job_id INTEGER PRIMARY KEY, sent INTEGER, c
 CREATE TABLE IF NOT EXISTS hits(k TEXT, t REAL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, app_id INTEGER, sender_id INTEGER, body TEXT, t REAL, seen INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY, employer_id INTEGER NOT NULL, name TEXT NOT NULL, city TEXT, address TEXT, phone TEXT,
+  active INTEGER DEFAULT 1, created TEXT DEFAULT CURRENT_TIMESTAMP);
 """
 SCHEMA_PG = (SCHEMA.replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
              .replace("TEXT DEFAULT CURRENT_TIMESTAMP", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
@@ -113,20 +157,37 @@ INDEXES = ["CREATE INDEX IF NOT EXISTS ix_jobs_live ON jobs(approved, active, id
            "CREATE INDEX IF NOT EXISTS ix_payments_user ON payments(user_id)",
            "CREATE INDEX IF NOT EXISTS ix_alerts_user ON alerts(user_id)",
            "CREATE INDEX IF NOT EXISTS ix_hits_k ON hits(k, t)",
-           "CREATE INDEX IF NOT EXISTS ix_messages_app ON messages(app_id, id)"]
+           "CREATE INDEX IF NOT EXISTS ix_messages_app ON messages(app_id, id)",
+           "CREATE INDEX IF NOT EXISTS ix_branches_emp ON branches(employer_id)",
+           "CREATE INDEX IF NOT EXISTS ix_jobs_branch ON jobs(branch_id)"]
+# סיווג מעסיקים (9.3): עמודות חדשות בלבד. שום עמודה קיימת לא משתנה ולא נמחקת
+EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business','private'))"),
+            ("employers", "business_size TEXT CHECK (business_size IN ('small','enterprise'))"),
+            ("employers", "branch_count TEXT CHECK (branch_count IN ('1','2-3','4-10','11+'))"),
+            ("employers", "category TEXT"),
+            ("employers", "verification_status TEXT CHECK (verification_status IN ('unverified','pending','verified','rejected'))"),
+            ("employers", "subscription_plan TEXT DEFAULT 'free' CHECK (subscription_plan IN ('free','basic','enterprise'))"),
+            ("employers", "flagged INTEGER DEFAULT 0"), ("employers", "review_flags TEXT"),
+            ("jobs", "branch_id INTEGER")]
+# משלים ערכים רק בשורות ישנות שבהן העמודה החדשה עוד ריקה. לא דורס שום מידע קיים
+EMP_BACKFILL = ["UPDATE employers SET account_type=CASE WHEN LOWER(TRIM(COALESCE(reg_no,''))) IN ('פרטי','private') THEN 'private' ELSE 'business' END WHERE account_type IS NULL",
+                "UPDATE employers SET business_size='small' WHERE account_type='business' AND business_size IS NULL",
+                "UPDATE employers SET verification_status=CASE WHEN verified=1 THEN 'verified' ELSE 'pending' END WHERE verification_status IS NULL",
+                "UPDATE employers SET subscription_plan='free' WHERE subscription_plan IS NULL"]
 
 def init_db():
     if PG:
         c = psycopg2.connect(DATABASE_URL); cur = c.cursor(); cur.execute(SCHEMA_PG)
         cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS approved INTEGER DEFAULT 1"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS phone TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS address TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_verdict TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_ok INTEGER DEFAULT 0"); cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned INTEGER DEFAULT 0"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS paid INTEGER DEFAULT 1"); cur.execute("ALTER TABLE employers ALTER COLUMN paid SET DEFAULT 0")
-        for s in INDEXES: cur.execute(s)
+        for _t, _col in EMP_COLS: cur.execute("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s" % (_t, _col))
+        for s in INDEXES + EMP_BACKFILL: cur.execute(s)
         c.commit(); c.close()
     else:
         c = sqlite3.connect(DB); c.executescript(SCHEMA)
-        for _t, _col in (("jobs", "approved INTEGER DEFAULT 1"), ("jobs", "phone TEXT"), ("jobs", "address TEXT"),("jobs", "ai_verdict TEXT"), ("jobs", "ai_note TEXT"), ("employers", "ai_note TEXT"), ("employers", "ai_ok INTEGER DEFAULT 0"), ("users", "banned INTEGER DEFAULT 0"), ("employers", "paid INTEGER DEFAULT 1")):
+        for _t, _col in (("jobs", "approved INTEGER DEFAULT 1"), ("jobs", "phone TEXT"), ("jobs", "address TEXT"),("jobs", "ai_verdict TEXT"), ("jobs", "ai_note TEXT"), ("employers", "ai_note TEXT"), ("employers", "ai_ok INTEGER DEFAULT 0"), ("users", "banned INTEGER DEFAULT 0"), ("employers", "paid INTEGER DEFAULT 1")) + tuple(EMP_COLS):
             try: c.execute("ALTER TABLE %s ADD COLUMN %s" % (_t, _col))
             except sqlite3.OperationalError: pass
-        for s in INDEXES: c.execute(s)
+        for s in INDEXES + EMP_BACKFILL: c.execute(s)
         c.commit(); c.close()
 init_db()
 
@@ -199,10 +260,10 @@ def ex(sql, a=()):
         c = _run(sql + " RETURNING id", a); i = c.fetchone()["id"]; db().commit(); return i
     c = _run(sql, a); db().commit(); return None if PG else c.lastrowid
 
-JOB_SQL = """SELECT j.*, e.business, e.verified, e.ai_ok,
+JOB_SQL = """SELECT j.*, e.business, e.verified, e.ai_ok, e.account_type, br.name bname,
  (SELECT AVG(stars) FROM ratings WHERE job_id=j.id) avg,
  (SELECT COUNT(*) FROM ratings WHERE job_id=j.id) cnt
- FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.active=1 AND j.approved=1 """
+ FROM jobs j JOIN employers e ON e.user_id=j.employer_id LEFT JOIN branches br ON br.id=j.branch_id AND br.employer_id=j.employer_id WHERE j.active=1 AND j.approved=1 """
 
 # ===================== לוגיקה: חוקי עבודת נוער =====================
 def wage_floor(age):
@@ -464,7 +525,7 @@ def inject():
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
     return dict(LOGIN_CODE=LOGIN_CODE, pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
-                STATUSES=STATUSES, CSS=CSS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
+                STATUSES=STATUSES, CSS=CSS, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
 # ===================== אבטחה, שפה וברקוד =====================
@@ -760,6 +821,7 @@ def art(key, cls="art"):
     return Markup(s.replace("<svg ", f'<svg class="{cls}" ', 1)) if s else ""
 app.jinja_env.globals["art"] = art
 app.jinja_env.globals["JOB_TPL"] = JOB_TPL
+app.jinja_env.globals.update(vstatus=vstatus, emp_kind=emp_kind, emp_size=emp_size)
 
 @app.route("/admin/ui")
 @need_admin
@@ -930,7 +992,7 @@ def _ai_emp(uid):
         note += f" · Claude: {v} {risk}/100 · {why}"
     elif AI_ON: note += " · בדיקת Claude נכשלה (ראו לוגים)"
     ex("UPDATE employers SET ai_note=?, ai_ok=? WHERE user_id=?", (note[:700], ok, uid))
-    if ok and AI_AUTO_VERIFY: ex("UPDATE employers SET verified=1 WHERE user_id=?", (uid,))
+    if ok and AI_AUTO_VERIFY: ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=?", (uid,))
 
 def verify_async(uid):
     """מריץ את האימות ברקע, כדי שהשמירה לא תיתקע (חיפוש ברשת יכול לקחת יותר מה-timeout של gunicorn)."""
@@ -1346,7 +1408,7 @@ def account():
         ex("DELETE FROM messages WHERE app_id IN (SELECT a.id FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.employer_id=?) OR app_id IN (SELECT id FROM apps WHERE user_id=?)", (uid, uid))
         for t in ("apps", "favs", "ratings", "reports"):      # קודם כל מה שקשור למשרות שהמשתמש פרסם
             ex(f"DELETE FROM {t} WHERE job_id IN (SELECT id FROM jobs WHERE employer_id=?)", (uid,))
-        for sql in ("DELETE FROM jobs WHERE employer_id=?", "DELETE FROM employers WHERE user_id=?", "DELETE FROM apps WHERE user_id=?",
+        for sql in ("DELETE FROM jobs WHERE employer_id=?", "DELETE FROM branches WHERE employer_id=?", "DELETE FROM employers WHERE user_id=?", "DELETE FROM apps WHERE user_id=?",
                     "DELETE FROM favs WHERE user_id=?", "DELETE FROM ratings WHERE user_id=?", "DELETE FROM reports WHERE user_id=?",
                     "DELETE FROM otps WHERE uid=?", "DELETE FROM alerts WHERE user_id=?", "DELETE FROM users WHERE id=?"):
             ex(sql, (uid,))
@@ -1863,65 +1925,182 @@ def employer():
     emp = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     if request.method == "POST":
         f = request.form
-        reg = f.get("reg_no", "").strip()[:20]; about = f.get("about", "").strip()[:1000]; bz = f.get("business", "").strip()[:80]
-        if len(bz) < 2: flash("כתבו את שם העסק."); return redirect("/employer")
+        kind = f.get("account_type", "")
+        if not kind:      # טופס ישן בלי הבחירה: נשארים באותו סוג
+            kind = emp_kind(emp) if emp else ("private" if f.get("reg_no", "").strip().lower() in ("פרטי", "private") else "business")
+        if kind not in ACCOUNT_TYPES: flash("בחרו אם אתם עסק או אדם פרטי."); return redirect("/employer")
+        reg = f.get("reg_no", "").strip()[:20] if kind == "business" else ""
+        if reg.lower() in ("פרטי", "private"): reg = ""
+        about = f.get("about", "").strip()[:1000]; bz = " ".join(f.get("business", "").split())[:80]
+        if len(bz) < 2: flash("כתבו את שם העסק." if kind == "business" else "כתבו איך להציג אתכם, למשל: משפחת כהן."); return redirect("/employer")
         e2 = city_err(f)
         if e2: flash(e2); return redirect("/employer")
-        if junk(f.get("business", ""), 2):
-            flash("שם העסק אינו ברור. כתבו את השם האמיתי של העסק או של העבודה."); return redirect("/employer")
+        if junk(bz, 2):
+            flash("השם אינו ברור. כתבו את השם האמיתי של העסק, או איך להציג אתכם."); return redirect("/employer")
         if about and junk(about, 2):
-            flash("התיאור של העסק אינו ברור. כתבו במילים פשוטות מה העסק עושה, או השאירו את השדה ריק."); return redirect("/employer")
-        if reg and reg.lower() not in ("פרטי", "private") and not valid_id(reg):
-            flash("מספר העוסק/ח\"פ אינו תקין. כתבו את המספר האמיתי, או את המילה \"פרטי\" אם אתם אדם פרטי."); return redirect("/employer")
-        if emp: ex("UPDATE employers SET verified=CASE WHEN business=? AND COALESCE(reg_no,'')=? THEN verified ELSE 0 END, business=?,city=?,about=?,reg_no=? WHERE user_id=?",
-                   (bz, reg, bz, pick(f, "city", CITIES), about, reg, uid))
-        else:      # עסק חדש מתחיל כלא משולם, אלא אם המנהל נתן לאימייל הזה כניסה חינם
+            flash("התיאור אינו ברור. כתבו במילים פשוטות, או השאירו את השדה ריק."); return redirect("/employer")
+        if reg and not valid_id(reg):
+            flash("מספר העוסק/ח\"פ אינו תקין. בדקו את המספר, או השאירו את השדה ריק."); return redirect("/employer")
+        br, cat = None, None
+        if kind == "business":
+            br = f.get("branches") or (emp["branch_count"] if emp and emp["branch_count"] else "1")
+            if br not in BRANCH_BUCKETS: flash("בחרו כמה סניפים יש לעסק."); return redirect("/employer")
+            cat = f.get("category", "")
+            if cat not in BIZ_CATS:
+                cat = emp["category"] if emp and emp["category"] in BIZ_CATS else None
+                if not cat and f.get("account_type"): flash("בחרו את תחום העסק."); return redirect("/employer")
+        nb = q("SELECT COUNT(*) c FROM branches WHERE employer_id=? AND active=1", (uid,), True)["c"]
+        if kind == "private" and nb:
+            flash("לחשבון יש סניפים פעילים. כדי לעבור לחשבון פרטי, קודם משביתים אותם ברשימת הסניפים."); return redirect("/employer#branches")
+        if kind == "business" and nb > BRANCH_MAX[br]:
+            flash(f"יש לכם {nb} סניפים פעילים, יותר ממה שבחרתם. בחרו מספר סניפים גדול יותר, או השביתו סניפים."); return redirect("/employer")
+        c = classify(kind, br, reg, prev=emp)
+        flags = " · ".join(c["flags"]); city = pick(f, "city", CITIES)
+        if emp:
+            old_reg = "" if (emp["reg_no"] or "").strip().lower() in ("פרטי", "private") else (emp["reg_no"] or "")
+            same = emp["business"] == bz and old_reg == reg and emp_kind(emp) == kind
+            ver, vs = (emp["verified"], vstatus(emp)) if same else (0, "pending")      # שינוי בזהות העסק = אימות מחדש
+            ex("""UPDATE employers SET verified=?, verification_status=?, business=?, city=?, about=?, reg_no=?, account_type=?, business_size=?,
+                  branch_count=?, category=?, flagged=CASE WHEN ?<>'' THEN 1 ELSE COALESCE(flagged,0) END,
+                  review_flags=CASE WHEN ?<>'' THEN ? ELSE review_flags END WHERE user_id=?""",
+               (ver, vs, bz, city, about, reg, kind, c["business_size"], c["branch_count"], cat, flags, flags, flags, uid))
+        else:      # חשבון חדש מתחיל כלא משולם, אלא אם המנהל נתן לאימייל הזה כניסה חינם
             em = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
             free = int(bool(q("SELECT 1 FROM free_passes WHERE email=?", ((em or "").lower(),), True)))
-            ex("INSERT INTO employers(user_id,business,city,about,reg_no,paid) VALUES(?,?,?,?,?,?)",
-               (uid, bz, pick(f, "city", CITIES), about, reg, free))
+            ex("""INSERT INTO employers(user_id,business,city,about,reg_no,paid,account_type,business_size,branch_count,category,
+                  verification_status,subscription_plan,flagged,review_flags) VALUES(?,?,?,?,?,?,?,?,?,?,'pending','free',?,?)""",
+               (uid, bz, city, about, reg, free, kind, c["business_size"], c["branch_count"], cat, int(bool(flags)), flags or None))
         verify_async(uid)
-        flash("פרופיל העסק נשמר  – הבקשה לאימות הועברה לצוות."); return redirect("/employer")
-    js = q("""SELECT j.*, (SELECT COUNT(*) FROM apps WHERE job_id=j.id) napps,
+        grew = emp and emp_size(emp) != "enterprise" and c["business_size"] == "enterprise"
+        flash(f"נשמר. הסיווג שלכם: {SIZE_LABEL[c['business_size']]}. "
+              + ("עכשיו אפשר לנהל סניפים ולראות נתונים לכל סניף. " if grew else "") + "הבקשה לאימות הועברה לצוות.")
+        return redirect("/employer")
+    kind = emp_kind(emp) if emp else (request.args.get("as") if request.args.get("as") in ACCOUNT_TYPES else "business")
+    size = emp_size(emp)
+    js = q("""SELECT j.*, br.name bname, (SELECT COUNT(*) FROM apps WHERE job_id=j.id) napps,
               (SELECT COUNT(*) FROM apps WHERE job_id=j.id AND status=?) nnew FROM jobs j
-              WHERE employer_id=? ORDER BY id DESC""", (STATUSES[0], uid))
+              LEFT JOIN branches br ON br.id=j.branch_id AND br.employer_id=j.employer_id
+              WHERE j.employer_id=? ORDER BY j.id DESC""", (STATUSES[0], uid))
     st = dict(live=sum(1 for j in js if j["active"] and j["approved"] == 1), apps=sum(j["napps"] for j in js),
               new=sum(j["nnew"] for j in js), pend=sum(1 for j in js if j["approved"] == 0),
               hired=q("SELECT COUNT(*) c FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.employer_id=? AND a.status=?", (uid, STATUSES[3]), True)["c"])
+    branches = q("""SELECT b.*, (SELECT COUNT(*) FROM jobs WHERE branch_id=b.id AND employer_id=b.employer_id) njobs,
+                    (SELECT COUNT(*) FROM jobs WHERE branch_id=b.id AND employer_id=b.employer_id AND active=1 AND approved=1) live,
+                    (SELECT COUNT(*) FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.branch_id=b.id AND j.employer_id=b.employer_id) napps,
+                    (SELECT COUNT(*) FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.branch_id=b.id AND j.employer_id=b.employer_id AND a.status=?) nnew
+                    FROM branches b WHERE b.employer_id=? ORDER BY b.active DESC, b.id""", (STATUSES[0], uid)) if emp and kind == "business" else []
+    st["branches"] = sum(1 for b in branches if b["active"])
+    st["rate"] = round(100 * st["hired"] / st["apps"]) if st["apps"] else 0
+    bsel = request.args.get("branch", type=int)
+    if size == "enterprise" and branches:      # רשת: המשרות מסודרות לפי סניף, ואפשר לסנן סניף אחד
+        names = {b["id"]: b["name"] for b in branches}
+        shown = [j for j in js if not bsel or j["branch_id"] == bsel]
+        groups = [(names[k], [j for j in shown if j["branch_id"] == k]) for k in names]
+        groups.append(("ללא סניף", [j for j in shown if j["branch_id"] not in names]))
+        groups = [g for g in groups if g[1]]
+    else: groups = [("", js)]
+    need_info = bool(emp) and kind == "business" and not (emp["branch_count"] and emp["category"])
     return render_template("emp", emp=emp, js=js, st=st, paid=(not emp) or biz_paid(uid), price=price_now(), list_price=LIST_PRICE, launch=launch_on(),
-                           just_paid=request.args.get("paid") == "1" and emp and biz_paid(uid))
+                           just_paid=request.args.get("paid") == "1" and emp and biz_paid(uid), kind=kind, size=size, vs=vstatus(emp),
+                           branches=branches, bmax=branch_max(emp), groups=groups, bsel=bsel, need_info=need_info, PRIVATE_TPL=PRIVATE_TPL)
+
+def branch_form(f):
+    """בודק את שדות הסניף. מחזיר (ערכים, שגיאה)."""
+    name = " ".join(f.get("name", "").split())[:60]
+    if len(name) < 2 or junk(name, 2): return None, "כתבו שם ברור לסניף, למשל: סניף הרצליה."
+    e = city_err(f)
+    if e: return None, e
+    addr = " ".join(f.get("address", "").split())[:80]
+    if addr and junk(addr, 2): return None, "הכתובת אינה ברורה. כתבו רחוב ומספר, או השאירו ריק."
+    ph = f.get("phone", "").strip()
+    if not phone_ok(ph): return None, "מספר הטלפון של הסניף אינו תקין."
+    return (name, pick(f, "city", CITIES), addr, norm_phone(ph) or ""), None
+
+def _limit_msg(e):
+    return (f"לפי מספר הסניפים שבחרתם בפרטי העסק אפשר עד {branch_max(e)} סניפים פעילים. "
+            "יש לכם יותר? עדכנו את מספר הסניפים בפרטי העסק.")
+
+@app.route("/employer/branches", methods=["POST"])
+@need("employer")
+def branch_add():
+    uid = session["uid"]
+    e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+    if not e or emp_kind(e) != "business": abort(403)      # רק לחשבון עסקי יש סניפים
+    v, err = branch_form(request.form)
+    if err: flash(err); return redirect("/employer#branches")
+    if q("SELECT COUNT(*) c FROM branches WHERE employer_id=? AND active=1", (uid,), True)["c"] >= branch_max(e):
+        flash(_limit_msg(e)); return redirect("/employer#branches")
+    if q("SELECT COUNT(*) c FROM branches WHERE employer_id=?", (uid,), True)["c"] >= 400: abort(429)
+    ex("INSERT INTO branches(employer_id,name,city,address,phone,active) VALUES(?,?,?,?,?,1)", (uid,) + v)
+    flash("הסניף נוסף."); return redirect("/employer#branches")
+
+@app.route("/employer/branch/<int:bid>", methods=["POST"])
+@need("employer")
+def branch_edit(bid):
+    uid = session["uid"]
+    b = q("SELECT * FROM branches WHERE id=? AND employer_id=?", (bid, uid), True) or abort(404)      # רק הסניפים שלך
+    e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+    act = request.form.get("act", "save")
+    if act == "toggle":
+        if not b["active"] and q("SELECT COUNT(*) c FROM branches WHERE employer_id=? AND active=1", (uid,), True)["c"] >= branch_max(e):
+            flash(_limit_msg(e)); return redirect("/employer#branches")
+        ex("UPDATE branches SET active=? WHERE id=? AND employer_id=?", (0 if b["active"] else 1, bid, uid))
+        flash("הסניף הושבת. המשרות שלו נשארות כמו שהן, ואפשר להשהות אותן ברשימת המשרות." if b["active"] else "הסניף פעיל שוב.")
+    elif act == "delete":
+        if q("SELECT 1 FROM jobs WHERE branch_id=? AND employer_id=?", (bid, uid), True):
+            flash("יש משרות ששייכות לסניף הזה, ולכן אי אפשר למחוק אותו. אפשר להשבית אותו.")
+        else: ex("DELETE FROM branches WHERE id=? AND employer_id=?", (bid, uid)); flash("הסניף נמחק.")
+    else:
+        v, err = branch_form(request.form)
+        if err: flash(err)
+        else: ex("UPDATE branches SET name=?, city=?, address=?, phone=? WHERE id=? AND employer_id=?", v + (bid, uid)); flash("פרטי הסניף נשמרו.")
+    return redirect("/employer#branches")
 
 @app.route("/employer/job/<int:jid>", methods=["GET", "POST"])
 @need("employer")
 def job_form(jid):
     uid = session["uid"]
-    if not q("SELECT 1 FROM employers WHERE user_id=?", (uid,), True):
+    emp = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+    if not emp:
         flash("קודם יוצרים פרופיל עסקי."); return redirect("/employer")
+    kind = emp_kind(emp)
     if not biz_paid(uid):
         flash("כדי לפרסם משרות צריך קודם להשלים את התשלום על פרסום העסק."); return redirect("/employer/pay")
     if PAY_ON and is_admin() and request.method == "GET" and not jid:
         flash("שים לב: אתה מחובר כמנהל, ולכן לא התבקשת לשלם. כדי לראות את התשלום כמו לקוח, התחבר עם חשבון שאינו מנהל.")
     j = q("SELECT * FROM jobs WHERE id=? AND employer_id=?", (jid, uid), True) if jid else None
     if jid and not j: abort(404)
+    brs = q("SELECT id, name, city FROM branches WHERE employer_id=? AND (active=1 OR id=?) ORDER BY name",
+            (uid, (j["branch_id"] if j else None) or 0)) if kind == "business" else []
+    ctx = dict(jtypes=PRIVATE_TYPES if kind == "private" else BIZ_TYPES, kind=kind, branches=brs,
+               need_branch=emp_size(emp) == "enterprise" and bool(brs), tpl_keys=PRIVATE_TPL if kind == "private" else BIZ_TPL)
     if request.method == "POST":
         f = request.form; err = validate_job(f)
+        jt = pick(f, "jtype", TYPES)
+        if kind == "private" and jt in TYPES and jt not in PRIVATE_TYPES:
+            err.append("כמעסיק פרטי אפשר לפרסם בייביסיטר, דוג ווקר, שיעורים פרטיים ועזרה בבית. לעבודה בעסק צריך חשבון עסקי.")
+        bid, raw = None, f.get("branch_id", "").strip()
+        if kind == "business" and raw:
+            if raw.isdigit() and any(b["id"] == int(raw) for b in brs): bid = int(raw)
+            else: err.append("הסניף שנבחר לא שייך לעסק שלך.")
+        elif ctx["need_branch"]: err.append("בחרו לאיזה סניף שייכת המשרה.")
         if err:
             for e in err: flash(" " + e)
-            return render_template("jobform", j=f, jid=jid, sel_days=f.getlist("day"))
-        v = (f["title"][:80], pick(f, "city", CITIES), pick(f, "jtype", TYPES), float(f["wage"]), int(f["min_age"]), int(f["start_h"]),
+            return render_template("jobform", j=f, jid=jid, sel_days=f.getlist("day"), **ctx)
+        v = (f["title"][:80], pick(f, "city", CITIES), jt, float(f["wage"]), int(f["min_age"]), int(f["start_h"]),
              int(f["end_h"]), days_of(f), f["duration"] if f.get("duration") in DURS else DURS[0], int(bool(f.get("no_exp"))), int(bool(f.get("weekend"))),
              f["description"][:3000], f["requirements"][:2000], period_of(f), dpw_of(f), norm_phone(f.get("phone", "")) or "",
-             " ".join(f.get("address", "").split())[:80])
-        cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,approved=0"
+             " ".join(f.get("address", "").split())[:80], bid)
+        cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,branch_id=?,approved=0"
         if jid: ex(f"UPDATE jobs SET {cols} WHERE id=?", v + (jid,)); jx = jid
-        else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
+        else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
         verdict = _ai_job(jx)
         if verdict == "published": flash("המשרה נבדקה, אושרה ופורסמה באתר!")
         elif verdict != "reject":      # ספק או שה-AI לא זמין – מחכה לאישור ידני, והמנהל מקבל מייל
             mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + job_brief(jx))
             flash("המשרה נשלחה לבדיקה ותפורסם מיד לאחר האישור.")
         return redirect("/employer")
-    return render_template("jobform", j=j or {}, jid=jid, sel_days=(j["days"] or "").replace(" ", "").split(",") if j else [])
+    return render_template("jobform", j=j or {}, jid=jid, sel_days=(j["days"] or "").replace(" ", "").split(",") if j else [], **ctx)
 
 @app.route("/employer/job/<int:jid>/toggle", methods=["POST"])
 @need("employer")
@@ -2050,20 +2229,43 @@ def admin_action(f):
     if act == "approve":                   # אישור משרה (ומנקה דיווחים ישנים כדי שלא תרד שוב מיד)
         ex("UPDATE jobs SET approved=1, active=1 WHERE id=?", (n,)); ex("DELETE FROM reports WHERE job_id=?", (n,)); notify_decision(n, True); job_live(n)
         if f.get("verify_emp"):
-            ex("UPDATE employers SET verified=1 WHERE user_id=(SELECT employer_id FROM jobs WHERE id=?)", (n,))
+            ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=(SELECT employer_id FROM jobs WHERE id=?)", (n,))
         flash("המשרה אושרה ופורסמה.")
     elif act == "reject": ex("UPDATE jobs SET approved=-1 WHERE id=?", (n,)); notify_decision(n, False); flash("המשרה נדחתה.")
     elif act == "hide": ex("UPDATE jobs SET approved=0 WHERE id=?", (n,)); flash("המשרה הורדה מהאתר וממתינה לבדיקה.")
     elif act == "delete_job": purge_job(n); flash("המשרה נמחקה לגמרי.")
     elif act == "recheck_job": _ai_job(n); flash("Claude בדק את המשרה שוב.")
     elif act == "dismiss": ex("DELETE FROM reports WHERE job_id=?", (n,)); flash("הדיווחים נוקו.")
-    elif act == "verify": ex("UPDATE employers SET verified=1 WHERE user_id=?", (n,)); flash("העסק סומן כמאומת. מעכשיו משרות שלו שעוברות את בדיקת Claude יתפרסמו לבד.")
-    elif act == "unverify": ex("UPDATE employers SET verified=0 WHERE user_id=?", (n,)); flash("האימות בוטל.")
+    elif act == "verify": ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=?", (n,)); flash("העסק סומן כמאומת. מעכשיו משרות שלו שעוברות את בדיקת Claude יתפרסמו לבד.")
+    elif act == "unverify": ex("UPDATE employers SET verified=0, verification_status='pending' WHERE user_id=?", (n,)); flash("האימות בוטל.")
+    elif act == "vstatus":                 # סטטוס אימות: רק המנהל יכול לשנות
+        v = f.get("v", "")
+        if v not in V_STATUSES: flash("סטטוס אימות לא תקין."); return True
+        old = q("SELECT verified, verification_status FROM employers WHERE user_id=?", (n,), True)
+        if not old: flash("העסק לא נמצא."); return True
+        ex("UPDATE employers SET verification_status=?, verified=? WHERE user_id=?", (v, int(v == "verified"), n))
+        if v in ("verified", "rejected") and vstatus(old) != v:
+            u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (n,), True)
+            if u: mail_async(u["email"], f"{BRAND} – {'החשבון שלך אומת' if v == 'verified' else 'עדכון לגבי אימות החשבון'}",
+                             (f"שלום,\nהחשבון \"{u['business']}\" אומת על ידי הצוות של {BRAND}. מעכשיו מופיע אצלכם תג \"מעסיק מאומת\".\n{site()}/employer" if v == "verified" else
+                              f"שלום,\nלא הצלחנו לאמת את החשבון \"{u['business']}\". אפשר לעדכן את הפרטים באזור העסק, או לכתוב לנו בדף התמיכה.\n{site()}/employer"))
+        flash(f"סטטוס האימות עודכן: {VLABEL[v]}.")
+    elif act == "plan":
+        p = f.get("plan", "")
+        if p not in PLANS: flash("תוכנית לא תקינה."); return True
+        ex("UPDATE employers SET subscription_plan=? WHERE user_id=?", (p, n)); flash(f"התוכנית עודכנה: {PLAN_LABEL[p]}.")
+    elif act == "size":                    # תיקון ידני של הסיווג אחרי בדיקה
+        z = f.get("size", "")
+        if z not in ("small", "enterprise"): flash("גודל לא תקין."); return True
+        ex("UPDATE employers SET business_size=? WHERE user_id=? AND COALESCE(account_type,'business')='business'", (z, n)); flash(f"הסיווג עודכן: {SIZE_LABEL[z]}.")
+    elif act == "flag": ex("UPDATE employers SET flagged=1, review_flags=COALESCE(review_flags,'סומן ידנית לבדיקה') WHERE user_id=?", (n,)); flash("החשבון סומן לבדיקה.")
+    elif act == "unflag": ex("UPDATE employers SET flagged=0, review_flags=NULL WHERE user_id=?", (n,)); flash("החשבון סומן כתקין.")
     elif act == "recheck_emp": verify_async(n); flash("הבדיקה רצה ברקע. רעננו את הדף בעוד כמה שניות.")
     elif act in ("delete_emp", "ban"):     # מוחק את פרופיל העסק ואת כל המשרות שלו; "ban" גם חוסם את המשתמש
         u = q("SELECT email FROM users WHERE id=?", (n,), True)
         if u and (u["email"] or "").lower() in ADMINS: flash("אי אפשר לחסום מנהל."); return True
         for r in q("SELECT id FROM jobs WHERE employer_id=?", (n,)): purge_job(r["id"])
+        ex("DELETE FROM branches WHERE employer_id=?", (n,))
         ex("DELETE FROM employers WHERE user_id=?", (n,))
         if act == "ban": ex("UPDATE users SET banned=1 WHERE id=?", (n,)); flash("המשתמש נחסם, והעסק וכל המשרות שלו נמחקו.")
         else: flash("העסק וכל המשרות שלו נמחקו.")
@@ -2118,8 +2320,18 @@ def admin():
                  reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"],
                  users=q("SELECT COUNT(*) c FROM users", one=True)["c"],
                  emps=q("SELECT COUNT(*) c FROM employers", one=True)["c"])
-    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(), qs=qs, live=live,
-                           emps=q("SELECT e.*, u.email, u.banned FROM employers e JOIN users u ON u.id=e.user_id ORDER BY e.verified, e.user_id DESC"),
+    emps = q("SELECT e.*, u.email, u.banned FROM employers e JOIN users u ON u.id=e.user_id ORDER BY COALESCE(e.flagged,0) DESC, e.verified, e.user_id DESC")
+    ekc = dict(private=sum(emp_kind(e) == "private" for e in emps), small=sum(emp_size(e) == "small" for e in emps),
+               enterprise=sum(emp_size(e) == "enterprise" for e in emps), pending=sum(vstatus(e) == "pending" for e in emps),
+               flagged=sum(bool(e["flagged"]) for e in emps))
+    ek = request.args.get("ek", "")
+    test = {"private": lambda e: emp_kind(e) == "private", "small": lambda e: emp_size(e) == "small", "enterprise": lambda e: emp_size(e) == "enterprise",
+            "pending": lambda e: vstatus(e) == "pending", "flagged": lambda e: bool(e["flagged"])}.get(ek)
+    if test: emps = [e for e in emps if test(e)]
+    brmap = {}
+    for b in q("SELECT * FROM branches ORDER BY employer_id, active DESC, id"): brmap.setdefault(b["employer_id"], []).append(b)
+    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(), qs=qs, live=live, ek=ek, ekc=ekc, brmap=brmap,
+                           emps=emps,
                            pend=q("SELECT j.id,j.title,j.city,j.description,j.min_age,j.ai_verdict,j.ai_note,e.business,e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.approved=0 ORDER BY j.id DESC"),
                            reps=q("""SELECT j.id job_id, j.title, j.approved, COUNT(*) n, MAX(r.reason) reason FROM reports r JOIN jobs j ON j.id=r.job_id
                                      GROUP BY j.id, j.title, j.approved ORDER BY COUNT(*) DESC"""),
@@ -2265,7 +2477,19 @@ footer{border-top:var(--bw) solid var(--line);background:var(--sf);padding:34px 
 .adminbar b{color:var(--n)}.adminbar a{background:var(--n);color:var(--on);border:2px solid var(--n);border-radius:8px;padding:2px 12px;font-weight:900}.adminbar a:hover{background:#fff;border-color:#fff}
 .hello{display:flex;gap:18px;align-items:center;flex-wrap:wrap;justify-content:space-between;background:var(--n);color:var(--on);border:var(--bw) solid var(--line);border-radius:24px;padding:26px 30px;box-shadow:var(--sh2);margin-top:6px}
 .hello h1{margin:0;font-size:clamp(1.8rem,4vw,2.7rem)}.hello p{margin:6px 0 0;font-weight:600}.hello .wave{display:inline-block;animation:wave 1.6s ease-in-out 2;transform-origin:70% 70%}@keyframes wave{20%,60%{rotate:14deg}40%,80%{rotate:-8deg}}
-.adm .kpi{color:var(--on)}.adm .kpi:nth-child(5n+2),.adm .kpi:nth-child(5n+4){color:#fff}.adm-row{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;padding:16px 20px}
+.adm .kpi{color:var(--on)}.adm .kpi:nth-child(5n+2),.adm .kpi:nth-child(5n+4){color:#fff}.kind{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.kc{position:relative;cursor:pointer;margin:0}.kc input{position:absolute;opacity:0;inset:0}
+.kc span{display:grid;gap:2px;padding:18px 20px;border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--sf);transition:transform .15s,box-shadow .15s,background .15s}
+.kc .i{width:1.7em;height:1.7em;color:var(--v)}.kc b{font-size:1.15rem}.kc small{color:var(--mut);font-weight:600}.kc:hover span{transform:translate(-2px,-2px);box-shadow:var(--sh)}
+.kc input:checked+span{background:var(--n);color:var(--on);box-shadow:var(--sh)}.kc input:checked+span small{color:#2a3150}.kc input:checked+span .i{color:var(--on)}.kc input:focus-visible+span{outline:3px solid var(--b);outline-offset:3px}
+.empf[data-k=private] .bo,.empf[data-k=private] .kb,.empf[data-k=business] .kp{display:none}
+.seg{display:flex;flex-wrap:wrap;gap:8px}.seg label{position:relative;margin:0;cursor:pointer}.seg input{position:absolute;opacity:0;inset:0}
+.seg span{display:grid;place-items:center;min-width:64px;height:44px;padding:0 14px;border:var(--bw) solid var(--line);border-radius:12px;background:var(--sf);font-weight:800;transition:.12s}
+.seg input:checked+span{background:var(--v);color:#fff}.seg input:focus-visible+span{outline:3px solid var(--b);outline-offset:2px}
+.klass{display:flex;flex-wrap:wrap;gap:2px;margin:-4px 0 8px}.tag.v{background:var(--v);color:#fff}
+.brs{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin-bottom:8px}.br{display:grid;gap:8px;align-content:start}.br.off{opacity:.62}
+.brst{display:flex;flex-wrap:wrap;gap:12px;font-size:.88rem}.br summary{cursor:pointer}.br .acts form{display:inline}h3.grp{margin:22px 0 10px;font-size:1.15rem}
+.pnote{background:var(--pl);border:2px solid var(--line);border-radius:14px;padding:12px 16px;margin:14px 0}
+.adm-row{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;padding:16px 20px}
 .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:4px 0}
 .sbar.mini{grid-template-columns:1fr auto;margin:0 0 16px}
 /* אזורים אישיים */
@@ -3092,31 +3316,63 @@ T["me"] = """{% extends 'base' %}{% block c %}
 <div><label>קצת עליי</label><textarea name="bio">{{me.bio or ''}}</textarea></div>
 <small class="mut"><svg class="i"><use href="#i-lock"/></svg> לא מציגים טלפון או כתובת. אל תכתבו אותם בפרופיל.</small><button class="btn" style="justify-self:start">שמירה</button></form></details>{% endblock %}"""
 
-T["emp"] = """{% extends 'base' %}{% block c %}
-<section class="dh"><div><h1>{{ emp.business if emp else 'אזור מעסיקים' }}</h1><p>{% if not emp %}יוצרים פרופיל עסקי ומפרסמים את המשרה הראשונה.{% elif emp.verified %}העסק מאומת. משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% else %}העסק ממתין לאימות. המשרות שלך יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
-{% if emp %}<a class="btn lg neon" href="{{ '/employer/job/0' if paid else '/employer/pay' }}">+ פרסום משרה חדשה</a>{% endif %}</section>
+T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %}
+{% macro brf(b) %}<div class="grid"><div><label>שם הסניף</label><input name="name" required minlength="2" maxlength="60" value="{{ b.name or '' }}" placeholder="למשל: סניף הרצליה פיתוח"></div>
+<div><label>עיר</label>{{ sel('city', CITIES, b.city or '') }}</div>
+<div><label>כתובת (לא חובה)</label><input name="address" maxlength="80" value="{{ b.address or '' }}" placeholder="רחוב ומספר"></div>
+<div><label>טלפון של הסניף (לא חובה)</label><input name="phone" type="tel" inputmode="numeric" maxlength="13" dir="ltr" value="{{ (b.phone|phone) if b.phone else '' }}" placeholder="050-123-4567"></div></div>{% endmacro %}
+{% macro jrow(j) %}<div class="card row" style="margin-bottom:10px"><span><b>{{j.title}}</b> {{'' if j.active else '(לא פעילה)'}}{% if j.bname and size != 'enterprise' %} <span class="tag">{{j.bname}}</span>{% endif %}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %} · {{j.napps}} מועמדים{% if j.nnew %} <span class="tag g">{{j.nnew}} חדשים</span>{% endif %}</span>
+<span><a class="btn sm blue" href="/employer/job/{{j.id}}/applicants">מועמדים</a> <a class="btn sm ghost" href="/employer/job/{{j.id}}">עריכה</a> <form method="post" action="/employer/job/{{j.id}}/toggle" style="display:inline"><button class="btn sm ghost">{{'השהיה' if j.active else 'הפעלה'}}</button></form></span></div>{% endmacro %}
+<section class="dh"><div><h1>{{ emp.business if emp else 'אזור מעסיקים' }}</h1>
+{% if emp %}<div class="klass"><span class="tag {{ 'v' if size == 'enterprise' else '' }}"><svg class="i"><use href="#i-{{ 'user' if priv else 'briefcase' }}"/></svg> {{ SIZE_LABEL[size] }}</span>{% if emp.branch_count %}<span class="tag">{{ 'סניף אחד' if emp.branch_count == '1' else emp.branch_count ~ ' סניפים' }}</span>{% endif %}<span class="tag {{ {'verified':'g','pending':'o','rejected':'p'}.get(vs,'') }}">{{ VLABEL[vs] }}</span><span class="tag">תוכנית: {{ PLAN_LABEL.get(emp.subscription_plan or 'free', 'חינם') }}</span></div>{% endif %}
+<p>{% if not emp %}בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה.{% elif vs == 'verified' %}{{ 'החשבון מאומת.' if priv else 'העסק מאומת.' }} משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% elif vs == 'rejected' %}האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה.{% else %}{{ 'החשבון' if priv else 'העסק' }} ממתין לאימות. המשרות יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
+{% if emp %}<a class="btn lg neon" href="{{ '/employer/job/0' if paid else '/employer/pay' }}">+ {{ 'בקשת עזרה חדשה' if priv else 'פרסום משרה חדשה' }}</a>{% endif %}</section>
 {% if just_paid %}<div class="ok-ov" onclick="this.remove()"><div class="ok-card"><svg class="ck" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 8 8 14-16"/></svg><h2 style="margin:12px 0 6px">התשלום התקבל, תודה!</h2><p class="mut">שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות.</p><a class="btn" href="/employer/job/0">לפרסום המשרה הראשונה</a></div></div>{% endif %}
 {% if emp and not paid %}<div class="paybar"><div><b>עוד צעד אחד: תשלום על פרסום העסק</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
-{% if emp %}<div class="dgrid"><div class="st"><svg class="i"><use href="#i-briefcase"/></svg><small>משרות באוויר</small><b>{{st.live}}</b></div><div class="st"><svg class="i"><use href="#i-users"/></svg><small>מועמדים בסך הכול</small><b>{{st.apps}}</b></div>
-<div class="st hl"><small>מועמדויות חדשות</small><b>{{st.new}}</b></div><div class="st"><svg class="i"><use href="#i-check"/></svg><small>גויסו דרך האתר</small><b>{{st.hired}}</b></div>{% if st.pend %}<div class="st"><svg class="i"><use href="#i-clock"/></svg><small>ממתינות לאישור</small><b>{{st.pend}}</b></div>{% endif %}</div>{% endif %}
-<details class="edit" {{ 'open' if not emp }}><summary><h2>פרופיל עסקי</h2></summary>
-<form class="card f" method="post"><h3 style="margin:0">פרופיל עסקי {% if emp %}{% if emp.verified %}<span class="tag g"> מאומת</span>{% elif emp.ai_ok %}<span class="tag">עבר בדיקה אוטומטית, ממתין לאישור הצוות</span>{% else %}<span class="tag o">ממתין לאימות</span>{% endif %}{% endif %}</h3>
-<div class="grid"><div><label>שם העסק (עבודה)</label><input name="business" required maxlength="60" placeholder="למשל: בייביסיטר בראשון / דוג ווקר / מורה פרטי למתמטיקה / פיצה דומינו" value="{{emp.business if emp}}"></div>
+{% if need_info %}<div class="pnote"><b>עדכון קטן:</b> ספרו לנו כמה סניפים יש לעסק ובאיזה תחום הוא, כדי שנתאים לכם את הכלים. <a href="#prof" onclick="document.getElementById('prof').open=true"><u>להשלמת הפרטים</u></a></div>{% endif %}
+{% if emp and priv and paid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> במה צריך עזרה?</b>{% for k in PRIVATE_TPL %}<a class="qc" href="/employer/job/0?tpl={{k}}">{{ JOB_TPL[k].label|tr }}</a>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
+{% if emp %}<div class="dgrid"><div class="st"><svg class="i"><use href="#i-briefcase"/></svg><small>{{ 'בקשות פעילות' if priv else 'משרות באוויר' }}</small><b>{{st.live}}</b></div><div class="st"><svg class="i"><use href="#i-users"/></svg><small>מועמדים בסך הכול</small><b>{{st.apps}}</b></div>
+<div class="st hl"><small>מועמדויות חדשות</small><b>{{st.new}}</b></div><div class="st"><svg class="i"><use href="#i-check"/></svg><small>גויסו דרך האתר</small><b>{{st.hired}}</b></div>{% if size == 'enterprise' %}<div class="st"><svg class="i"><use href="#i-pin"/></svg><small>סניפים פעילים</small><b>{{st.branches}}</b></div><div class="st"><small>שיעור גיוס</small><b>{{st.rate}}%</b></div>{% endif %}{% if st.pend %}<div class="st"><svg class="i"><use href="#i-clock"/></svg><small>ממתינות לאישור</small><b>{{st.pend}}</b></div>{% endif %}</div>{% endif %}
+<details class="edit" id="prof" {{ 'open' if not emp or need_info }}><summary><h2>{{ 'פרטי החשבון' if emp else 'בואו נכיר' }}</h2></summary>
+<form class="card f empf" method="post" data-k="{{ kind }}"><h3 style="margin:0">מי מגייס?</h3>
+<p class="mut sm" style="margin:-6px 0 0">הבחירה קובעת אילו שאלות נשאל ואילו כלים תקבלו. אפשר לשנות אחר כך.</p>
+<div class="kind" role="radiogroup" aria-label="מי מגייס?"><label class="kc"><input type="radio" name="account_type" value="business" {{ 'checked' if not priv }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>עסק</b><small>מסעדה, חנות, רשת או חברה</small></span></label>
+<label class="kc"><input type="radio" name="account_type" value="private" {{ 'checked' if priv }}><span><svg class="i"><use href="#i-user"/></svg><b>אדם פרטי</b><small>בייביסיטר, דוג ווקר, שיעור פרטי או עזרה בבית</small></span></label></div>
+<div class="grid"><div><label for="bzn"><span class="kb">שם העסק</span><span class="kp">איך להציג אתכם</span></label><input id="bzn" name="business" required maxlength="60" value="{{emp.business if emp}}" placeholder="למשל: הקפה של דנה / משפחת כהן"></div>
 <div><label>עיר</label>{{ sel('city', CITIES, emp.city if emp else '') }}</div>
-<div><label>אימות: מספר עוסק/ח"פ (לעסק) או "פרטי"</label><input name="reg_no" maxlength="30" value="{{emp.reg_no if emp}}"></div></div>
-<div><label>על העסק / על העבודה</label><textarea name="about">{{emp.about if emp}}</textarea></div><button class="btn" style="justify-self:start">שמירת פרופיל</button></form></details>
-{% if emp %}<h2>המשרות שלי</h2>
-{% for j in js %}<div class="card row" style="margin-bottom:10px"><span><b>{{j.title}}</b> {{'' if j.active else '(לא פעילה)'}}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %} · {{j.napps}} מועמדים{% if j.nnew %} <span class="tag g">{{j.nnew}} חדשים</span>{% endif %}</span>
-<span><a class="btn sm blue" href="/employer/job/{{j.id}}/applicants">מועמדים</a> <a class="btn sm ghost" href="/employer/job/{{j.id}}">עריכה</a> <form method="post" action="/employer/job/{{j.id}}/toggle" style="display:inline"><button class="btn sm ghost">{{'השהיה' if j.active else 'הפעלה'}}</button></form></span></div>
-{% else %}<div class="card empty">עוד לא פרסמתם משרות</div>{% endfor %}{% endif %}{% endblock %}"""
+<div class="bo"><label for="cat">תחום העסק</label><select id="cat" name="category"><option value="">בחרו תחום</option>{% for c in BIZ_CATS %}<option value="{{c}}" {{ 'selected' if emp and emp.category == c }}>{{c|tr}}</option>{% endfor %}</select></div>
+<div class="bo"><label for="reg">מספר עוסק / ח"פ (לא חובה)</label><input id="reg" name="reg_no" maxlength="20" inputmode="numeric" dir="ltr" value="{{ emp.reg_no if emp and emp.reg_no and emp.reg_no != 'פרטי' }}"><small class="mut">מזרז את האימות. אנחנו בודקים אותו מול רשם החברות.</small></div></div>
+<div class="bo"><label>כמה סניפים יש לעסק?</label><div class="seg" role="radiogroup" aria-label="מספר סניפים">{% for b in BRANCH_BUCKETS %}<label><input type="radio" name="branches" value="{{b}}" {{ 'checked' if ((emp.branch_count if emp else '') or '1') == b }}><span dir="ltr">{{ b|replace('-', '–') }}</span></label>{% endfor %}</div>
+<small class="mut">1 עד 3 סניפים: עסק קטן. 4 ומעלה: רשת, עם ניהול סניפים ונתונים לכל סניף.</small></div>
+<div><label for="abt"><span class="kb">על העסק</span><span class="kp">על העבודה (לא חובה)</span></label><textarea id="abt" name="about">{{emp.about if emp}}</textarea></div>
+<small class="mut kp"><svg class="i"><use href="#i-lock"/></svg> לא צריך מספר זהות. את הכתובת מוסיפים רק במשרה עצמה, ורק משתמשים מחוברים רואים אותה.</small>
+<button class="btn" style="justify-self:start">{{ 'שמירה' if emp else 'יצירת החשבון' }}</button></form></details>
+<script>(()=>{const f=document.querySelector('.empf');if(f)f.querySelectorAll('[name=account_type]').forEach(r=>r.addEventListener('change',()=>{f.dataset.k=r.value}))})()</script>
+{% if emp and not priv %}<h2 id="branches">{{ 'סניפים' if bmax > 1 else 'המיקום של העסק' }} <span class="mut sm">· {{ st.branches }} מתוך {{ bmax }} פעילים</span></h2>
+<div class="brs">{% for b in branches %}<div class="card br{{ '' if b.active else ' off' }}"><div class="row"><b>{{b.name}}</b>{% if not b.active %}<span class="tag">לא פעיל</span>{% endif %}</div>
+<div class="mut sm">{{ b.city|tr }}{% if b.address %} · {{b.address}}{% endif %}{% if b.phone %} · <bdi dir="ltr">{{b.phone|phone}}</bdi>{% endif %}</div>
+<div class="brst"><span><b>{{b.live}}</b> משרות באוויר</span><span><b>{{b.napps}}</b> מועמדים</span>{% if b.nnew %}<span class="tag g">{{b.nnew}} חדשים</span>{% endif %}</div>
+<div class="acts">{% if size == 'enterprise' %}<a class="btn sm blue" href="/employer?branch={{b.id}}#jobs">משרות הסניף</a>{% endif %}
+<form method="post" action="/employer/branch/{{b.id}}"><button class="btn sm ghost" name="act" value="toggle">{{ 'השבתה' if b.active else 'הפעלה' }}</button></form>
+{% if not b.njobs %}<form method="post" action="/employer/branch/{{b.id}}"><button class="btn sm danger" name="act" value="delete" onclick="return confirm('למחוק את הסניף?')">מחיקה</button></form>{% endif %}</div>
+<details><summary class="mut sm"><u>עריכת פרטי הסניף</u></summary><form class="f" method="post" action="/employer/branch/{{b.id}}">{{ brf(b) }}<button class="btn sm" name="act" value="save" style="justify-self:start">שמירה</button></form></details></div>{% endfor %}
+{% if st.branches < bmax %}<details class="card br add" {{ 'open' if not branches }}><summary><b>+ הוספת {{ 'סניף' if bmax > 1 else 'מיקום' }}</b></summary><form class="f" method="post" action="/employer/branches" style="margin-top:12px">{{ brf({}) }}
+<small class="mut">הכתובת והטלפון של הסניף נשמרים אצלך ולא מוצגים לבני הנוער. בכל משרה בוחרים מה להציג.</small><button class="btn sm" style="justify-self:start">הוספה</button></form></details>
+{% else %}<div class="card br add mut sm">הגעתם למספר הסניפים שבחרתם. יש לכם יותר? עדכנו את מספר הסניפים בפרטי החשבון.</div>{% endif %}</div>{% endif %}
+{% if emp %}<h2 id="jobs">{{ 'הבקשות שלי' if priv else 'המשרות שלי' }}</h2>
+{% if size == 'enterprise' and branches %}<div class="qchips"><a class="qc{{ '' if bsel else ' on' }}" href="/employer#jobs">כל הסניפים</a>{% for b in branches %}<a class="qc{{ ' on' if bsel == b.id }}" href="/employer?branch={{b.id}}#jobs">{{b.name}}</a>{% endfor %}</div>{% endif %}
+{% for gname, gjobs in groups %}{% if gname %}<h3 class="grp">{{ gname }} <span class="mut sm">· {{ gjobs|length }} משרות</span></h3>{% endif %}{% for j in gjobs %}{{ jrow(j) }}{% endfor %}{% endfor %}
+{% if not js %}<div class="card empty">{{ 'עוד לא ביקשתם עזרה. בוחרים למעלה במה צריך עזרה.' if priv else 'עוד לא פרסמתם משרות' }}</div>{% elif not groups %}<div class="card empty">אין משרות בסניף הזה.</div>{% endif %}{% endif %}{% endblock %}"""
 
 T["jobform"] = """{% extends 'base' %}{% block c %}<h1>{{ 'עריכת משרה' if jid else 'פרסום משרה חדשה' }}</h1>
-{% if not jid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> מתחילים מהר:</b>{% for k, x in JOB_TPL.items() %}<button type="button" class="qc" data-tpl="{{k}}">{{ x.label|tr }}</button>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
+{% if not jid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> מתחילים מהר:</b>{% for k in tpl_keys %}{% set x = JOB_TPL[k] %}<button type="button" class="qc" data-tpl="{{k}}">{{ x.label|tr }}</button>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 <div class="flash"> לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</div>
+{% if kind == 'private' %}<div class="pnote"><b>משרה של אדם פרטי.</b> אל תבקשו מבני הנוער מספר זהות, תמונות או כסף. את הכתובת רואים רק משתמשים מחוברים, ומספיק לכתוב את שם הרחוב.</div>{% endif %}
 <form class="card f" method="post"><div class="grid">
 <div><label>שם המשרה</label><input name="title" required minlength="3" maxlength="80" value="{{j.title}}"></div>
 <div><label>עיר</label>{{ sel('city', CITIES, j.city, j.city_other) }}</div>
-<div><label>סוג עבודה</label>{{ sel('jtype', TYPES, j.jtype, j.jtype_other) }}</div>
+{% if branches %}<div><label for="brsel">סניף{{ '' if need_branch else ' (לא חובה)' }}</label><select name="branch_id" id="brsel"><option value="">{{ 'בחרו סניף' if need_branch else 'לא משויך לסניף' }}</option>{% for b in branches %}<option value="{{b.id}}" data-city="{{b.city}}" {{ 'selected' if (j.branch_id or '')|string == b.id|string }}>{{b.name}} · {{b.city|tr}}</option>{% endfor %}</select></div>{% endif %}
+<div><label>סוג עבודה</label>{{ sel('jtype', jtypes, j.jtype, j.jtype_other) }}</div>
 <div><label>שכר (₪)</label><input type="number" step="0.1" min="1" max="30000" inputmode="decimal" name="wage" required value="{{j.wage}}"></div>
 <div><label>תשלום לפי</label><select name="wage_period"><option value="hour" {{'selected' if j.wage_period!='month'}}>שעה</option><option value="month" {{'selected' if j.wage_period=='month'}}>חודש</option><option value="job" {{'selected' if j.wage_period=='job'}}>עבודה (סכום כולל)</option></select></div>
 <div><label for="ph">טלפון ליצירת קשר (אופציונלי)</label><div class="telw" dir="ltr"><span class="cc"><svg class="il" viewBox="0 0 22 16" aria-hidden="true"><rect width="22" height="16" rx="2" fill="#fff"/><rect y="2" width="22" height="2.2" fill="#0038b8"/><rect y="11.8" width="22" height="2.2" fill="#0038b8"/><path d="M11 4.6 13.9 9.6H8.1zM11 11.4 8.1 6.4h5.8z" fill="none" stroke="#0038b8" stroke-width=".9"/></svg> +972</span><input id="ph" type="tel" name="phone" inputmode="numeric" autocomplete="tel-national" maxlength="13" placeholder="50-123-4567" value="{{ (j.phone|phone)[1:] if j.phone and (j.phone|phone).startswith('0') else (j.phone or '') }}"></div><small class="mut" id="phh">מספר ישראלי בלבד: נייד (<bdi dir="ltr">50-123-4567</bdi>) או קווי (<bdi dir="ltr">3-123-4567</bdi>), בלי ה-0 בהתחלה.</small></div>
@@ -3146,7 +3402,9 @@ const TP={{ JOB_TPL|tojson }},fm=w.form,set=(n,v)=>{const e=fm.querySelector('[n
 document.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{const x=TP[b.dataset.tpl];set('title',x.title);set('jtype',x.jtype);set('min_age',x.min_age);set('start_h',x.start_h);set('end_h',x.end_h);
  set('wage',x.wage);set('wage_period','hour');set('days_per_week',x.dpw);set('description',x.description);set('requirements',x.requirements);
  fm.querySelectorAll('[name=day]').forEach(c=>c.checked=x.days.includes(c.value));const ne=fm.querySelector('[name=no_exp]');if(ne)ne.checked=!!x.no_exp;
- document.querySelectorAll('[data-tpl]').forEach(o=>o.classList.toggle('on',o===b));f();fm.querySelector('[name=title]').focus()})})();</script>{% endblock %}"""
+ document.querySelectorAll('[data-tpl]').forEach(o=>o.classList.toggle('on',o===b));f();fm.querySelector('[name=title]').focus()});
+const bs=document.getElementById('brsel');if(bs)bs.addEventListener('change',()=>{const o=bs.selectedOptions[0];if(o&&o.dataset.city)set('city',o.dataset.city)});
+const tq=new URLSearchParams(location.search).get('tpl'),tb=tq&&document.querySelector('[data-tpl="'+tq+'"]');if(tb)tb.click()})();</script>{% endblock %}"""
 
 T["applicants"] = """{% extends 'base' %}{% block c %}<h1>מועמדים – {{j.title}}</h1>
 {% for a in aps %}<div class="card" style="margin-bottom:10px"><div class="row"><b>{{a.name}} · גיל {{a.age}} · {{a.city|tr}}</b>
@@ -3184,8 +3442,13 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <form method="post" class="acts"><input type="hidden" name="id" value="{{j.id}}"><a class="btn sm ghost" href="/job/{{j.id}}">צפייה</a><button class="btn sm ghost" name="act" value="hide">הורדה מהאתר</button><button class="btn sm danger" name="act" value="delete_job" onclick="return confirm('למחוק את המשרה לגמרי?')">מחיקה</button></form></div>
 {% else %}<div class="card empty">לא נמצאו משרות</div>{% endfor %}
 
-<h2 id="emps">עסקים</h2>{% for e in emps %}<div class="card adm-row"><div class="grow"><b>{{e.business}}</b> · {{e.city|tr}} · <span dir="ltr" class="mut">{{e.email}}</span> · ח"פ: {{e.reg_no or '—'}} <span class="tag {{ 'g' if e.verified else 'o' }}">{{'מאומת' if e.verified else 'לא מאומת'}}</span><span class="tag {{ 'g' if e.paid else 'p' }}">{{'שולם / פטור' if e.paid else 'לא שילם'}}</span>{% if e.ai_ok %}<span class="tag">Claude ממליץ לאשר</span>{% endif %}{% if e.ai_note %}<br><small class="mut">{{e.ai_note}}</small>{% endif %}</div>
-<form method="post" class="acts"><input type="hidden" name="id" value="{{e.user_id}}">{% if e.verified %}<button class="btn sm ghost" name="act" value="unverify">ביטול אימות</button>{% else %}<button class="btn sm" name="act" value="verify">אימות</button>{% endif %}<button class="btn sm ghost" name="act" value="recheck_emp">בדיקת Claude</button>{% if e.paid %}<button class="btn sm ghost" name="act" value="mark_unpaid">סימון כלא שילם</button>{% else %}<button class="btn sm" name="act" value="mark_paid">כניסה חינם</button>{% endif %}
+<h2 id="emps">מעסיקים</h2><div class="qchips">{% for k, lab in [('', 'הכול'), ('pending', 'ממתינים לאימות'), ('flagged', 'לבדיקה'), ('enterprise', 'רשתות'), ('small', 'עסקים קטנים'), ('private', 'פרטיים')] %}<a class="qc{{ ' on' if ek == k }}" href="/admin?ek={{k}}#emps">{{lab}}{% if k %} · {{ ekc[k] }}{% endif %}</a>{% endfor %}</div>{% for e in emps %}<div class="card adm-row"><div class="grow"><b>{{e.business}}</b> · {{e.city|tr}} · <span dir="ltr" class="mut">{{e.email}}</span> · ח"פ: {{e.reg_no or '—'}} {% set evs = vstatus(e) %}<span class="tag {{ {'verified':'g','pending':'o','rejected':'p'}.get(evs,'') }}">{{ VLABEL[evs] }}</span><span class="tag">{{ SIZE_LABEL[emp_size(e)] }}{% if e.branch_count %} · {{ e.branch_count }} סניפים{% endif %}</span>{% if e.category %}<span class="tag">{{ e.category }}</span>{% endif %}<span class="tag">תוכנית: {{ PLAN_LABEL.get(e.subscription_plan or 'free', 'חינם') }}</span><span class="tag {{ 'g' if e.paid else 'p' }}">{{'שולם / פטור' if e.paid else 'לא שילם'}}</span>{% if e.ai_ok %}<span class="tag">Claude ממליץ לאשר</span>{% endif %}{% if e.ai_note %}<br><small class="mut">{{e.ai_note}}</small>{% endif %}{% if e.flagged %}<br><span class="tag p">⚠ לבדיקה</span> <small>{{ e.review_flags or 'סומן לבדיקה' }}</small>{% endif %}
+{% if brmap.get(e.user_id) %}<details><summary class="mut sm"><u>{{ brmap[e.user_id]|length }} סניפים</u></summary><ul class="sm" style="margin:6px 0">{% for b in brmap[e.user_id] %}<li>{{b.name}} · {{b.city|tr}}{% if b.address %} · {{b.address}}{% endif %}{% if b.phone %} · <bdi dir="ltr">{{b.phone|phone}}</bdi>{% endif %}{{ '' if b.active else ' (לא פעיל)' }}</li>{% endfor %}</ul></details>{% endif %}</div>
+<form method="post" class="acts"><input type="hidden" name="id" value="{{e.user_id}}">{% if e.verified %}<button class="btn sm ghost" name="act" value="unverify">ביטול אימות</button>{% else %}<button class="btn sm" name="act" value="verify">אימות</button>{% endif %}<select name="v" aria-label="סטטוס אימות" style="width:auto">{% for x in V_STATUSES %}<option value="{{x}}" {{ 'selected' if vstatus(e) == x }}>{{ VLABEL[x] }}</option>{% endfor %}</select><button class="btn sm ghost" name="act" value="vstatus">עדכון אימות</button>
+<select name="plan" aria-label="תוכנית" style="width:auto">{% for x in PLANS %}<option value="{{x}}" {{ 'selected' if (e.subscription_plan or 'free') == x }}>{{ PLAN_LABEL[x] }}</option>{% endfor %}</select><button class="btn sm ghost" name="act" value="plan">עדכון תוכנית</button>
+{% if emp_kind(e) == 'business' %}<select name="size" aria-label="גודל העסק" style="width:auto">{% for x in ('small', 'enterprise') %}<option value="{{x}}" {{ 'selected' if emp_size(e) == x }}>{{ SIZE_LABEL[x] }}</option>{% endfor %}</select><button class="btn sm ghost" name="act" value="size">עדכון סיווג</button>{% endif %}
+{% if e.flagged %}<button class="btn sm ghost" name="act" value="unflag">סימון כתקין</button>{% else %}<button class="btn sm ghost" name="act" value="flag">סימון לבדיקה</button>{% endif %}
+<button class="btn sm ghost" name="act" value="recheck_emp">בדיקת Claude</button>{% if e.paid %}<button class="btn sm ghost" name="act" value="mark_unpaid">סימון כלא שילם</button>{% else %}<button class="btn sm" name="act" value="mark_paid">כניסה חינם</button>{% endif %}
 <button class="btn sm danger" name="act" value="delete_emp" onclick="return confirm('למחוק את העסק ואת כל המשרות שלו?')">מחיקת העסק</button><button class="btn sm danger" name="act" value="ban" onclick="return confirm('לחסום את המשתמש ולמחוק את כל המשרות שלו?')">חסימה</button></form></div>
 {% else %}<div class="card empty">אין עסקים</div>{% endfor %}
 <h2 id="sys">מצב המערכת</h2><div class="card sys">
@@ -3316,7 +3579,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.2 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.3 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -3373,14 +3636,15 @@ T["job"] = """{% extends 'base' %}{% block c %}
 <nav class="mut sm" aria-label="breadcrumb"><a href="/"><u>בית</u></a> › <a href="/jobs"><u>חיפוש משרות</u></a>{% if CITY_URL.get(j.city) %} › <a href="{{ CITY_URL[j.city] }}"><u>{{ j.city|tr }}</u></a>{% endif %}{% if TYPE_URL.get(j.jtype) %} › <a href="{{ TYPE_URL[j.jtype] }}"><u>{{ j.jtype|tr }}</u></a>{% endif %}</nav>
 <div class="jp" style="margin-top:14px"><div>
 <div class="card"><div class="row top"><div class="ava lg" aria-hidden="true"><svg class="i"><use href="#i-{{ TICON.get(j.jtype,'briefcase') }}"/></svg></div><div class="grow"><h1 style="font-size:1.9rem;margin:0">{{j.title}}</h1><div class="mut">{{j.business}} · {{j.city|tr}} · {{j.jtype|tr}}</div></div></div>
-<div style="margin-top:12px">{% if j.verified %}<span class="tag g"><svg class="i"><use href="#i-shield"/></svg> מעסיק מאומת</span>{% elif j.ai_ok %}<span class="tag">נבדק אוטומטית, עדיין ללא אימות צוות</span>{% else %}<span class="tag o">מעסיק שטרם אומת – היזהרו ואל תמסרו מידע אישי</span>{% endif %}
+<div style="margin-top:12px">{% if j.verified %}<span class="tag g"><svg class="i"><use href="#i-shield"/></svg> מעסיק מאומת</span>{% elif j.ai_ok %}<span class="tag">נבדק אוטומטית, עדיין ללא אימות צוות</span>{% else %}<span class="tag o">מעסיק שטרם אומת – היזהרו ואל תמסרו מידע אישי</span>{% endif %}{% if j.account_type == 'private' %}<span class="tag"><svg class="i"><use href="#i-user"/></svg> מעסיק פרטי</span>{% endif %}{% if j.bname %}<span class="tag"><svg class="i"><use href="#i-pin"/></svg> {{ j.bname }}</span>{% endif %}
 <span class="stars">{{ stars(j.avg) }}</span> <span class="mut sm">{{ '%.1f (%d דירוגים)'|format(j.avg,j.cnt) if j.cnt else 'עדיין ללא דירוגים' }}</span></div>
 <h3>בקצרה</h3>
 <div class="facts"><div><small>שכר</small><b>{{ '%g'|format(j.wage) }} ₪ {{ per }}</b></div><div><small>איפה עובדים</small><b>{{j.city|tr}}</b></div><div><small>גיל מינימלי</small><b>{{j.min_age}}</b></div><div><small>שעות</small><b><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></b></div><div><small>ימים</small><b>{{ (j.days|days) or 'לפי תיאום' }}</b></div><div><small>תדירות</small><b>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</b></div><div><small>סוג</small><b>{{j.duration|tr}}</b></div><div><small>ניסיון</small><b>{{'לא נדרש' if j.no_exp else 'נדרש'}}</b></div></div>
 {% if j.min_age == 14 %}<p class="mut sm">בגיל 14 מותר לעבוד רק בחופשות הרשמיות של בית הספר, ובעבודה קלה. <a href="/guides/working-age">מה החוק אומר</a></p>{% endif %}
+{% if j.account_type == 'private' %}<div class="pnote"><b>זו עבודה אצל אדם פרטי, לא בעסק.</b> לפני שהולכים: מספרים להורים לאן הולכים ומתי חוזרים, בפעם הראשונה מגיעים עם מבוגר או נפגשים במקום ציבורי, ולעולם לא משלמים כסף כדי לקבל עבודה. משהו מרגיש לא בסדר? דווחו לנו למטה.</div>{% endif %}
 <h3>מה עושים בעבודה?</h3><p style="white-space:pre-line">{{j.description}}</p>
 <h3>מה מחפשים?</h3><p style="white-space:pre-line">{{j.requirements or 'ללא דרישות מיוחדות'}}</p>
-<h3>על העסק</h3><p><b>{{j.business}}</b><br>{{emp.about or 'לא צוין'}}</p></div>
+<h3>{{ 'על המעסיק' if j.account_type == 'private' else 'על העסק' }}</h3><p><b>{{j.business}}</b><br>{{emp.about or 'לא צוין'}}</p></div>
 {% if ap %}<h2>דירוג</h2><form class="card f" method="post" action="/rate/{{j.id}}"><select name="stars" style="max-width:220px" aria-label="דירוג"><option value="5">★★★★★ מעולה</option><option value="4">★★★★ טוב</option><option value="3">★★★ סביר</option><option value="2">★★ לא טוב</option><option value="1">★ גרוע</option></select>
 <textarea name="comment" placeholder="איך הייתה החוויה? (אופציונלי)" aria-label="איך הייתה החוויה? (אופציונלי)"></textarea><button class="btn sm blue" style="justify-self:start">שליחת דירוג</button></form>{% endif %}
 {% for r in rv %}<div class="card" style="margin-top:10px"><span class="stars">{{stars(r.stars)}}</span> <b>{{r.name}}</b><p class="mut">{{r.comment}}</p></div>{% endfor %}
@@ -3677,6 +3941,44 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+מי מגייס? => Who is hiring?
+עסק => Business
+אדם פרטי => Private individual
+מסעדה, חנות, רשת או חברה => Restaurant, shop, chain or company
+בייביסיטר, דוג ווקר, שיעור פרטי או עזרה בבית => Babysitting, dog walking, tutoring or help at home
+כמה סניפים יש לעסק? => How many branches does the business have?
+תחום העסק => Business category
+בחרו תחום => Choose a category
+מספר עוסק / ח"פ (לא חובה) => Business / company number (optional)
+איך להציג אתכם => How to show your name
+עסק קטן => Small business
+רשת / ארגון גדול => Chain / large organization
+מעסיק פרטי => Private employer
+ממתין לאימות => Pending verification
+לא אומת => Not verified
+האימות נדחה => Verification rejected
+סניפים => Branches
+סניף אחד => One branch
+הוספה => Add
+משרות הסניף => Branch jobs
+כל הסניפים => All branches
+סניפים פעילים => Active branches
+שיעור גיוס => Hiring rate
+הבקשות שלי => My requests
+בקשת עזרה חדשה => New help request
+פרטי החשבון => Account details
+בואו נכיר => Get started
+יצירת החשבון => Create account
+שם הסניף => Branch name
+לא משויך לסניף => Not linked to a branch
+בחרו סניף => Choose a branch
+מסעדה / בית קפה => Restaurant / café
+רשת מזון / מזון מהיר => Food chain / fast food
+קמעונאות / אופנה => Retail / fashion
+סופרמרקט / מכולת => Supermarket / grocery
+חינוך, חוגים וקייטנות => Education, clubs and camps
+אירועים ופנאי => Events and leisure
+שירותים ומשרדים => Services and offices
 צ'אט עם המעסיק => Chat with the employer
 השיחה נשמרת באתר. אל תשלחו תעודת זהות, פרטי בנק או כתובת מגורים. ראיון עבודה עושים במקום העבודה או במקום ציבורי, ובידיעת ההורים. משהו מרגיש לא בסדר? => This chat is saved on the site. Do not send ID numbers, bank details or a home address. Job interviews happen at the workplace or in a public place, with parents in the loop. Something feels wrong?
 עוד אין הודעות. אפשר לשאול על המשמרות, על הראיון או על כל מה שלא כתוב במשרה. => No messages yet. You can ask about shifts, the interview or anything not written in the job.
