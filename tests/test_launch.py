@@ -70,7 +70,7 @@ def test_login_code_email_is_text_with_big_code(mod, monkeypatch):
 
 def test_previous_code_still_works_after_resend(client, make, mod, sent):
     e = make.user(); c = client(ip="10.41.0.2")
-    c.post("/login", {"email": e, "pw": "password1"}); first = re.search(r"\d{6}", sent[-1][1]).group(0)
+    c.post("/login", {"email": e, "pw": "password1", "agree": "1"}); first = re.search(r"\d{6}", sent[-1][1]).group(0)
     uid = mod.q("SELECT id FROM users WHERE email=?", (e,), True)["id"]
     mod.ex("UPDATE otps SET sent=sent-60 WHERE uid=?", (uid,))
     c.post("/resend"); second = re.search(r"\d{6}", sent[-1][1]).group(0)
@@ -83,7 +83,7 @@ def test_login_with_code_from_email(client, make, mod, sent, monkeypatch):
     monkeypatch.setitem(mod._SITE, "url", "https://example.org")
     e = make.user()
     c = client(ip="10.41.0.1")
-    r = c.post("/login", {"email": e, "pw": "password1"})
+    r = c.post("/login", {"email": e, "pw": "password1", "agree": "1"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/verify")
     to, subj, text = sent[-1]
     html = mod.mail_html(subj, text)
@@ -96,7 +96,7 @@ def test_login_with_code_from_email(client, make, mod, sent, monkeypatch):
 def test_double_submit_of_code_logs_in(client, make, mod, sent):
     """מילוי אוטומטי + לחיצה = הטופס נשלח פעמיים. שתי השליחות צריכות להכניס, לא להחזיר למסך ההתחברות."""
     e = make.user(); c = client(ip="10.41.0.3")
-    c.post("/login", {"email": e, "pw": "password1"}); code = re.search(r"\d{6}", sent[-1][1]).group(0)
+    c.post("/login", {"email": e, "pw": "password1", "agree": "1"}); code = re.search(r"\d{6}", sent[-1][1]).group(0)
     with c.c.session_transaction() as s: old = dict(s)
     r1 = c.post("/verify", {"code": code})
     with c.c.session_transaction() as s: s.clear(); s.update(old)       # השליחה השנייה יוצאת עם העוגייה הישנה
@@ -134,11 +134,11 @@ def test_login_without_email_code(client, make, mod, sent, monkeypatch):
     monkeypatch.setattr(mod, "LOGIN_CODE", False); sent.clear()
     e = make.user(); c = client(ip="10.41.0.4")
     assert "נכנסים עם האימייל והסיסמה" in c.get("/login").get_data(as_text=True)
-    r = c.post("/login", {"email": e, "pw": "password1"})
+    r = c.post("/login", {"email": e, "pw": "password1", "agree": "1"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/choose") and not sent
     assert c.get("/choose").status_code == 200
     assert c.post("/login", {"email": e, "pw": "wrong-pass"}).status_code in (302, 400)
     c2 = client(ip="10.41.0.5")
-    r = c2.post("/register", {"name": "רוני", "email": "new9@t.test", "pw": "password1", "role": "teen"})
+    r = c2.post("/register", {"name": "רוני", "email": "new9@t.test", "pw": "password1", "role": "teen", "agree": "1"})
     assert r.status_code == 302 and r.headers["Location"] == "/switch/teen" and not sent
     assert client(ip="10.41.0.6").post("/login", {"email": e, "pw": "wrong-pass"}).status_code == 400

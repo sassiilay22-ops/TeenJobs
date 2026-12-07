@@ -78,27 +78,27 @@ def test_job_templates_are_legal(mod):
 # ---------- הרשמה, התחברות והגבלת קצב ----------
 def test_register_inline_errors_keep_values(client, make):
     e = make.user(); c = client(ip="10.1.0.1")
-    r = c.post("/register", {"name": "נועה", "email": e, "pw": "password1", "role": "teen"}); b = r.get_data(as_text=True)
+    r = c.post("/register", {"name": "נועה", "email": e, "pw": "password1", "role": "teen", "agree": "1"}); b = r.get_data(as_text=True)
     assert r.status_code == 400 and "האימייל כבר רשום" in b and f'value="{e}"' in b
-    r = c.post("/register", {"name": "נועה", "email": "new@t.test", "pw": "123", "role": "teen"})
+    r = c.post("/register", {"name": "נועה", "email": "new@t.test", "pw": "123", "role": "teen", "agree": "1"})
     assert r.status_code == 400 and "לפחות 8 תווים" in r.get_data(as_text=True)
 
 def test_register_then_verify(client, mod, sent):
-    c = client(ip="10.1.0.2"); r = c.post("/register", {"name": "מאיה", "email": "maya@t.test", "pw": "password1", "role": "teen"})
+    c = client(ip="10.1.0.2"); r = c.post("/register", {"name": "מאיה", "email": "maya@t.test", "pw": "password1", "role": "teen", "agree": "1"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/verify")
     assert any(to == "maya@t.test" for to, *_ in sent)
 
 def test_register_rate_limit_per_ip(client):
     c = client(ip="10.2.0.1")
-    for i in range(5): assert c.post("/register", {"name": "רון", "email": f"r{i}@lim.test", "pw": "password1"}).status_code == 302
-    r = c.post("/register", {"name": "רון", "email": "r9@lim.test", "pw": "password1"})
+    for i in range(5): assert c.post("/register", {"name": "רון", "email": f"r{i}@lim.test", "pw": "password1", "agree": "1"}).status_code == 302
+    r = c.post("/register", {"name": "רון", "email": "r9@lim.test", "pw": "password1", "agree": "1"})
     assert r.status_code == 400 and "יותר מדי חשבונות" in r.get_data(as_text=True)
-    assert client(ip="10.2.0.2").post("/register", {"name": "רון", "email": "other@lim.test", "pw": "password1"}).status_code == 302
+    assert client(ip="10.2.0.2").post("/register", {"name": "רון", "email": "other@lim.test", "pw": "password1", "agree": "1"}).status_code == 302
 
 def test_login_lockout_is_stored_in_db(client, make, mod):
     e = make.user(); c = client(ip="10.3.0.1")
     for _ in range(5): assert c.post("/login", {"email": e, "pw": "wrong-pass"}).status_code == 400
-    assert c.post("/login", {"email": e, "pw": "password1"}).status_code == 429      # נעול גם עם הסיסמה הנכונה
+    assert c.post("/login", {"email": e, "pw": "password1", "agree": "1"}).status_code == 429      # נעול גם עם הסיסמה הנכונה
     assert mod.q("SELECT COUNT(*) c FROM hits", (), True)["c"] > 0
     assert e not in str([dict(r) for r in mod.q("SELECT k FROM hits")])                # המפתח מגובב, לא אימייל גלוי
 
