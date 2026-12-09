@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS alert_log(job_id INTEGER PRIMARY KEY, sent INTEGER, c
 CREATE TABLE IF NOT EXISTS hits(k TEXT, t REAL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, app_id INTEGER, sender_id INTEGER, body TEXT, t REAL, seen INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS drafts(token TEXT PRIMARY KEY, data TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY, employer_id INTEGER NOT NULL, name TEXT NOT NULL, city TEXT, address TEXT, phone TEXT,
   active INTEGER DEFAULT 1, created TEXT DEFAULT CURRENT_TIMESTAMP);
 """
@@ -664,6 +665,13 @@ def make_qr(u):
     b = io.BytesIO(); img.save(b); t = b.getvalue().decode()
     return t[t.index("<svg"):]
 
+@app.route("/biz")
+def biz_page():
+    """דף קצר להראות למנהל סניף בטלפון או לשלוח בוואטסאפ: מה זה, למה כדאי, וכפתור אחד."""
+    url = site() + "/biz"
+    wa = "https://wa.me/?text=" + urllib.parse.quote(f"עובדים צעירים לסניף שלך, בפרסום של דקה: {url}")
+    return render_template("biz", free=not pay_required(), wa=wa, url=url, title="עובדים צעירים לעסק שלך")
+
 @app.route("/qr")
 def qr_page():
     u = (request.args.get("u") or PUBLIC_URL).strip()[:300]
@@ -861,7 +869,7 @@ def robots():
 def sitemap():
     """מפת אתר לגוגל: דפים קבועים, דפי עיר ותחום שיש בהם משרות, וכל משרה פעילה."""
     live = "FROM jobs WHERE active=1 AND approved=1"
-    urls = [("/", ""), ("/jobs", ""), ("/map", ""), ("/employers", ""), ("/faq", ""), ("/guides", "")] + [("/guides/" + s, "2026-11-28") for s in GUIDES]
+    urls = [("/", ""), ("/jobs", ""), ("/map", ""), ("/employers", ""), ("/biz", ""), ("/post", ""), ("/faq", ""), ("/guides", "")] + [("/guides/" + s, "2026-11-28") for s in GUIDES]
     urls += [("/terms", ""), ("/privacy", ""), ("/support", ""), ("/accessibility", "")]
     urls += [(CITY_URL[r["city"]], "") for r in q("SELECT DISTINCT city " + live) if r["city"] in CITY_URL]
     urls += [(TYPE_URL[r["jtype"]], "") for r in q("SELECT DISTINCT jtype " + live) if r["jtype"] in TYPE_URL]
@@ -1843,7 +1851,7 @@ def jobs_tick():
         put_setting("jobtick_last", str(time.time()))
         def go():
             with app.test_request_context(base_url=_SITE["url"] or "http://localhost/"):
-                for fn in (stale_jobs, nudge_apps):
+                for fn in (stale_jobs, nudge_apps, purge_drafts):
                     try: fn()
                     except Exception as err: print("⚠", fn.__name__, err)
         threading.Thread(target=go, daemon=True).start()
@@ -2183,7 +2191,13 @@ def employer():
         flash(f"נשמר. הסיווג שלכם: {SIZE_LABEL[c['business_size']]}. "
               + ("עכשיו אפשר לנהל סניפים ולראות נתונים לכל סניף. " if grew else "") + "הבקשה לאימות הועברה לצוות.")
         return redirect("/employer")
-    kind = emp_kind(emp) if emp else (request.args.get("as") if request.args.get("as") in ACCOUNT_TYPES else "business")
+    drf = get_draft()
+    if drf and emp: return redirect("/employer/job/0")
+    if drf and not session.pop("draft_note", None):
+        session["draft_note"] = 1
+        flash("המשרה שלכם שמורה. עוד צעד אחד: כמה פרטים על העסק, ומיד אחר כך המשרה מחכה לפרסום.")
+    kind = emp_kind(emp) if emp else (request.args.get("as") if request.args.get("as") in ACCOUNT_TYPES else
+                                      "private" if drf and drf.get("jtype") in PRIVATE_TYPES and drf.get("jtype") != OTHER else "business")
     size = emp_size(emp)
     js = q("""SELECT j.*, br.name bname, (SELECT COUNT(*) FROM apps WHERE job_id=j.id) napps,
               (SELECT COUNT(*) FROM apps WHERE job_id=j.id AND status=?) nnew FROM jobs j
@@ -2266,6 +2280,48 @@ def branch_edit(bid):
         else: ex("UPDATE branches SET name=?, city=?, address=?, phone=? WHERE id=? AND employer_id=?", v + (bid, uid)); flash("פרטי הסניף נשמרו.")
     return redirect("/employer#branches")
 
+def get_draft():
+    """המשרה שהמעסיק מילא לפני שנרשם (אם יש). נשמרת בשרת, ובעוגייה רק מזהה אקראי."""
+    t = session.get("draft")
+    r = t and q("SELECT data FROM drafts WHERE token=?", (t,), True)
+    if not r: session.pop("draft", None); return None
+    try: return json.loads(r["data"])
+    except Exception: return None
+
+def drop_draft():
+    t = session.pop("draft", None)
+    if t: ex("DELETE FROM drafts WHERE token=?", (t,))
+
+def purge_drafts(now=None):
+    """טיוטות שאף אחד לא השלים תוך 7 ימים נמחקות."""
+    now = int(now or time.time())
+    for r in q("SELECT token, created FROM drafts"):
+        if now - _epoch(r["created"]) > 7 * DAY: ex("DELETE FROM drafts WHERE token=?", (r["token"],))
+
+@app.route("/post", methods=["GET", "POST"])
+def post_job():
+    """פרסום משרה בלי הרשמה מראש: ממלאים קודם, נרשמים בסוף. המשרה מחכה מוכנה בטופס, ועוברת את כל הבדיקות הרגילות."""
+    uid = session.get("uid")
+    if uid and session.get("mode") == "employer" and q("SELECT 1 FROM employers WHERE user_id=?", (uid,), True):
+        return redirect("/employer/job/0")
+    ctx = dict(jtypes=[t for t in TYPES if t != OTHER] + [OTHER], kind="", branches=[], need_branch=False,
+               tpl_keys=list(dict.fromkeys(list(BIZ_TPL) + list(PRIVATE_TPL))), guest=True, jid=0)
+    if request.method == "POST":
+        f = request.form; err = validate_job(f)
+        if hits_count("post:" + ip(), 3600) >= 10: err = ["שמרתם הרבה משרות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."]
+        if err:
+            for e in err: flash(" " + e)
+            return render_template("jobform", j=f, sel_days=f.getlist("day"), title="פרסום משרה", **ctx), 400
+        hit("post:" + ip())
+        data = {k: (v if k == "day" else v[0]) for k, v in f.to_dict(flat=False).items() if k != "_t"}
+        drop_draft(); tok = secrets.token_urlsafe(18)
+        ex("INSERT INTO drafts(token, data) VALUES(?,?)", (tok, json.dumps(data, ensure_ascii=False)[:20000]))
+        session["draft"] = tok; session["next"] = "/switch/employer"
+        if uid: return redirect("/switch/employer")
+        flash("המשרה נשמרה! נשאר רק ליצור חשבון (חצי דקה), והיא תחכה לכם מוכנה.")
+        return redirect("/register?role=employer")
+    return render_template("jobform", j={}, sel_days=[], title="פרסום משרה", **ctx)
+
 @app.route("/employer/job/<int:jid>", methods=["GET", "POST"])
 @need("employer")
 def job_form(jid):
@@ -2304,12 +2360,17 @@ def job_form(jid):
         cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,branch_id=?,approved=0"
         if jid: ex(f"UPDATE jobs SET {cols} WHERE id=?", v + (jid,)); jx = jid
         else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
+        if not jid: drop_draft()
         verdict = _ai_job(jx)
         if verdict == "published": flash("המשרה נבדקה, אושרה ופורסמה באתר!")
         elif verdict != "reject":      # ספק או שה-AI לא זמין – מחכה לאישור ידני, והמנהל מקבל מייל
             mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + job_brief(jx))
             flash("המשרה נשלחה לבדיקה ותפורסם מיד לאחר האישור.")
         return redirect("/employer")
+    d = None if jid else get_draft()
+    if d:
+        flash("המשרה שמילאתם מחכה כאן. בדקו שהכול נכון ולחצו \"שמירה ופרסום\".")
+        return render_template("jobform", j=d, jid=0, sel_days=d.get("day") or [], **ctx)
     return render_template("jobform", j=j or {}, jid=jid, sel_days=(j["days"] or "").replace(" ", "").split(",") if j else [], **ctx)
 
 @app.route("/employer/job/<int:jid>/toggle", methods=["POST"])
@@ -2767,6 +2828,10 @@ details.edit>summary h2::after{content:"✎";font-size:1rem;width:36px;height:36
 .perks{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:8px}.perks li{display:flex;gap:8px;align-items:center;font-weight:700;background:#fff;border:2px solid var(--on);border-radius:10px;padding:8px 12px}
 .ppfake{display:grid;gap:10px;margin:16px 0}.ppfake span{display:grid;place-items:center;height:48px;border-radius:6px;font-weight:800}.ppy{background:#ffc439;color:#003087;font-style:italic;font-size:1.2rem}.ppc{background:#2c2e2f;color:#fff}
 .sys{display:grid;gap:10px}.sys .tag{min-width:26px;justify-content:center}
+.bizp{max-width:620px;margin:10px auto 40px}.bizp h1{font-size:clamp(2rem,6vw,3rem);margin:10px 0 8px}.bizp .lead{font-size:1.15rem;margin:0 0 18px}
+.bzl{list-style:none;padding:0;margin:0 0 18px;display:grid;gap:12px}.bzl li{display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:16px;background:var(--sf);border:1px solid var(--line)}
+.bzl .i{flex:none;width:26px;height:26px;color:var(--v)}.bzl b{display:block;margin-bottom:2px}.bzp{margin:0 0 16px}.bzc{display:flex;gap:10px;flex-wrap:wrap}.bzc .btn.lg{flex:1 1 220px;justify-content:center}.bzs{margin-top:16px}
+.gst{margin:0 0 14px;font-weight:600}.gst .i{color:var(--v);vertical-align:-3px;margin-inline-end:4px}
 .agree{display:flex;gap:10px;align-items:center;font-weight:700;margin:16px 0;cursor:pointer}.agree input{width:20px;height:20px}#ppb{min-height:120px}
 .pmsg{margin:10px 0 0;font-weight:800}.pmsg.on{background:#ffe9a8;color:#5c4100;border:2px solid var(--on);border-radius:10px;padding:10px 12px}
 .paybar{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:20px;padding:18px 22px;background:#ffe9a8;color:var(--on);border:var(--bw) solid var(--line);border-radius:18px;box-shadow:var(--sh)}.paybar s{opacity:.6}
@@ -3607,7 +3672,20 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 {% for gname, gjobs in groups %}{% if gname %}<h3 class="grp">{{ gname }} <span class="mut sm">· {{ gjobs|length }} משרות</span></h3>{% endif %}{% for j in gjobs %}{{ jrow(j) }}{% endfor %}{% endfor %}
 {% if not js %}<div class="card empty">{{ 'עוד לא ביקשתם עזרה. בוחרים למעלה במה צריך עזרה.' if priv else 'עוד לא פרסמתם משרות' }}</div>{% elif not groups %}<div class="card empty">אין משרות בסניף הזה.</div>{% endif %}{% endif %}{% endblock %}"""
 
+T["biz"] = """{% extends 'base' %}{% block c %}<div class="bizp">
+<span class="xkick"><b>למנהלי סניפים ועסקים</b></span>
+<h1>צריכים עובדים צעירים?</h1>
+<p class="lead">מפרסמים משרה בדקה, ובני נוער מהאזור מגישים מועמדות. הכול באתר אחד, בלי מתווכים.</p>
+<ul class="bzl"><li><svg class="i"><use href="#i-bolt"/></svg><span><b>פרסום בדקה</b> ממלאים את המשרה ונרשמים רק בסוף. יש תבניות מוכנות למלצרות, קופה, שליחויות ועוד.</span></li>
+<li><svg class="i"><use href="#i-shield"/></svg><span><b>בלי להסתבך עם החוק</b> כל משרה נבדקת מול חוק עבודת הנוער: גיל, שעות ושכר מינימום.</span></li>
+<li><svg class="i"><use href="#i-briefcase"/></svg><span><b>מועמדים ישר אליכם</b> מקבלים מייל על כל מועמדות, ומדברים עם המועמדים בצ'אט באתר.</span></li></ul>
+<p class="bzp">{% if free %}<b>כרגע הפרסום בחינם.</b>{% else %}תשלום חד-פעמי, בלי מנוי. המחיר מוצג לפני התשלום.{% endif %} רשת? כל סניף מנהל את המשרות שלו בחשבון אחד.</p>
+<div class="bzc"><a class="btn lg neon" href="/post">פרסום משרה עכשיו</a><a class="btn white" href="/login?next=/switch/employer">כבר יש לי חשבון</a></div>
+<p class="mut sm bzs">לשתף עם מנהל אחר: <a href="{{wa}}" target="_blank" rel="noopener"><u>שליחה בוואטסאפ</u></a> · <a href="/qr?u={{ url|urlencode }}"><u>קוד QR להדפסה</u></a> · שאלות? <a href="/support"><u>כתבו לנו</u></a></p>
+</div>{% endblock %}"""
+
 T["jobform"] = """{% extends 'base' %}{% block c %}<h1>{{ 'עריכת משרה' if jid else 'פרסום משרה חדשה' }}</h1>
+{% if guest %}<p class="gst"><svg class="i"><use href="#i-bolt"/></svg> ממלאים את המשרה עכשיו, ונרשמים רק בסוף. כבר יש לכם חשבון? <a href="/login?next=/switch/employer"><u>התחברות</u></a></p>{% endif %}
 {% if not jid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> מתחילים מהר:</b>{% for k in tpl_keys %}{% set x = JOB_TPL[k] %}<button type="button" class="qc" data-tpl="{{k}}">{{ x.label|tr }}</button>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 <div class="flash"> לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</div>
 {% if kind == 'private' %}<div class="pnote"><b>משרה של אדם פרטי.</b> אל תבקשו מבני הנוער מספר זהות, תמונות או כסף. את הכתובת רואים רק משתמשים מחוברים, ומספיק לכתוב את שם הרחוב.</div>{% endif %}
@@ -3630,7 +3708,7 @@ T["jobform"] = """{% extends 'base' %}{% block c %}<h1>{{ 'עריכת משרה' 
 <label><input type="checkbox" name="weekend" {{'checked' if j.weekend}}> סופי שבוע / חופשות</label>
 <div><label>תיאור המשרה</label><textarea name="description" required>{{j.description}}</textarea></div>
 <div><label>דרישות</label><textarea name="requirements">{{j.requirements}}</textarea></div>
-<small class="mut" id="ah"></small><button class="btn" style="justify-self:start">שמירה ופרסום</button></form>
+<small class="mut" id="ah"></small><button class="btn" style="justify-self:start">{{ 'המשך: יצירת חשבון ←' if guest else 'שמירה ופרסום' }}</button></form>
 <script>(()=>{const M={{ TMA|tojson }},t=document.querySelector('[name=jtype]'),a=document.querySelector('[name=min_age]');
 function f(){const m=M[t.value]||14;a.min=m;if(+a.value<m)a.value=m;document.getElementById('ah').textContent='גיל מינימלי לסוג עבודה זה: '+m}t.onchange=f;f();
 const ph=document.getElementById('ph'),phh=document.getElementById('phh'),PH0=phh.textContent;
@@ -3827,7 +3905,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.6 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.7 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4035,7 +4113,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <section class="xs disc" id="rec"><div class="xs-h"><span class="xkick"><b>עכשיו באתר</b> משרות פתוחות</span><h2 class="rvw">משרות שכדאי לראות</h2></div>
 {% if alljobs %}<div class="fly">{% for j in alljobs[:6] %}<div class="fly-c tilt" data-i="{{ loop.index0 }}">{% include 'card' %}</div>{% endfor %}</div><div class="xc"><a class="btn white mag" href="/jobs">לכל המשרות</a></div>
 {% else %}<div class="xempty">{{ art('empty', 'art nart') }}<b>המשרות הראשונות בדרך</b><p>כל משרה עוברת בדיקה לפני שהיא עולה לאתר. מעסיקים: פרסמו את המשרה הראשונה. בני נוער: הירשמו עכשיו, ותהיו מוכנים להגיש מועמדות.</p>
-<div class="jcta"><a class="btn neon" href="{{ '/switch/employer' if me else '/register?role=employer' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}</section>
+<div class="jcta"><a class="btn neon" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}</section>
 
 <section class="hcat" id="cats"><div class="hcat-st"><div class="xs-h"><span class="xkick"><b>{{ TYPES|length - 1 }} תחומים</b> לכל אחד יש משהו</span><h2 class="rvw">מה מעניין אותך?</h2></div>
 <div class="hcat-tr" id="hcat">{% for t in TYPES %}{% if t != OTHER %}<a class="hc tilt c{{ loop.index % 5 }}" href="{{ TYPE_URL[t] }}"><span class="hc-ic"><svg class="i"><use href="#i-{{ TICON.get(t,'briefcase') }}"/></svg></span><b>{{t|tr}}</b><small>{% if cats.get(t) == 1 %}משרה פתוחה אחת{% elif cats.get(t) %}{{cats[t]}} משרות פתוחות{% else %}לכל המשרות בתחום{% endif %}</small><span class="hc-go"><svg class="i"><use href="#i-chev"/></svg></span></a>{% endif %}{% endfor %}</div></div></section>
@@ -4071,14 +4149,14 @@ T["home"] = """{% extends 'base' %}{% block c %}
 {% if pay_on %}<li><b>2</b><span><strong>תשלום חד-פעמי</strong><small>{% for t in TIERS %}{{ TIER_LABEL[t] }}: {{ 'חינם' if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if not loop.last }}{% endfor %}. ב-PayPal או בכרטיס אשראי, בלי מנוי.</small></span></li>{% endif %}
 <li><b>{{ 3 if pay_on else 2 }}</b><span><strong>פרטי המשרה</strong><small>שכר, שעות, גיל מינימלי ותיאור קצר.</small></span></li>
 <li><b>{{ 4 if pay_on else 3 }}</b><span><strong>בדיקה ופרסום</strong><small>המשרה עולה אחרי בדיקה, ומקבלים מייל על כל מועמדות.</small></span></li></ol>
-<div class="jcta"><a class="btn neon mag" href="{{ '/switch/employer' if me else '/register?role=employer' }}">פרסום משרה ראשונה</a><a class="btn white" href="/employers">איך זה עובד למעסיקים</a></div></article>
+<div class="jcta"><a class="btn neon mag" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="btn white" href="/employers">איך זה עובד למעסיקים</a></div></article>
 </div></section>
 
 <section class="fin spot"><div class="fin-p" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 <span class="xkick"><b>מוכנים?</b> זה לוקח דקה</span>
 <h2 class="rvw">העבודה הראשונה שלך כבר מחכה.</h2>
 <p>הרשמה בחינם, בלי טלפון ובלי כתובת. מגישים מועמדות עוד היום.</p>
-<div class="fin-cta"><a class="btn lg fin-b mag" href="{{ '/switch/teen' if me else '/register?role=teen' }}"><span>מתחילים עכשיו</span></a><a class="btn lg white mag" href="{{ '/switch/employer' if me else '/register?role=employer' }}">אני מעסיק/ה</a></div></section>
+<div class="fin-cta"><a class="btn lg fin-b mag" href="{{ '/switch/teen' if me else '/register?role=teen' }}"><span>מתחילים עכשיו</span></a><a class="btn lg white mag" href="{{ '/switch/employer' if me else '/post' }}">אני מעסיק/ה</a></div></section>
 
 <section class="rv" id="faq"><h2>שאלות שכדאי לשאול</h2><div class="faqh">
 <details class="q"><summary>מאיזה גיל אפשר לעבוד?</summary><p>בחופשות הרשמיות של בית הספר מותר לעבוד מגיל 14, בעבודה קלה בלבד. בשנת הלימודים מותר מגיל 15, בתנאים שהחוק קובע. מתחת לגיל 18 חלות מגבלות על שעות, עבודת לילה וסוגי עבודה, והאחריות לעמוד בהן היא על המעסיק. באתר לא ניתן לפרסם משרות שלא מתאימות לגיל. <a href="/guides/working-age">למדריך המלא</a></p></details>
@@ -5174,6 +5252,30 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 כדי להירשם צריך לאשר את תנאי השימוש ומדיניות הפרטיות. => To sign up, please accept the terms of use and the privacy policy.
 הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק. => This link is invalid or expired. You can manage your jobs in your business area.
 המשרה הזו כבר לא קיימת. => This job no longer exists.
+שמרתם הרבה משרות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר. => You saved many jobs from this connection in the last hour. Please try again later.
+המשרה נשמרה! נשאר רק ליצור חשבון (חצי דקה), והיא תחכה לכם מוכנה. => Your job is saved! Just create an account (30 seconds) and it will be waiting for you.
+המשרה שלכם שמורה. עוד צעד אחד: כמה פרטים על העסק, ומיד אחר כך המשרה מחכה לפרסום. => Your job is saved. One more step: a few details about your business, and then the job is ready to publish.
+ממלאים את המשרה עכשיו, ונרשמים רק בסוף. כבר יש לכם חשבון? => Fill in the job now and sign up only at the end. Already have an account?
+המשך: יצירת חשבון ← => Next: create an account
+עובדים צעירים לעסק שלך => Young workers for your business
+למנהלי סניפים ועסקים => For branch managers and businesses
+צריכים עובדים צעירים? => Need young workers?
+מפרסמים משרה בדקה, ובני נוער מהאזור מגישים מועמדות. הכול באתר אחד, בלי מתווכים. => Post a job in a minute, and teens from your area apply. All in one site, no middlemen.
+פרסום בדקה => Post in a minute
+ממלאים את המשרה ונרשמים רק בסוף. יש תבניות מוכנות למלצרות, קופה, שליחויות ועוד. => Fill in the job and sign up only at the end. Ready templates for waiting tables, cashier, delivery and more.
+בלי להסתבך עם החוק => Stay on the right side of the law
+כל משרה נבדקת מול חוק עבודת הנוער: גיל, שעות ושכר מינימום. => Every job is checked against youth labor law: age, hours and minimum wage.
+מועמדים ישר אליכם => Applicants come straight to you
+מקבלים מייל על כל מועמדות, ומדברים עם המועמדים בצ'אט באתר. => You get an email for every application and chat with applicants on the site.
+כרגע הפרסום בחינם. => Posting is currently free.
+תשלום חד-פעמי, בלי מנוי. המחיר מוצג לפני התשלום. => One-time payment, no subscription. The price is shown before you pay.
+רשת? כל סניף מנהל את המשרות שלו בחשבון אחד. => A chain? Each branch manages its own jobs in one account.
+פרסום משרה עכשיו => Post a job now
+כבר יש לי חשבון => I already have an account
+לשתף עם מנהל אחר: => Share with another manager:
+שליחה בוואטסאפ => Send on WhatsApp
+קוד QR להדפסה => Printable QR code
+כתבו לנו => Write to us
 ול => and the
 מתחת לגיל 18: ההורים שלי יודעים שאני משתמש/ת באתר. => Under 18: my parents know I use this site.
 יש לך תשלום קודם שעדיין בבדיקה מול PayPal. אל תשלמו שוב. נעדכן במייל ברגע שיאושר. => A previous payment is still being checked with PayPal. Do not pay again. We will email you once it is confirmed.
