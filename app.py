@@ -181,6 +181,7 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("jobs", "branch_id INTEGER"),
             ("employers", "paid_tier TEXT"),
             ("users", "terms_at TEXT"),
+            ("users", "google_sub TEXT"),        # המזהה הקבוע של חשבון Google שמחובר למשתמש (אם התחבר עם Google)
             ("jobs", "renewed BIGINT"),          # מתי המשרה עלתה לאוויר או שהמעסיק אישר שהיא עדיין רלוונטית (שניות)
             ("jobs", "stale_sent BIGINT"),       # מתי נשלח למעסיק "המשרה עדיין רלוונטית?"
             ("apps", "nudge INTEGER")]           # תזכורות: 0 = עוד לא נשלחה, 1 = תזכורת למעסיק נשלחה, 2 = גם הנער/ה עודכנ/ה           # מתי המשתמש אישר את תנאי השימוש ומדיניות הפרטיות       # הסוג שעליו שולם. ריק אצל מי ששילם = פטור מכל סוג (ותיק / כניסה חינם)
@@ -542,7 +543,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -1167,6 +1168,16 @@ def jobs_type(slug):
                     L(f"עבודות {name} לגילאי 14–21 בכל הארץ, עם שכר, שעות וגיל מינימלי לכל משרה. כל משרה נבדקת לפני פרסום.",
                       f"{n} jobs for ages 14–21 across Israel, with pay, hours and minimum age for every job. Every job is reviewed before it is published."))
 
+# המחוז של כל עיר (לפי הלמ"ס), בשביל addressRegion בסימון למשרות של Google
+_REG = {"מחוז תל אביב": "תל אביב-יפו|רמת גן|בני ברק|גבעתיים|הרצליה|רמת השרון|חולון|בת ים|אור יהודה|קריית אונו",
+        "מחוז המרכז": "ראשון לציון|פתח תקווה|נתניה|רעננה|כפר סבא|מודיעין|אבן יהודה|באר יעקב|גבעת שמואל|גדרה|גני תקווה|הוד השרון|טייבה|טירה|יבנה|יהוד-מונוסון|כפר יונה|כפר קאסם|לוד|נס ציונה|קדימה-צורן|קלנסווה|ראש העין|רחובות|רמלה|שוהם|תל מונד|אלעד",
+        "מחוז חיפה": "חיפה|אום אל-פחם|אור עקיבא|באקה אל-גרבייה|זכרון יעקב|חדרה|טירת כרמל|נשר|פרדס חנה-כרכור|קיסריה|קריית אתא|קריית ביאליק|קריית ים|קריית מוצקין",
+        "מחוז הצפון": "בית שאן|טבריה|טמרה|יקנעם|כרמיאל|מגדל העמק|מעלות-תרשיחא|נהריה|נוף הגליל|נצרת|סח'נין|עכו|עפולה|צפת|קצרין|קריית שמונה|שלומי|שפרעם",
+        "מחוז הדרום": "אופקים|אילת|אשדוד|אשקלון|באר שבע|דימונה|ירוחם|להבים|מיתר|מצפה רמון|נתיבות|עומר|ערד|קריית גת|קריית מלאכי|רהט|שדרות",
+        "מחוז ירושלים": "ירושלים|בית שמש",
+        "יהודה ושומרון": "אריאל|ביתר עילית|מודיעין עילית|מעלה אדומים"}
+CITY_REGION = {c: r for r, names in _REG.items() for c in names.split("|")}
+
 def job_ld(j):
     """סימון JobPosting ש-Google for Jobs קורא, כדי שהמשרה תופיע בתיבת המשרות של גוגל."""
     if j["city"] not in CITY_URL: return None      # בלי עיר אמיתית הסימון לא תקין
@@ -1177,8 +1188,14 @@ def job_ld(j):
     d = {"@context": "https://schema.org", "@type": "JobPosting", "title": j["title"], "description": html, "url": url,
          "datePosted": str(j["created"])[:10], "employmentType": "TEMPORARY" if j["duration"] == "חד-פעמית" else "PART_TIME",
          "hiringOrganization": {"@type": "Organization", "name": j["business"]},
-         "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressLocality": j["city"], "addressCountry": "IL"}},
+         "jobLocation": {"@type": "Place", "address": dict({"@type": "PostalAddress", "addressLocality": j["city"], "addressCountry": "IL"},
+                                                           **({"addressRegion": CITY_REGION[j["city"]]} if j["city"] in CITY_REGION else {}))},
          "identifier": {"@type": "PropertyValue", "name": BRAND, "value": str(j["id"])}, "directApply": True}
+    # עד מתי המשרה בתוקף: 30 יום מהעלייה / מהאישור האחרון של המעסיק, ועוד 7 ימי חסד (אחר כך היא יורדת לבד)
+    try: start = j["renewed"]
+    except (KeyError, IndexError): start = None
+    start = start or _epoch(j["created"])
+    d["validThrough"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start + (STALE_DAYS + STALE_GRACE) * DAY))
     unit = {"hour": "HOUR", "month": "MONTH"}.get(j["wage_period"] or "hour")
     if unit: d["baseSalary"] = {"@type": "MonetaryAmount", "currency": "ILS",
                                 "value": {"@type": "QuantitativeValue", "value": j["wage"], "unitText": unit}}
@@ -1351,6 +1368,74 @@ def login():
             failed(k); return render_template("auth", reg=False, err="אימייל או סיסמה שגויים.", field="pw", v_email=email[:120]), 400
     return render_template("auth", reg=False, v_email=request.args.get("email", "")[:120])
 
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+G_ON = bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)      # הכפתור מופיע רק כשהמפתחות הוגדרו ב-Render
+
+def _g_redirect(): return site() + "/auth/google/callback"
+
+@app.route("/auth/google")
+def google_start():
+    """שולח ל-Google לבחירת חשבון. מבקשים רק שם ואימייל."""
+    if not G_ON: flash("ההתחברות עם Google לא פעילה כרגע."); return redirect("/login")
+    role = request.args.get("role")
+    if role in ("teen", "employer"): session["next"] = "/switch/" + role
+    session["g_state"] = secrets.token_urlsafe(24); session["g_nonce"] = secrets.token_urlsafe(24)
+    return redirect("https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
+        "client_id": GOOGLE_CLIENT_ID, "redirect_uri": _g_redirect(), "response_type": "code", "scope": "openid email profile",
+        "state": session["g_state"], "nonce": session["g_nonce"], "prompt": "select_account"}))
+
+def _g_identity(code):
+    """מחליף את הקוד מ-Google בפרטי המשתמש. הבקשה יוצאת מהשרת ישר ל-Google (HTTPS, עם הסוד), ולכן אפשר לסמוך על התשובה."""
+    body = urllib.parse.urlencode({"code": code, "client_id": GOOGLE_CLIENT_ID, "client_secret": GOOGLE_CLIENT_SECRET,
+                                   "redirect_uri": _g_redirect(), "grant_type": "authorization_code"}).encode()
+    req = urllib.request.Request("https://oauth2.googleapis.com/token", data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    tok = json.loads(urllib.request.urlopen(req, timeout=15).read().decode())
+    part = tok["id_token"].split(".")[1]; part += "=" * (-len(part) % 4)
+    return json.loads(base64.urlsafe_b64decode(part).decode())
+
+@app.route("/auth/google/callback")
+def google_cb():
+    state, nonce = session.pop("g_state", None), session.pop("g_nonce", None)
+    if not G_ON or not state or request.args.get("state") != state:
+        flash("ההתחברות עם Google לא הושלמה. נסו שוב."); return redirect("/login")
+    if request.args.get("error") or not request.args.get("code"): return redirect("/login")
+    try: c = _g_identity(request.args["code"])
+    except Exception as err:
+        print("⚠ התחברות Google נכשלה:", err); flash("לא הצלחנו להתחבר עם Google. נסו שוב, או התחברו עם אימייל וסיסמה."); return redirect("/login")
+    email = (c.get("email") or "").strip().lower(); sub = str(c.get("sub") or "")
+    ok = (c.get("aud") == GOOGLE_CLIENT_ID and c.get("iss") in ("accounts.google.com", "https://accounts.google.com")
+          and float(c.get("exp") or 0) > time.time() and c.get("nonce") == nonce and c.get("email_verified") in (True, "true") and email and sub)
+    if not ok: flash("Google לא אישר את כתובת האימייל. נסו שוב, או התחברו עם אימייל וסיסמה."); return redirect("/login")
+    u = q("SELECT id, banned, google_sub FROM users WHERE google_sub=?", (sub,), True) or q("SELECT id, banned, google_sub FROM users WHERE email=?", (email,), True)
+    if u:
+        if u["banned"]: flash("החשבון הזה נחסם."); return redirect("/")
+        if not u["google_sub"]: ex("UPDATE users SET google_sub=? WHERE id=?", (sub, u["id"]))
+        session["g_at"] = time.time(); return finish_login(u["id"])
+    # משתמש חדש: לפני יצירת החשבון מאשרים את התנאים (ובוחרים שם, אם השם מ-Google לא מתאים)
+    session["g_new"] = {"email": email, "sub": sub, "name": (c.get("given_name") or c.get("name") or "")[:40], "t": time.time()}
+    return redirect("/auth/google/new")
+
+@app.route("/auth/google/new", methods=["GET", "POST"])
+def google_new():
+    g = session.get("g_new")
+    if not g or time.time() - g["t"] > 900: session.pop("g_new", None); flash("נסו להתחבר עם Google שוב."); return redirect("/register")
+    err = field = ""
+    if request.method == "POST":
+        f = request.form; name = f.get("name", "").strip()
+        if hits_count("reg:" + ip(), 3600) >= 5: err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
+        elif not name_ok(name): err, field = "השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).", "name"
+        elif not f.get("agree"): err, field = "כדי להירשם צריך לאשר את תנאי השימוש ומדיניות הפרטיות.", "agree"
+        elif q("SELECT 1 FROM users WHERE email=?", (g["email"],), True): session.pop("g_new", None); return redirect("/auth/google")
+        else:
+            hit("reg:" + ip()); session.pop("g_new", None)
+            uid = ex("INSERT INTO users(email,pw,name,terms_at,google_sub) VALUES(?,?,?,?,?)",
+                     (g["email"], generate_password_hash(secrets.token_hex(24)), name[:40], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), g["sub"]))
+            if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]
+            session["g_at"] = time.time(); return finish_login(uid)
+    role = request.form.get("role") or (session.get("next") or "").replace("/switch/", "")
+    return render_template("gnew", g=g, err=err, field=field, role=role, v_name=request.form.get("name", g["name"]), title="השלמת ההרשמה"), (400 if err else 200)
+
 def finish_login(uid):
     """מכניס את המשתמש ומחזיר לאן להמשיך (משותף לכניסה עם קוד ובלי קוד)."""
     session.pop("pending", None)
@@ -1433,7 +1518,8 @@ def account():
     u = uid and q("SELECT pw FROM users WHERE id=?", (uid,), True)
     if not u: return redirect("/login")
     if request.method == "POST":
-        if not check_password_hash(u["pw"], request.form.get("pw", "")):
+        g_ok = request.form.get("via") == "google" and time.time() - float(session.get("g_at") or 0) < 600
+        if not g_ok and not check_password_hash(u["pw"], request.form.get("pw", "")):
             flash("סיסמה שגויה."); return redirect("/account")
         if q("SELECT 1 FROM payments WHERE user_id=? AND status='COMPLETED'", (uid,), True):
             em = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
@@ -1449,7 +1535,9 @@ def account():
         l = session.get("lang"); session.clear()
         if l: session["lang"] = l
         flash("החשבון וכל המידע שלו נמחקו."); return redirect("/")
-    return render_template("account")
+    gu = q("SELECT google_sub FROM users WHERE id=?", (uid,), True)
+    g_user = bool(gu and gu["google_sub"])
+    return render_template("account", g_user=g_user, g_fresh=g_user and time.time() - float(session.get("g_at") or 0) < 600)
 
 @app.route("/logout", methods=["POST"])
 def logout():
@@ -2832,6 +2920,8 @@ details.edit>summary h2::after{content:"✎";font-size:1rem;width:36px;height:36
 .bzl{list-style:none;padding:0;margin:0 0 18px;display:grid;gap:12px}.bzl li{display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:16px;background:var(--sf);border:1px solid var(--line)}
 .bzl .i{flex:none;width:26px;height:26px;color:var(--v)}.bzl b{display:block;margin-bottom:2px}.bzp{margin:0 0 16px}.bzc{display:flex;gap:10px;flex-wrap:wrap}.bzc .btn.lg{flex:1 1 220px;justify-content:center}.bzs{margin-top:16px}
 .gst{margin:0 0 14px;font-weight:600}.gst .i{color:var(--v);vertical-align:-3px;margin-inline-end:4px}
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:12px 16px;border-radius:14px;background:#fff;color:#1f1f1f;border:1px solid #dadce0;font-weight:700;text-decoration:none;margin:6px 0 4px}.gbtn:hover{background:#f7f8fa}
+.or{display:flex;align-items:center;gap:10px;margin:12px 0;color:var(--mut);font-size:.85rem}.or:before,.or:after{content:"";flex:1;border-top:1px solid var(--soft)}
 .agree{display:flex;gap:10px;align-items:center;font-weight:700;margin:16px 0;cursor:pointer}.agree input{width:20px;height:20px}#ppb{min-height:120px}
 .pmsg{margin:10px 0 0;font-weight:800}.pmsg.on{background:#ffe9a8;color:#5c4100;border:2px solid var(--on);border-radius:10px;padding:10px 12px}
 .paybar{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:20px;padding:18px 22px;background:#ffe9a8;color:var(--on);border:var(--bw) solid var(--line);border-radius:18px;box-shadow:var(--sh)}.paybar s{opacity:.6}
@@ -3562,6 +3652,7 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(255,206,140,.85),transparent 6
 T = {}
 T["auth"] = """{% extends 'base' %}{% block c %}<div class="authw"><div class="card"><h1>{{ 'הרשמה' if reg else 'התחברות' }}</h1>
 <p class="mut sub">{{ 'חשבון אחד לחיפוש עבודה ולפרסום משרות.' if reg else ('אחרי הסיסמה נשלח קוד חד-פעמי לאימייל.' if LOGIN_CODE else 'נכנסים עם האימייל והסיסמה.') }}</p>
+{% if G_ON %}<a class="gbtn" href="/auth/google{{ '?role=' ~ (role or 'teen') if reg else '' }}"><svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg><span>{{ 'הרשמה עם Google' if reg else 'כניסה עם Google' }}</span></a><div class="or"><span>או עם אימייל</span></div>{% endif %}
 {% if err %}<div class="ferr" role="alert"><svg class="i"><use href="#i-flag"/></svg> <span>{{ err|tr }}{% if exists %} <a href="/login?email={{ v_email|urlencode }}"><u>להתחברות</u></a>{% endif %}</span></div>{% endif %}
 <form class="f" method="post">{% if reg %}<fieldset class="roles"><legend>מה אתם מחפשים?</legend>
 <label class="role"><input type="radio" name="role" value="teen"{{ ' checked' if role != 'employer' }}><span><svg class="i"><use href="#i-search"/></svg><b>אני מחפש עבודה</b><small>מציאת משרות, שמירת מועדפים ומעקב אחר מועמדויות.</small></span></label>
@@ -3586,9 +3677,21 @@ T["forgot"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>�
 T["reset"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>סיסמה חדשה</h1>
 <form class="f" method="post"><div><label>סיסמה חדשה (לפחות 8 תווים)</label><input type="password" name="pw" minlength="8" required autofocus></div><button class="btn">שמירת הסיסמה</button></form></div>{% endblock %}"""
 
+T["gnew"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>כמעט סיימנו</h1>
+<p class="mut">נרשמים עם Google בתור <b dir="ltr">{{ g.email }}</b></p>
+{% if err %}<div class="ferr" role="alert"><svg class="i"><use href="#i-flag"/></svg> <span>{{ err|tr }}</span></div>{% endif %}
+<form class="f" method="post"><fieldset class="roles"><legend>מה אתם מחפשים?</legend>
+<label class="role"><input type="radio" name="role" value="teen"{{ ' checked' if role != 'employer' }}><span><svg class="i"><use href="#i-search"/></svg><b>אני מחפש עבודה</b></span></label>
+<label class="role"><input type="radio" name="role" value="employer"{{ ' checked' if role == 'employer' }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>אני מעסיק</b></span></label></fieldset>
+<div><label for="g-n">שם (או כינוי – לא חובה שם מלא)</label><input id="g-n" name="name" value="{{ v_name or '' }}" required minlength="2" maxlength="40"{{ ' autofocus aria-invalid=true' if field == 'name' }}></div>
+<label class="agree sm"><input type="checkbox" name="agree" value="1" required{{ ' aria-invalid=true' if field == 'agree' }}><span>קראתי ואני מסכים/ה ל<a href="/terms" target="_blank"><u>תנאי השימוש</u></a> ול<a href="/privacy" target="_blank"><u>מדיניות הפרטיות</u></a>. מתחת לגיל 18: ההורים שלי יודעים שאני משתמש/ת באתר.</span></label>
+<button class="btn lg">יצירת חשבון</button></form></div>{% endblock %}"""
+
 T["account"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>הגדרות חשבון</h1><p class="mut" dir="ltr">{{me.email}}</p>
 <h3>מחיקת חשבון</h3><p class="mut">המחיקה סופית: הפרופיל, המועמדויות, המשרות שפרסמתם והדירוגים יימחקו ולא ניתן יהיה לשחזר אותם.</p>
-<form class="f" method="post" onsubmit="return confirm(this.dataset.q)" data-q="למחוק את החשבון לצמיתות?"><div><label>סיסמה לאישור</label><input type="password" name="pw" required></div><button class="btn ghost" style="color:#dc2626">מחיקת החשבון לצמיתות</button></form></div>{% endblock %}"""
+{% if g_fresh %}<form class="f" method="post" onsubmit="return confirm(this.dataset.q)" data-q="למחוק את החשבון לצמיתות?"><input type="hidden" name="via" value="google"><p class="mut sm">התחברתם עכשיו עם Google, ולכן אין צורך בסיסמה.</p><button class="btn ghost" style="color:#dc2626">מחיקת החשבון לצמיתות</button></form>
+{% else %}<form class="f" method="post" onsubmit="return confirm(this.dataset.q)" data-q="למחוק את החשבון לצמיתות?"><div><label>סיסמה לאישור</label><input type="password" name="pw" required></div><button class="btn ghost" style="color:#dc2626">מחיקת החשבון לצמיתות</button></form>
+{% if g_user %}<p class="mut sm">נרשמתם עם Google ואין לכם סיסמה? <a href="/forgot"><u>בחרו סיסמה</u></a></p>{% endif %}{% endif %}</div>{% endblock %}"""
 
 T["choose"] = """{% extends 'base' %}{% block c %}<h1 style="text-align:center">איך תרצו להשתמש ב-{{BRAND}}?</h1>
 <p class="mut" style="text-align:center">אפשר להחליף מצב בכל רגע מהתפריט העליון</p>
@@ -3905,7 +4008,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.7 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.8 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4034,7 +4137,7 @@ T["employers"] = """{% extends 'base' %}{% block c %}<section class="hero emph">
 T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 {% if page=='terms' %}<h1>תנאי שימוש</h1><ul><li>הפלטפורמה מחברת בין בני נוער בגילאי 14–21 לבין מעסיקים, ואינה המעסיק.</li><li>קטינים משתמשים בפלטפורמה בידיעת הוריהם ובאחריותם.</li><li>מעסיקים מתחייבים לעמוד בחוק עבודת הנוער, כולל גיל, שעות ושכר.</li><li>משרות נבדקות לפני פרסום, ואנו רשאים להסיר משרה או לחסום משתמש.</li><li>אסור למסור מידע כוזב או לבקש תשלום ממועמדים.</li></ul>
 <h2 id="pay">תשלום על פרסום עסק</h2><ul><li>פרסום עסק באתר כרוך בתשלום חד-פעמי, בסכום שמוצג בדף התשלום לפני החיוב. אין מנוי ואין חיובים חוזרים.</li><li>מדי פעם האתר רשאי להציע פרסום בחינם לכל העסקים, לתקופה שהוא קובע. עסק שכבר שילם לא מקבל החזר בגלל מבצע כזה.</li><li>התשלום מתבצע דרך PayPal, בחשבון PayPal או בכרטיס אשראי. פרטי הכרטיס אינם נשמרים אצלנו.</li><li>התשלום אינו מבטיח אישור: כל עסק ומשרה נבדקים. אם העסק לא אושר לפרסום על ידי הצוות, התשלום יוחזר במלואו.</li><li>ביטול עסקה והחזר כספי בהתאם לחוק הגנת הצרכן. לבקשת ביטול פנו לתמיכה.</li><li>עסק שיוסר בגלל הפרת התנאים (למשל משרה מזויפת או לא חוקית) לא יקבל החזר.</li></ul>
-{% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><p>עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפת מצב כהה או בהיר שנשמרת בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul><h2>שירותים חיצוניים שמקבלים מידע</h2><ul><li>Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li><li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער.</li></ul><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון.</li></ul><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון וכל המידע שלו (פרופיל, מועמדויות, משרות, שמירות, דירוגים והתראות) מיד.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, כל כניסה דורשת קוד חד-פעמי למייל, והחיבור לאתר מוצפן (HTTPS).</li></ul><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul>
+{% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><p>עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפת מצב כהה או בהיר שנשמרת בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul><h2>שירותים חיצוניים שמקבלים מידע</h2><ul><li>Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li><li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google (התחברות): כשנכנסים עם Google, אנחנו מקבלים רק שם, כתובת אימייל ומזהה חשבון. לא מקבלים סיסמה, אנשי קשר או מידע אחר.</li><li>Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער.</li></ul><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון.</li></ul><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון וכל המידע שלו (פרופיל, מועמדויות, משרות, שמירות, דירוגים והתראות) מיד.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, והחיבור לאתר מוצפן (HTTPS).</li></ul><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul>
 {% else %}<h1>תמיכה ויצירת קשר</h1><p>לשאלות, בעיות באתר, נגישות, בקשות בנושא פרטיות או מחיקת מידע: כתבו לנו כאן ונחזור אליכם במייל.{% if SUPPORT %} אפשר גם לכתוב ישירות ל-<a href="mailto:{{SUPPORT}}" dir="ltr"><b>{{SUPPORT}}</b></a>.{% endif %}</p>
 {% if sent %}<div class="card" role="status"><b>✔ הפנייה נשלחה.</b> נחזור אליכם לאימייל שכתבתם.</div>{% else %}
 <form method="post" action="/support" class="card" novalidate>{% if err %}<div class="err" role="alert">{{ err }}</div>{% endif %}
@@ -4365,6 +4468,7 @@ EN = dict(l.split(" => ") for l in """
 Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל. => Render (hosting) and Neon (database): all site data is stored with them, on servers outside Israel.
 Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה. => Brevo: sends emails (sign-in codes, password resets, updates and alerts). It receives the email address and the message content.
 PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal. => PayPal: business payments. Payment happens on PayPal, under PayPal's privacy policy.
+Google (התחברות): כשנכנסים עם Google, אנחנו מקבלים רק שם, כתובת אימייל ומזהה חשבון. לא מקבלים סיסמה, אנשי קשר או מידע אחר. => Google (sign-in): when you sign in with Google, we receive only your name, email address and account ID. We do not receive your password, contacts or any other information.
 Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען. => Google Fonts: the site's font loads from Google's servers, so Google receives your IP address when a page loads.
 data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח. => data.gov.il (Companies Registrar): when a business enters its number, the site checks it in the open government database.
 Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער. => Anthropic (Claude): when automatic checks are on, job content and business details are sent for a safety check. Teens' email or phone are never sent.
@@ -4375,7 +4479,7 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות. => Payment records are kept after account deletion, as tax and bookkeeping law requires.
 אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה. => You can view and correct your details in your personal area, and request a copy or a correction through the support page.
 אבטחה => Security
-הסיסמאות נשמרות מוצפנות, כל כניסה דורשת קוד חד-פעמי למייל, והחיבור לאתר מוצפן (HTTPS). => Passwords are stored hashed, every sign-in needs a one-time code by email, and the connection is encrypted (HTTPS).
+הסיסמאות נשמרות מוצפנות, והחיבור לאתר מוצפן (HTTPS). => Passwords are stored hashed, and the connection is encrypted (HTTPS).
 לכל שאלה או בקשה בנושא פרטיות: דף התמיכה ויצירת קשר. => For any privacy question or request: the support and contact page.
 לכל שאלה או בקשה בנושא פרטיות: => For any privacy question or request:
 דף התמיכה ויצירת קשר => the support and contact page
@@ -5252,6 +5356,19 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 כדי להירשם צריך לאשר את תנאי השימוש ומדיניות הפרטיות. => To sign up, please accept the terms of use and the privacy policy.
 הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק. => This link is invalid or expired. You can manage your jobs in your business area.
 המשרה הזו כבר לא קיימת. => This job no longer exists.
+הרשמה עם Google => Sign up with Google
+כניסה עם Google => Sign in with Google
+או עם אימייל => or with email
+כמעט סיימנו => Almost done
+נרשמים עם Google בתור => Signing up with Google as
+נרשמתם עם Google ואין לכם סיסמה? => Signed up with Google and have no password?
+בחרו סיסמה => Choose a password
+התחברתם עכשיו עם Google, ולכן אין צורך בסיסמה. => You just signed in with Google, so no password is needed.
+ההתחברות עם Google לא פעילה כרגע. => Google sign-in is not available right now.
+ההתחברות עם Google לא הושלמה. נסו שוב. => Google sign-in did not finish. Please try again.
+לא הצלחנו להתחבר עם Google. נסו שוב, או התחברו עם אימייל וסיסמה. => We could not sign you in with Google. Try again, or use email and password.
+Google לא אישר את כתובת האימייל. נסו שוב, או התחברו עם אימייל וסיסמה. => Google did not confirm the email address. Try again, or use email and password.
+נסו להתחבר עם Google שוב. => Please sign in with Google again.
 שמרתם הרבה משרות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר. => You saved many jobs from this connection in the last hour. Please try again later.
 המשרה נשמרה! נשאר רק ליצור חשבון (חצי דקה), והיא תחכה לכם מוכנה. => Your job is saved! Just create an account (30 seconds) and it will be waiting for you.
 המשרה שלכם שמורה. עוד צעד אחד: כמה פרטים על העסק, ומיד אחר כך המשרה מחכה לפרסום. => Your job is saved. One more step: a few details about your business, and then the job is ready to publish.
