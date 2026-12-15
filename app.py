@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # TeenJobs – פלטפורמת עבודה לבני נוער (Flask). גרסת Production: Render + PostgreSQL (Neon) + Resend.
 # הגדרות דרך משתני סביבה – ראו README.md
-import os, sqlite3, time, secrets, io, re, json, math, hashlib, base64, threading, urllib.request, urllib.parse, urllib.error
+import os, sqlite3, time, secrets, io, re, json, math, hashlib, base64, threading, functools, urllib.request, urllib.parse, urllib.error
 from datetime import timedelta, date, datetime
 from decimal import Decimal
 from functools import wraps
@@ -149,6 +149,7 @@ CREATE TABLE IF NOT EXISTS hits(k TEXT, t REAL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, app_id INTEGER, sender_id INTEGER, body TEXT, t REAL, seen INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS drafts(token TEXT PRIMARY KEY, data TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS stats(d TEXT, k TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(d, k));
 CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY, employer_id INTEGER NOT NULL, name TEXT NOT NULL, city TEXT, address TEXT, phone TEXT,
   active INTEGER DEFAULT 1, created TEXT DEFAULT CURRENT_TIMESTAMP);
 """
@@ -181,7 +182,8 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("jobs", "branch_id INTEGER"),
             ("employers", "paid_tier TEXT"),
             ("users", "terms_at TEXT"),
-            ("users", "google_sub TEXT"),        # המזהה הקבוע של חשבון Google שמחובר למשתמש (אם התחבר עם Google)
+            ("users", "google_sub TEXT"),
+            ("users", "parent_email TEXT"),      # 9.9: אימייל של הורה (לא חובה) – מקבל מייל כשמזמינים לראיון או כשמתקבלים        # המזהה הקבוע של חשבון Google שמחובר למשתמש (אם התחבר עם Google)
             ("jobs", "renewed BIGINT"),          # מתי המשרה עלתה לאוויר או שהמעסיק אישר שהיא עדיין רלוונטית (שניות)
             ("jobs", "stale_sent BIGINT"),       # מתי נשלח למעסיק "המשרה עדיין רלוונטית?"
             ("apps", "nudge INTEGER")]           # תזכורות: 0 = עוד לא נשלחה, 1 = תזכורת למעסיק נשלחה, 2 = גם הנער/ה עודכנ/ה           # מתי המשתמש אישר את תנאי השימוש ומדיניות הפרטיות       # הסוג שעליו שולם. ריק אצל מי ששילם = פטור מכל סוג (ותיק / כניסה חינם)
@@ -200,6 +202,11 @@ def init_db():
         cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS approved INTEGER DEFAULT 1"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS phone TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS address TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_verdict TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_ok INTEGER DEFAULT 0"); cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned INTEGER DEFAULT 0"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS paid INTEGER DEFAULT 1"); cur.execute("ALTER TABLE employers ALTER COLUMN paid SET DEFAULT 0")
         for _t, _col in EMP_COLS: cur.execute("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s" % (_t, _col))
         for s in INDEXES + EMP_BACKFILL: cur.execute(s)
+        if "supabase" in DATABASE_URL:
+            # ב-Supabase כל טבלה ב-public חשופה גם דרך ה-API שלהם. נעילת RLS בלי הרשאות חוסמת את הדרך הזו לגמרי;
+            # האתר עצמו מתחבר כבעלים של הטבלאות ולכן לא מושפע.
+            cur.execute("SELECT tablename FROM pg_tables WHERE schemaname='public' AND NOT rowsecurity")
+            for (t,) in cur.fetchall(): cur.execute('ALTER TABLE "%s" ENABLE ROW LEVEL SECURITY' % t.replace('"', ''))
         c.commit(); c.close()
     else:
         c = sqlite3.connect(DB); c.executescript(SCHEMA)
@@ -209,6 +216,61 @@ def init_db():
         for s in INDEXES + EMP_BACKFILL: c.execute(s)
         c.commit(); c.close()
 init_db()
+
+# ---------- מעבר בין מסדי נתונים (למשל מ-Neon ל-Supabase) ----------
+def _db_tables(cur, pg):
+    if pg: cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name")
+    else: cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    return [r[0] for r in cur.fetchall()]
+
+def _db_cols(cur, pg, t):
+    if pg: cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=%s ORDER BY ordinal_position", (t,)); return [r[0] for r in cur.fetchall()]
+    cur.execute('PRAGMA table_info("%s")' % t); return [r[1] for r in cur.fetchall()]
+
+def copy_tables(sc, s_pg, dc, d_pg, skip=("hits",)):
+    """מעתיק את כל השורות מכל טבלה במסד המקור לטבלה באותו שם ביעד (רק עמודות שקיימות בשניהם). המקור רק נקרא."""
+    ph, done = ("%s" if d_pg else "?"), {}
+    dst = set(_db_tables(dc, d_pg))
+    for t in _db_tables(sc, s_pg):
+        if t in skip or t not in dst: continue
+        dcols = set(_db_cols(dc, d_pg, t)); cols = [c for c in _db_cols(sc, s_pg, t) if c in dcols]
+        if not cols: continue
+        qc = ",".join('"%s"' % c for c in cols)
+        sc.execute('SELECT %s FROM "%s"' % (qc, t)); rows = [tuple(r) for r in sc.fetchall()]
+        dc.execute('DELETE FROM "%s"' % t)
+        if rows: dc.executemany('INSERT INTO "%s"(%s) VALUES(%s)' % (t, qc, ",".join([ph] * len(cols))), rows)
+        if d_pg and "id" in cols:      # שהמספור של שורות חדשות ימשיך מהמספר הגבוה ביותר שהועתק
+            dc.execute("SELECT setval(pg_get_serial_sequence(%s,'id'), COALESCE((SELECT MAX(id) FROM \"" + t + "\"),0)+1, false)", ('"%s"' % t,))
+        done[t] = len(rows)
+    return done
+
+def copy_from_old_db():
+    """העברה חד-פעמית: כשמוגדר ב-Render המשתנה COPY_FROM_DATABASE_URL (הכתובת של המסד הישן), מעתיקים ממנו הכול
+    למסד החדש (DATABASE_URL) – אבל רק אם במסד החדש עוד אין משתמשים. המסד הישן נפתח לקריאה בלבד ולא משתנה."""
+    src = os.environ.get("COPY_FROM_DATABASE_URL", "").strip()
+    if not (PG and src) or src == DATABASE_URL: return None
+    s = d = None
+    try:
+        s = psycopg2.connect(src, connect_timeout=20); s.set_session(readonly=True)
+        d = psycopg2.connect(DATABASE_URL, connect_timeout=20); dc = d.cursor()
+        dc.execute("SELECT pg_advisory_xact_lock(731409)")      # שני תהליכי השרת עולים יחד – רק אחד מעתיק
+        dc.execute("SELECT COUNT(*) FROM users")
+        if dc.fetchone()[0]:
+            print("העברת נתונים: במסד החדש כבר יש משתמשים, לא מעתיקים שוב. אפשר למחוק את COPY_FROM_DATABASE_URL."); d.rollback(); return None
+        done = copy_tables(s.cursor(), True, dc, True); d.commit()
+        print("✓ העברת נתונים הושלמה:", ", ".join("%s=%d" % kv for kv in sorted(done.items())))
+        return done
+    except Exception as err:
+        print("⚠ העברת הנתונים נכשלה (המסד הישן לא השתנה):", type(err).__name__, str(err).split("\n")[0][:200])
+        if d is not None:
+            try: d.rollback()
+            except Exception: pass
+        return None
+    finally:
+        for c in (s, d):
+            try: c and c.close()
+            except Exception: pass
+copy_from_old_db()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
@@ -227,7 +289,7 @@ def _pool():
         with _POOL_LOCK:
             if _POOL["p"] is None:
                 import psycopg2.pool
-                _POOL["p"] = psycopg2.pool.ThreadedConnectionPool(1, 12, DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor,
+                _POOL["p"] = psycopg2.pool.ThreadedConnectionPool(1, int(os.environ.get("DB_POOL_MAX") or 12), DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor,
                                                                   keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
     return _POOL["p"]
 
@@ -543,7 +605,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -652,6 +714,8 @@ def _headers(r):                   # כותרות אבטחה
         f"font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'{pp}; img-src 'self' data:{pp}; connect-src 'self'{pp}; "
         f"frame-src 'self'{pp}; frame-ancestors 'self'")
     if (session.get("uid") or session.get("admin")) and request.path != "/logo.png" and not request.path.startswith(("/static/", "/s/")): r.headers["Cache-Control"] = "no-store"
+    try: count_view(r); stat_flush()
+    except Exception as err: print("⚠ מונה צפיות:", err)
     return r
 
 @app.route("/lang/<l>")
@@ -1065,8 +1129,28 @@ def _on_error(sender, exception, **kw):
 from flask import got_request_exception
 got_request_exception.connect(_on_error, app)
 
+# ---------- שמירה זמנית של דפים לאורחים ----------
+# אורחים (לא מחוברים) רואים את אותו דף בדיוק, אז שומרים אותו בזיכרון לדקה במקום לבנות אותו מחדש בכל כניסה.
+# האסימון של הטפסים שונה בכל דפדפן, ולכן נשמר מקום ריק ובכל הגשה מכניסים את האסימון של הגולש הנוכחי.
+CACHE_TTL = int(os.environ.get("CACHE_TTL") or 60) if PROD else 0
+_PC = {}
+def page_cache(fn):
+    @functools.wraps(fn)
+    def wrap(*a, **k):
+        if not CACHE_TTL or session.get("uid") or session.get("admin") or session.get("_flashes") or session.get("draft"):
+            return fn(*a, **k)
+        key = (request.full_path, session.get("lang") or "he"); got = _PC.get(key)
+        if got and time.time() - got[0] < CACHE_TTL: return got[1].replace("@@T@@", session["t"])
+        r = fn(*a, **k)
+        if isinstance(r, str) and not session.get("_flashes"):
+            if len(_PC) > 400: _PC.clear()
+            _PC[key] = (time.time(), r.replace(session["t"], "@@T@@"))
+        return r
+    return wrap
+
 # ===================== נתיבים: כללי =====================
 @app.route("/")
+@page_cache
 def home():
     latest = q(JOB_SQL + "ORDER BY j.id DESC LIMIT 10")          # משרות אמיתיות בלבד: 4 במסך הפתיחה, השאר ברצועה מתחת
     st = dict(q("""SELECT (SELECT COUNT(*) FROM jobs WHERE active=1 AND approved=1) jobs, (SELECT COUNT(*) FROM employers) biz,
@@ -1145,6 +1229,7 @@ def jobs_ctx(a):
                 keep=[(k, v) for k, v in cur.items() if k != "q"], nadv=len([k for k in cur if k in FILTER_KEYS and k != "q"]))
 
 @app.route("/jobs")
+@page_cache
 def jobs():
     a = request.args      # חיפוש עם סינון לא נכנס לגוגל (אינסוף צירופים של אותו תוכן); דפי העיר והתחום כן
     return render_template("jobs", res=search_jobs(a), a=a, noindex=bool(a), canon=site() + "/jobs", **jobs_ctx(a))
@@ -1230,6 +1315,45 @@ def hit(k):
 def hits_count(k, window): return q("SELECT COUNT(*) c FROM hits WHERE k=? AND t>?", (_hk(k), time.time() - window), True)["c"]
 def hits_clear(k): ex("DELETE FROM hits WHERE k=?", (_hk(k),))
 def ip(): return str(request.remote_addr or "?")
+
+# ---------- מונים יומיים (צפיות, מאיפה הגיעו, מיילים) ----------
+# בלי עוגיות ובלי לשמור מי גלש: רק מספרים לפי יום. נספרים בזיכרון ונכתבים למסד פעם בדקה, כדי לא להוסיף כתיבה לכל דף.
+MAIL_DAY_LIMIT = int(os.environ.get("MAIL_DAY_LIMIT") or 300)      # המכסה היומית של Brevo בחינם
+_ST = {"c": {}, "t": time.time()}; _ST_LOCK = threading.Lock()
+try:
+    from zoneinfo import ZoneInfo; _IL = ZoneInfo("Asia/Jerusalem")
+except Exception: _IL = None
+def il_day(t=None):
+    t = time.time() if t is None else t
+    if _IL: return datetime.fromtimestamp(t, _IL).strftime("%Y-%m-%d")
+    return time.strftime("%Y-%m-%d", time.gmtime(t + 2 * 3600))
+
+def stat(k, n=1):
+    with _ST_LOCK: key = (il_day(), k[:60]); _ST["c"][key] = _ST["c"].get(key, 0) + n
+
+def stat_flush(force=False):
+    if not force and time.time() - _ST["t"] < 60: return
+    with _ST_LOCK: c, _ST["c"], _ST["t"] = _ST["c"], {}, time.time()
+    try:
+        for (d, k), n in c.items():
+            ex("INSERT INTO stats(d, k, n) VALUES(?,?,?) ON CONFLICT(d, k) DO UPDATE SET n=stats.n+excluded.n", (d, k, n))
+    except Exception as err: print("⚠ שמירת מונים נכשלה:", err)
+
+_BOT = re.compile(r"bot|crawl|spider|slurp|uptime|monitor|preview|facebookexternalhit|whatsapp|curl|python|wget|headless", re.I)
+_SRC = (("google", "Google"), ("bing", "Bing"), ("facebook", "Facebook"), ("fb.", "Facebook"), ("instagram", "Instagram"),
+        ("tiktok", "TikTok"), ("whatsapp", "WhatsApp"), ("wa.me", "WhatsApp"), ("t.co", "X"), ("twitter", "X"), ("x.com", "X"),
+        ("linkedin", "LinkedIn"), ("youtube", "YouTube"), ("chatgpt", "ChatGPT"), ("claude.ai", "Claude"), ("yahoo", "Yahoo"), ("duckduckgo", "DuckDuckGo"))
+def count_view(r):
+    """צפייה בדף רגיל (לא בוטים, לא ניהול). כניסה מבחוץ נספרת גם כ"ביקור" עם המקור שלה."""
+    if request.method != "GET" or r.status_code != 200 or r.mimetype != "text/html": return
+    if request.path.startswith(("/admin", "/static", "/health")) or _BOT.search(request.headers.get("User-Agent", "")): return
+    stat("views")
+    ref = request.referrer or ""; host = urllib.parse.urlparse(ref).netloc.lower()
+    src = (request.args.get("utm_source") or "").strip().lower()[:30]
+    if host and host == request.host.lower() and not src: return       # מעבר בין דפים באתר – לא ביקור חדש
+    if not src:
+        src = next((name for k, name in _SRC if k in host), host.removeprefix("www.")[:40] if host else "direct")
+    stat("visits"); stat("src:" + src)
 def locked(k):      # 5 כישלונות ב-10 דקות לאותו מפתח, או 20 כישלונות מאותה כתובת IP
     return hits_count("fail:" + k, 600) >= 5 or hits_count("failip:" + ip(), 600) >= 20
 def failed(k): hit("fail:" + k); hit("failip:" + ip())
@@ -1296,8 +1420,9 @@ def send_mail(to, subject, text):
         payload = {"from": EMAIL_FROM, "to": [to], "subject": subject, "text": text, "html": mail_html(subject, text)}
     hdr.update({"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "teenjobs/1.0"})
     try:
-        urllib.request.urlopen(urllib.request.Request(url, json.dumps(payload).encode(), hdr), timeout=15); return True
+        urllib.request.urlopen(urllib.request.Request(url, json.dumps(payload).encode(), hdr), timeout=15); stat("mail"); return True
     except Exception as err:
+        stat("mail_fail")
         body = err.read().decode()[:300] if hasattr(err, "read") else ""
         print("שליחת האימייל נכשלה:", err, body)
         if "testing emails" in body or "verify a domain" in body:
@@ -1571,8 +1696,18 @@ def me_page():
         if e2: flash(e2); return redirect("/me#edit")
         for k, lbl in (("skills", "הכישורים"), ("experience", "הניסיון"), ("bio", "קצת עליי")):
             if not text_ok(f.get(k, ""), 2): flash(f"השדה \"{lbl}\" אינו ברור. כתבו במילים פשוטות, או השאירו ריק."); return redirect("/me#edit")
-        ex("UPDATE users SET name=?,age=?,city=?,skills=?,experience=?,bio=? WHERE id=?",
-           (f["name"][:40], age, pick(f, "city", CITIES), f["skills"][:300], f["experience"][:1000], f["bio"][:1000], uid))
+        pe = (f.get("parent_email") or "").strip().lower()[:120]
+        me_row = q("SELECT email, name, parent_email FROM users WHERE id=?", (uid,), True)
+        if pe and (not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", pe) or pe == me_row["email"]):
+            flash("האימייל של ההורה אינו תקין (וצריך להיות שונה מהאימייל שלך)."); return redirect("/me#edit")
+        ex("UPDATE users SET name=?,age=?,city=?,skills=?,experience=?,bio=?,parent_email=? WHERE id=?",
+           (f["name"][:40], age, pick(f, "city", CITIES), f["skills"][:300], f["experience"][:1000], f["bio"][:1000], pe or None, uid))
+        if pe and pe != (me_row["parent_email"] or "") and hits_count("parent:%d" % uid, 86400) < 3:
+            hit("parent:%d" % uid)
+            mail_async(pe, f"{BRAND} – {f['name'][:40]} הוסיף/ה אותך כהורה",
+                       f"שלום,\n{f['name'][:40]} מחפש/ת עבודה ב-{BRAND} (אתר עבודות לבני נוער) והוסיף/ה את האימייל שלך כהורה.\n"
+                       "מעכשיו תקבלו מייל קצר כשמזמינים אותו/ה לראיון עבודה או כשהוא/היא מתקבל/ת לעבודה – לא יותר מזה.\n\n"
+                       f"לא מכירים את {f['name'][:40]} או לא רוצים לקבל את המיילים? להסרה בלחיצה: {site()}/parent/stop/{_parent_ser().dumps([uid, pe])}")
         flash("הפרופיל נשמר ")
         return redirect("/me")
     u = q("SELECT * FROM users WHERE id=?", (uid,), True)
@@ -1939,7 +2074,7 @@ def jobs_tick():
         put_setting("jobtick_last", str(time.time()))
         def go():
             with app.test_request_context(base_url=_SITE["url"] or "http://localhost/"):
-                for fn in (stale_jobs, nudge_apps, purge_drafts):
+                for fn in (stale_jobs, nudge_apps, purge_drafts, purge_stats):
                     try: fn()
                     except Exception as err: print("⚠", fn.__name__, err)
         threading.Thread(target=go, daemon=True).start()
@@ -2380,6 +2515,9 @@ def drop_draft():
     t = session.pop("draft", None)
     if t: ex("DELETE FROM drafts WHERE token=?", (t,))
 
+def purge_stats(now=None):
+    ex("DELETE FROM stats WHERE d<?", (il_day((now or time.time()) - 400 * 86400),))
+
 def purge_drafts(now=None):
     """טיוטות שאף אחד לא השלים תוך 7 ימים נמחקות."""
     now = int(now or time.time())
@@ -2477,6 +2615,32 @@ def applicants(jid):
                JOIN users u ON u.id=a.user_id WHERE a.job_id=? ORDER BY a.id DESC""", (session["uid"], jid))
     return render_template("applicants", j=j, aps=aps)
 
+def _parent_ser(): return URLSafeTimedSerializer(app.secret_key, salt="parent-stop")
+
+@app.route("/parent/stop/<tok>")
+def parent_stop(tok):
+    """קישור ההסרה שנשלח להורה: מוחק את האימייל שלו מהפרופיל של הנער/ה."""
+    try: uid, em = _parent_ser().loads(tok, max_age=3 * 365 * 86400)
+    except (BadData, ValueError, TypeError): flash("הקישור אינו תקין."); return redirect("/")
+    ex("UPDATE users SET parent_email=NULL WHERE id=? AND parent_email=?", (int(uid), em))
+    flash("הוסר. לא יישלחו אליך יותר מיילים על המשתמש הזה."); return redirect("/")
+
+def notify_parent(a, status):
+    """זימון לראיון או קבלה לעבודה: מייל קצר להורה, אם הנער/ה הוסיף/ה אימייל של הורה."""
+    if status not in (STATUSES[2], STATUSES[3]): return
+    t = q("""SELECT u.name, u.parent_email, j.title, j.city, j.start_h, j.end_h, j.wage, j.wage_period, e.business, e.verified
+             FROM users u, jobs j JOIN employers e ON e.user_id=j.employer_id WHERE u.id=? AND j.id=?""", (a["user_id"], a["job_id"]), True)
+    if not t or not t["parent_email"]: return
+    what = "הוזמן/ה לראיון עבודה" if status == STATUSES[2] else "התקבל/ה לעבודה"
+    per = {"month": "לחודש", "job": "לעבודה"}.get(t["wage_period"] or "hour", "לשעה")
+    mail_async(t["parent_email"], f"{BRAND} – {t['name']} {what}",
+               f"שלום,\n{t['name']} {what} ב-{t['business']}{' (עסק מאומת)' if t['verified'] else ''}.\n"
+               f"המשרה: {t['title']} · {t['city']} · {t['start_h']:02d}:00–{t['end_h']:02d}:00 · {'%g' % t['wage']} ₪ {per}\n"
+               f"פרטי המשרה: {site()}/job/{a['job_id']}\n\n"
+               "כדאי לדעת: ראיון עושים במקום העבודה או במקום ציבורי. לפי חוק עבודת הנוער מגיע לנער/ה שכר מינימום לנוער, "
+               "הפסקות, ואיסור על עבודת לילה. משהו נראה לא בסדר? אפשר לדווח לנו דרך דף המשרה.\n\n"
+               f"להפסקת המיילים האלה: {site()}/parent/stop/{_parent_ser().dumps([a['user_id'], t['parent_email']])}")
+
 @app.route("/employer/app/<int:aid>", methods=["POST"])
 @need("employer")
 def app_status(aid):
@@ -2489,6 +2653,7 @@ def app_status(aid):
         t = q("SELECT u.email, j.title FROM users u, jobs j WHERE u.id=? AND j.id=?", (a["user_id"], a["job_id"]), True)
         if t: mail_async(t["email"], f"{BRAND} – עדכון במועמדות שלך: {t['title']}",
                          f"שלום!\nהסטטוס של המועמדות שלך למשרה \"{t['title']}\" התעדכן ל: {status}\nלפרטים: {site()}/me#apps")
+        notify_parent(a, status)
     return redirect(f"/employer/job/{a['job_id']}/applicants")
 
 # ===================== צ'אט בין מועמד/ת למעסיק =====================
@@ -2509,6 +2674,37 @@ def chat_app(aid):
     if uid and uid in (a["user_id"], a["employer_id"]): return a, uid
     if is_admin(): return a, None          # המנהל רואה (לבדיקת דיווחים), לא כותב
     abort(404)
+
+# ---------- מסנן הודעות בצ'אט ----------
+# בני נוער ומעסיקים מבוגרים מדברים כאן, אז חוסמים מראש: פרטי קשר (כדי שהשיחה תישאר באתר, שם היא שמורה ואפשר לדווח),
+# קללות, ובקשות שמסוכנות לקטינים (סודות מההורים, תמונות, פגישה בבית, העברת כסף). על הסוג האחרון המנהל מקבל מייל.
+_HB = "א-ת"
+def _w(words): return re.compile("(?<![%s])[והשבלמכ]?(?:%s)(?![%s])" % (_HB, "|".join(words), _HB), re.I)
+_RUDE = re.compile(_w(["זונה", "זונות", "שרמוטה", "שרמוטות", "כוס ?אמ[קא]", "כוסאמק", "כוס ?אוחתק", "מניאק", "זין", "תזדיין", "תזדייני", "מזדיין",
+                       "חרא", "מפגר", "מפגרת", "דביל", "דבילית", "מטומטם", "מטומטמת", "אידיוט", "אידיוטית", "יא ?בהמה"]).pattern +
+                   r"|\b(?:fuck\w*|shit|bitch\w*|asshole|cunt|dick)\b", re.I)
+_RISK = re.compile("|".join([
+    r"אל ת(?:גיד|גידי|ספר|ספרי|ספרו|גלה|גלי)\s+(?:ל)?(?:הורים|אמא|אבא|אף ?אחד|לאף ?אחד)",
+    r"(?:שזה|זה|ש)?\s*י(?:י)?שאר\s+בינינו", r"(?:בלי|בלי ש|מבלי ש)\s*(?:ה)?הורים\s+(?:שלך\s+)?(?:י|ידעו|ידעו)",
+    r"(?:ת)?שלח(?:י|ו)?\s+(?:לי\s+)?(?:תמונ|סלפי|צילום של)", r"תמונ(?:ה|ות)\s+(?:שלך|שלך בבגד|בבגד ים|בלי)",
+    r"(?:בוא|בואי|תבוא|תבואי|תגיע|תגיעי)\s+(?:אליי|אלי)\s+(?:הביתה|לבית|לדירה)", r"(?:סקסי|סקס|מהממת שלי|מותק שלי)",
+    r"כמה\s+את\s+שוקלת",
+    r"(?:תעביר|תעבירי|להעביר|העבר|העבירי)\s+(?:לי\s+)?(?:כסף|תשלום|\d+\s*(?:₪|שח|ש\"ח))", r"(?:דמי|תשלום)\s+(?:רישום|הרשמה|פיקדון|קבלה)",
+    r"(?:ביט|פייבוקס|paybox|bit)\s+(?:אליי|אלי|לי)"]), re.I)
+_LINK = re.compile(r"(?:wa\.me|t\.me|chat\.whatsapp|whatsapp\.com|instagram\.com|snapchat\.com|tiktok\.com|facebook\.com|discord\.(?:gg|com))", re.I)
+_MAIL = re.compile(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", re.I)
+
+def chat_check(body):
+    """מחזיר (סוג, הסבר) אם ההודעה נחסמת, או (None, None) אם היא בסדר."""
+    t = re.sub(r"[\u0591-\u05C7]", "", body or "")      # בלי ניקוד
+    joined = re.sub(r"(?<=\d)[\-.()_*]+(?=\d)", "", t)      # "052.123.4567" → ספרות רצופות
+    if re.search(r"(?<!\d)(?:\+?972|0)(?:[\s\-.()/]*\d){8,9}(?!\d)", t) or re.search(r"\d{10,}", joined) or _MAIL.search(t) or _LINK.search(t):
+        return "contact", "בשביל הבטיחות אי אפשר לשלוח בצ'אט מספרי טלפון, אימיילים או קישורים לאפליקציות אחרות. את התיאום עושים כאן, ואת הטלפון של המעסיק אפשר לראות בדף המשרה."
+    if _RISK.search(t):
+        return "risk", "ההודעה נחסמה כי היא נראית לא מתאימה או לא בטוחה לשיחה עם בני נוער. הצוות שלנו יקבל עדכון."
+    if _RUDE.search(t):
+        return "rude", "ההודעה לא נשלחה: בלי קללות ועלבונות, בבקשה."
+    return None, None
 
 @app.route("/chat/<int:aid>/report", methods=["POST"])
 def chat_report(aid):
@@ -2536,6 +2732,14 @@ def chat(aid):
         body = (request.form.get("body") or "").strip()[:1000]
         if not body: err = "כתבו הודעה."
         elif hits_count("msg:%d" % uid, 3600) >= 60: err = "שלחתם הרבה הודעות בשעה האחרונה. נסו שוב בעוד קצת."
+        elif chat_check(body)[0]:
+            kind, err = chat_check(body); stat("chat_block")
+            if kind == "risk" and hits_count("chatrisk:%d" % aid, 3600) < 1:      # מייל אחד לשעה לכל שיחה
+                hit("chatrisk:%d" % aid)
+                side = "בן/בת הנוער" if uid == a["user_id"] else "המעסיק"
+                mail_async(ADMIN_EMAIL, f"{BRAND} – ⚠ הודעה חשודה נחסמה בצ'אט ({a['business']})",
+                           f"המסנן חסם הודעה ש{side} ניסה/תה לשלוח.\nמשרה: {a['title']} · עסק: {a['business']} · נער/ה: {a['tname']}\n"
+                           f"ההודעה: {body[:400]}\n\nלקריאת השיחה (כמנהל): {site()}/chat/{aid}")
         else:
             err = ""; hit("msg:%d" % uid)
             last = q("SELECT sender_id, seen FROM messages WHERE app_id=? ORDER BY id DESC LIMIT 1", (aid,), True)
@@ -2549,10 +2753,11 @@ def chat(aid):
         if request.form.get("ajax"): return ({"ok": not err, "err": tr(err) if err else ""}, 400 if err else 200)
         if err: flash(err)
         return redirect(f"/chat/{aid}#end")
-    if uid: ex("UPDATE messages SET seen=1 WHERE app_id=? AND sender_id<>? AND seen=0", (aid, uid))
     after = request.args.get("after", type=int)
     msgs = q("SELECT id, sender_id, body, t FROM messages WHERE app_id=? AND id>? ORDER BY id", (aid, after or 0))
-    if after is not None:      # בדיקה שקטה של הדף כל כמה שניות: רק הודעות חדשות
+    if uid and (after is None or any(m["sender_id"] != uid for m in msgs)):      # כותבים למסד רק כשבאמת יש משהו חדש לסמן כנקרא
+        ex("UPDATE messages SET seen=1 WHERE app_id=? AND sender_id<>? AND seen=0", (aid, uid))
+    if after is not None:      # בדיקה שקטה של הדף: רק הודעות חדשות
         return {"m": [{"id": m["id"], "mine": m["sender_id"] == uid, "body": m["body"], "t": _hm(m["t"])} for m in msgs]}
     teen_side = uid == a["user_id"]
     return render_template("chat", a=a, msgs=msgs, uid=uid, teen_side=teen_side,
@@ -2666,6 +2871,22 @@ def admin_action(f):
     else: return False
     return True
 
+def admin_traffic(days=7):
+    """לדף הניהול: צפיות, ביקורים ומיילים לפי יום, מקורות התנועה, וכמה מיילים נשארו היום במכסה של Brevo."""
+    stat_flush(force=True)
+    now = time.time(); keys = [il_day(now - i * 86400) for i in range(days)]
+    rows = q("SELECT d, k, n FROM stats WHERE d>=?", (keys[-1],))
+    per = {k: {"views": 0, "visits": 0, "mail": 0, "mail_fail": 0, "chat_block": 0} for k in keys}; src = {}
+    for r in rows:
+        if r["d"] not in per: continue
+        if r["k"] in per[r["d"]]: per[r["d"]][r["k"]] += r["n"]
+        elif r["k"].startswith("src:"): src[r["k"][4:]] = src.get(r["k"][4:], 0) + r["n"]
+    today = per[keys[0]]
+    return dict(days=[(k[8:10] + "/" + k[5:7], per[k]) for k in keys], src=sorted(src.items(), key=lambda x: -x[1])[:12],
+                mail_today=today["mail"], mail_left=max(MAIL_DAY_LIMIT - today["mail"], 0), limit=MAIL_DAY_LIMIT,
+                mail_pct=min(100, round(100 * today["mail"] / MAIL_DAY_LIMIT)), src_total=max(sum(src.values()), 1),
+                blocks=sum(per[k]["chat_block"] for k in keys))
+
 def admin_growth(days=14):
     """נתונים אמיתיים מהמסד, בלי כלים חיצוניים: משרות ומועמדויות לפי יום, והמשפך מהרשמה ועד גיוס."""
     today = date.today(); keys = [(today - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
@@ -2718,7 +2939,7 @@ def admin():
     if test: emps = [e for e in emps if test(e)]
     brmap = {}
     for b in q("SELECT * FROM branches ORDER BY employer_id, active DESC, id"): brmap.setdefault(b["employer_id"], []).append(b)
-    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(), qs=qs, live=live, ek=ek, ekc=ekc, brmap=brmap,
+    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(), trf=admin_traffic(), qs=qs, live=live, ek=ek, ekc=ekc, brmap=brmap,
                            emps=emps,
                            pend=q("SELECT j.id,j.title,j.city,j.description,j.min_age,j.ai_verdict,j.ai_note,e.business,e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.approved=0 ORDER BY j.id DESC"),
                            reps=q("""SELECT j.id job_id, j.title, j.approved, COUNT(*) n, MAX(r.reason) reason FROM reports r JOIN jobs j ON j.id=r.job_id
@@ -2922,6 +3143,8 @@ details.edit>summary h2::after{content:"✎";font-size:1rem;width:36px;height:36
 .gst{margin:0 0 14px;font-weight:600}.gst .i{color:var(--v);vertical-align:-3px;margin-inline-end:4px}
 .gbtn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:12px 16px;border-radius:14px;background:#fff;color:#1f1f1f;border:1px solid #dadce0;font-weight:700;text-decoration:none;margin:6px 0 4px}.gbtn:hover{background:#f7f8fa}
 .or{display:flex;align-items:center;gap:10px;margin:12px 0;color:var(--mut);font-size:.85rem}.or:before,.or:after{content:"";flex:1;border-top:1px solid var(--soft)}
+.trf table{width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:.92rem}.trf th,.trf td{padding:7px 8px;border-bottom:1px solid var(--soft);text-align:start}.trf th{color:var(--mut);font-weight:700}
+.mm{position:relative;overflow:hidden;border:1px solid var(--soft);border-radius:14px;padding:12px 14px;margin:6px 0 4px}.mm>div{position:relative;z-index:1;display:flex;flex-direction:column;gap:2px}.mm>i{position:absolute;inset-block:0;inset-inline-start:0;background:color-mix(in srgb,var(--mint) 45%,transparent)}.mm.hi>i{background:color-mix(in srgb,#dc2626 35%,transparent)}
 .agree{display:flex;gap:10px;align-items:center;font-weight:700;margin:16px 0;cursor:pointer}.agree input{width:20px;height:20px}#ppb{min-height:120px}
 .pmsg{margin:10px 0 0;font-weight:800}.pmsg.on{background:#ffe9a8;color:#5c4100;border:2px solid var(--on);border-radius:10px;padding:10px 12px}
 .paybar{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:20px;padding:18px 22px;background:#ffe9a8;color:var(--on);border:var(--bw) solid var(--line);border-radius:18px;box-shadow:var(--sh)}.paybar s{opacity:.6}
@@ -3725,6 +3948,8 @@ T["me"] = """{% extends 'base' %}{% block c %}
 <div><label>כישורים ותחומי עניין</label><input name="skills" value="{{me.skills or ''}}" placeholder="למשל: אנגלית, עבודה עם ילדים, מחשבים"></div>
 <div><label>ניסיון תעסוקתי (אם יש)</label><textarea name="experience">{{me.experience or ''}}</textarea></div>
 <div><label>קצת עליי</label><textarea name="bio">{{me.bio or ''}}</textarea></div>
+<div><label for="pe">אימייל של הורה (לא חובה)</label><input id="pe" type="email" name="parent_email" maxlength="120" dir="ltr" value="{{me.parent_email or ''}}" placeholder="parent@example.com">
+<small class="mut">ההורה יקבל מייל קצר רק כשמזמינים אותך לראיון או כשמתקבלים לעבודה. אפשר להסיר בכל רגע.</small></div>
 <small class="mut"><svg class="i"><use href="#i-lock"/></svg> לא מציגים טלפון או כתובת. אל תכתבו אותם בפרופיל.</small><button class="btn" style="justify-self:start">שמירה</button></form></details>{% endblock %}"""
 
 T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %}
@@ -3849,6 +4074,11 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <div class="bars">{% for d in gr.days %}<div class="bd" title="{{d}}: {{gr.jobs[loop.index0]}} משרות, {{gr.apps[loop.index0]}} מועמדויות"><div class="bb"><i class="bj" style="height:{{ (100 * gr.jobs[loop.index0] / gr.top)|round|int }}%"></i><i class="ba" style="height:{{ (100 * gr.apps[loop.index0] / gr.top)|round|int }}%"></i></div><small>{{d}}</small></div>{% endfor %}</div>
 <h3>המשפך: מהרשמה ועד עבודה</h3><div class="fn">{% for name, n in gr.funnel %}<div><span>{{name}}</span><b>{{n}}</b><i style="width:{{ (100 * n / gr.f0)|round|int }}%"></i></div>{% endfor %}</div>
 <p class="mut sm">סה"כ {{gr.jobs_total}} משרות ו-{{gr.apps_total}} מועמדויות מאז ההשקה · {{gr.alerts}} התראות פעילות אצל {{gr.alert_users}} בני נוער.</p></details>
+<details class="card grw trf" open><summary><h2>תנועה ומיילים</h2></summary>
+<div class="mm{{ ' hi' if trf.mail_pct >= 80 }}"><div><b>מיילים היום: {{trf.mail_today}} מתוך {{trf.limit}}</b><span class="mut sm">{% if trf.mail_pct >= 100 %}המכסה של Brevo נגמרה להיום – מיילים נוספים לא יישלחו עד מחר.{% elif trf.mail_pct >= 80 %}כמעט נגמרה המכסה היומית של Brevo.{% else %}נשארו {{trf.mail_left}} מיילים להיום.{% endif %}</span></div><i style="width:{{trf.mail_pct}}%"></i></div>
+<table><thead><tr><th>יום</th><th>צפיות בדפים</th><th>ביקורים</th><th>מיילים</th></tr></thead><tbody>{% for d, v in trf.days %}<tr><td>{{d}}</td><td>{{v.views}}</td><td>{{v.visits}}</td><td>{{v.mail}}{% if v.mail_fail %} <span class="mut sm">({{v.mail_fail}} נכשלו)</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
+<h3>מאיפה מגיעים (7 ימים)</h3>{% if trf.src %}<div class="fn">{% for name, n in trf.src %}<div><span>{{ 'ישיר (קישור, וואטסאפ או הקלדה)' if name == 'direct' else name }}</span><b>{{n}}</b><i style="width:{{ (100 * n / trf.src_total)|round|int }}%"></i></div>{% endfor %}</div>{% else %}<p class="mut">עוד אין נתונים. הספירה מתחילה מהגרסה הזו.</p>{% endif %}
+<p class="mut sm">בוטים ודפי הניהול לא נספרים. אין עוגיות מעקב – רק מספרים לפי יום.{% if trf.blocks %} · {{trf.blocks}} הודעות צ'אט נחסמו השבוע במסנן.{% endif %}</p></details>
 <div class="kpis adm"><a class="kpi" href="#pend"><b>{{stats.pend}}</b>ממתינות לאישור</a><a class="kpi" href="#reps"><b>{{stats.reps}}</b>משרות עם דיווחים</a><a class="kpi" href="#live"><b>{{stats.live}}</b>משרות באוויר</a><a class="kpi" href="#emps"><b>{{stats.emps}}</b>עסקים</a><div class="kpi"><b>{{stats.users}}</b>משתמשים</div></div>
 
 <h2 id="pend">ממתינות לאישור שלך</h2>{% for p in pend %}<div class="card adm-row"><div class="grow"><a href="/admin/job/{{p.id}}"><b><u>{{p.title}}</u></b></a> · {{p.business}} {% if not p.verified %}<span class="tag o">עסק לא מאומת</span>{% endif %} · {{p.city|tr}} · מגיל {{p.min_age}}
@@ -4008,7 +4238,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 9.8 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 9.9 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4106,11 +4336,12 @@ T["chat"] = """{% extends 'base' %}{% block c %}<div class="chatw">
 {% else %}<p class="mut">צפייה של מנהל בלבד.</p>{% endif %}</div>
 <script>(()=>{const l=document.getElementById('cl'),f=document.getElementById('cf');l.scrollTop=l.scrollHeight;
 const add=m=>{const e=document.getElementById('ce');if(e)e.remove();const d=document.createElement('div');d.className='msg '+(m.mine?'me':'them');const p=document.createElement('p');p.textContent=m.body;const s=document.createElement('small');s.textContent=m.t;d.append(p,s);l.insertBefore(d,document.getElementById('end'));l.dataset.last=m.id;l.scrollTop=l.scrollHeight};
-const poll=()=>{if(document.hidden)return;fetch(location.pathname+'?after='+l.dataset.last,{headers:{'Accept':'application/json'}}).then(r=>r.json()).then(d=>d.m.forEach(add)).catch(()=>{})};
-setInterval(poll,6000);
+let wait=4000,tm;const sched=()=>{clearTimeout(tm);tm=setTimeout(poll,wait)};
+const poll=()=>{clearTimeout(tm);if(document.hidden)return;fetch(location.pathname+'?after='+l.dataset.last,{headers:{'Accept':'application/json'}}).then(r=>r.json()).then(d=>{if(d.m.length){d.m.forEach(add);wait=4000}else wait=Math.min(Math.round(wait*1.5),30000)}).catch(()=>{wait=30000}).finally(sched)};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){wait=4000;poll()}});sched();
 if(f){const ta=f.querySelector('textarea');ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();f.requestSubmit()}});
 f.addEventListener('submit',e=>{e.preventDefault();const v=ta.value.trim();if(!v||f.dataset.b)return;f.dataset.b=1;const fd=new FormData(f);fd.set('ajax','1');
-fetch(location.pathname,{method:'POST',body:fd}).then(r=>r.json()).then(d=>{if(d.ok){ta.value='';poll()}else alert(d.err)}).catch(()=>f.submit()).finally(()=>{delete f.dataset.b})})}})()</script>{% endblock %}"""
+fetch(location.pathname,{method:'POST',body:fd}).then(r=>r.json()).then(d=>{if(d.ok){ta.value='';wait=4000;poll()}else alert(d.err)}).catch(()=>f.submit()).finally(()=>{delete f.dataset.b})})}})()</script>{% endblock %}"""
 
 T["map"] = """{% extends 'base' %}{% block c %}
 <section class="doc"><span class="xkick"><b>מפת אזורים</b> פרטיות מלאה</span><h1>משרות לפי אזור</h1><p class="lead">מראה אזורים כלליים בלבד. כתובת מדויקת ופרטי קשר מוצגים רק בדף משרה מאושר.</p>
@@ -4137,7 +4368,7 @@ T["employers"] = """{% extends 'base' %}{% block c %}<section class="hero emph">
 T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 {% if page=='terms' %}<h1>תנאי שימוש</h1><ul><li>הפלטפורמה מחברת בין בני נוער בגילאי 14–21 לבין מעסיקים, ואינה המעסיק.</li><li>קטינים משתמשים בפלטפורמה בידיעת הוריהם ובאחריותם.</li><li>מעסיקים מתחייבים לעמוד בחוק עבודת הנוער, כולל גיל, שעות ושכר.</li><li>משרות נבדקות לפני פרסום, ואנו רשאים להסיר משרה או לחסום משתמש.</li><li>אסור למסור מידע כוזב או לבקש תשלום ממועמדים.</li></ul>
 <h2 id="pay">תשלום על פרסום עסק</h2><ul><li>פרסום עסק באתר כרוך בתשלום חד-פעמי, בסכום שמוצג בדף התשלום לפני החיוב. אין מנוי ואין חיובים חוזרים.</li><li>מדי פעם האתר רשאי להציע פרסום בחינם לכל העסקים, לתקופה שהוא קובע. עסק שכבר שילם לא מקבל החזר בגלל מבצע כזה.</li><li>התשלום מתבצע דרך PayPal, בחשבון PayPal או בכרטיס אשראי. פרטי הכרטיס אינם נשמרים אצלנו.</li><li>התשלום אינו מבטיח אישור: כל עסק ומשרה נבדקים. אם העסק לא אושר לפרסום על ידי הצוות, התשלום יוחזר במלואו.</li><li>ביטול עסקה והחזר כספי בהתאם לחוק הגנת הצרכן. לבקשת ביטול פנו לתמיכה.</li><li>עסק שיוסר בגלל הפרת התנאים (למשל משרה מזויפת או לא חוקית) לא יקבל החזר.</li></ul>
-{% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><p>עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפת מצב כהה או בהיר שנשמרת בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul><h2>שירותים חיצוניים שמקבלים מידע</h2><ul><li>Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li><li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google (התחברות): כשנכנסים עם Google, אנחנו מקבלים רק שם, כתובת אימייל ומזהה חשבון. לא מקבלים סיסמה, אנשי קשר או מידע אחר.</li><li>Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער.</li></ul><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון.</li></ul><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון וכל המידע שלו (פרופיל, מועמדויות, משרות, שמירות, דירוגים והתראות) מיד.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, והחיבור לאתר מוצפן (HTTPS).</li></ul><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul>
+{% elif page=='privacy' %}<h1>מדיניות פרטיות</h1><p>עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>אימייל של הורה, רק אם הוספתם אותו: ההורה מקבל מייל כשמזמינים אתכם לראיון או כשאתם מתקבלים לעבודה, ויכול להסיר את עצמו בלחיצה.</li><li>הודעות בצ'אט: נשמרות באתר. מסנן אוטומטי חוסם פרטי קשר, קללות והודעות שלא בטוחות לבני נוער, ועל הודעות מסוכנות מנהל האתר מקבל עדכון.</li><li>סטטיסטיקה: כמה דפים נצפו בכל יום ומאיזה אתר הגיעו אלינו (למשל Google). רק מספרים, בלי עוגיות ובלי לשמור מי גלש.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפת מצב כהה או בהיר שנשמרת בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul><h2>שירותים חיצוניים שמקבלים מידע</h2><ul>{% if DB_VENDOR == 'Supabase' %}<li>Render (אחסון האתר) ו-Supabase (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li>{% else %}<li>Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li>{% endif %}<li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google (התחברות): כשנכנסים עם Google, אנחנו מקבלים רק שם, כתובת אימייל ומזהה חשבון. לא מקבלים סיסמה, אנשי קשר או מידע אחר.</li><li>Google Fonts: הגופן של האתר נטען משרתי Google, ולכן Google מקבל את כתובת ה-IP שלכם כשהדף נטען.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער.</li></ul><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 משתמשים באתר בידיעת ההורים, ומומלץ לספר להם על כל עבודה וראיון.</li></ul><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון וכל המידע שלו (פרופיל, מועמדויות, משרות, שמירות, דירוגים והתראות) מיד.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, והחיבור לאתר מוצפן (HTTPS).</li></ul><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul>
 {% else %}<h1>תמיכה ויצירת קשר</h1><p>לשאלות, בעיות באתר, נגישות, בקשות בנושא פרטיות או מחיקת מידע: כתבו לנו כאן ונחזור אליכם במייל.{% if SUPPORT %} אפשר גם לכתוב ישירות ל-<a href="mailto:{{SUPPORT}}" dir="ltr"><b>{{SUPPORT}}</b></a>.{% endif %}</p>
 {% if sent %}<div class="card" role="status"><b>✔ הפנייה נשלחה.</b> נחזור אליכם לאימייל שכתבתם.</div>{% else %}
 <form method="post" action="/support" class="card" novalidate>{% if err %}<div class="err" role="alert">{{ err }}</div>{% endif %}
@@ -4455,6 +4686,9 @@ EN = dict(l.split(" => ") for l in """
 (לבחור בנושא "נגישות") => (choose the topic 'Accessibility')
 עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח. => Updated: December 2026. This explains what information the site collects, why, who sees it and where it is sent.
 איזה מידע אנחנו אוספים => What we collect
+אימייל של הורה, רק אם הוספתם אותו: ההורה מקבל מייל כשמזמינים אתכם לראיון או כשאתם מתקבלים לעבודה, ויכול להסיר את עצמו בלחיצה. => A parent's email, only if you added one: the parent gets an email when you are invited to an interview or hired, and can remove themselves in one click.
+הודעות בצ'אט: נשמרות באתר. מסנן אוטומטי חוסם פרטי קשר, קללות והודעות שלא בטוחות לבני נוער, ועל הודעות מסוכנות מנהל האתר מקבל עדכון. => Chat messages: saved on the site. An automatic filter blocks contact details, swearing and messages that are unsafe for teens, and the site admin is notified about dangerous ones.
+סטטיסטיקה: כמה דפים נצפו בכל יום ומאיזה אתר הגיעו אלינו (למשל Google). רק מספרים, בלי עוגיות ובלי לשמור מי גלש. => Statistics: how many pages were viewed each day and which site visitors came from (for example Google). Numbers only, with no cookies and no record of who visited.
 בני נוער: אימייל, שם, גיל, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים. => Teens: email, name, age, city, skills, experience and 'about me' (only what you filled in), saved jobs, alerts, applications and the message you attached, ratings and reports.
 מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו. => Employers: email, business name, city, description, business number, and job details including phone and address if entered.
 תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו. => Payments: the order number, amount, status and the email of the PayPal account that paid. Card details never reach us.
@@ -4466,6 +4700,7 @@ EN = dict(l.split(" => ") for l in """
 איננו מוכרים מידע ואיננו משתמשים בו לפרסום. => We do not sell information or use it for advertising.
 שירותים חיצוניים שמקבלים מידע => Outside services that receive information
 Render (אחסון האתר) ו-Neon (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל. => Render (hosting) and Neon (database): all site data is stored with them, on servers outside Israel.
+Render (אחסון האתר) ו-Supabase (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל. => Render (hosting) and Supabase (database): all site data is stored with them, on servers outside Israel.
 Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה. => Brevo: sends emails (sign-in codes, password resets, updates and alerts). It receives the email address and the message content.
 PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal. => PayPal: business payments. Payment happens on PayPal, under PayPal's privacy policy.
 Google (התחברות): כשנכנסים עם Google, אנחנו מקבלים רק שם, כתובת אימייל ומזהה חשבון. לא מקבלים סיסמה, אנשי קשר או מידע אחר. => Google (sign-in): when you sign in with Google, we receive only your name, email address and account ID. We do not receive your password, contacts or any other information.
@@ -5357,6 +5592,13 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק. => This link is invalid or expired. You can manage your jobs in your business area.
 המשרה הזו כבר לא קיימת. => This job no longer exists.
 הרשמה עם Google => Sign up with Google
+אימייל של הורה (לא חובה) => Parent's email (optional)
+ההורה יקבל מייל קצר רק כשמזמינים אותך לראיון או כשמתקבלים לעבודה. אפשר להסיר בכל רגע. => Your parent gets a short email only when you are invited to an interview or hired. You can remove it any time.
+האימייל של ההורה אינו תקין (וצריך להיות שונה מהאימייל שלך). => The parent email is not valid (and must be different from your own email).
+הוסר. לא יישלחו אליך יותר מיילים על המשתמש הזה. => Removed. You will not get more emails about this user.
+בשביל הבטיחות אי אפשר לשלוח בצ'אט מספרי טלפון, אימיילים או קישורים לאפליקציות אחרות. את התיאום עושים כאן, ואת הטלפון של המעסיק אפשר לראות בדף המשרה. => For safety, phone numbers, emails and links to other apps cannot be sent in the chat. Coordinate here, and see the employer phone on the job page.
+ההודעה נחסמה כי היא נראית לא מתאימה או לא בטוחה לשיחה עם בני נוער. הצוות שלנו יקבל עדכון. => The message was blocked because it looks inappropriate or unsafe for a chat with teens. Our team will be notified.
+ההודעה לא נשלחה: בלי קללות ועלבונות, בבקשה. => The message was not sent: no swearing or insults, please.
 כניסה עם Google => Sign in with Google
 או עם אימייל => or with email
 כמעט סיימנו => Almost done
