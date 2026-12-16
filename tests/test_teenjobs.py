@@ -42,9 +42,9 @@ def test_english_has_no_leftover_hebrew_on_guides(client):
 def test_home_experience(client, make, mod):
     _, uid = make.employer(); make.job(uid, title="מלצרות בבית קפה")
     c = client(); b = c.get("/").get_data(as_text=True)
-    for part in ('class="f-hero fb"', 'class="f-q"', 'name="age"', 'name="jtype"', 'id="rail"', 'class="f-job"', 'class="f-nums', 'class="f-cats"',
-                 'id="how"', 'class="f-emp fb"', 'href="/post"', 'class="f-end"', 'href="/jobs"', 'action="/jobs"', "מלצרות בבית קפה"):
+    for part in ('class="ph-card"', 'id="fan"', 'data-pos="c"', 'data-scene="4"', 'class="ph-stats"', 'id="masc"','class="jr-track"', 'id="hcat"', 'class="bz-stage"', 'class="fin', 'src="/static/home.js?v=', 'href="/jobs"', 'action="/jobs"'):
         assert part in b, part
+    js = c.get("/static/home.js"); assert js.status_code == 200 and "requestAnimationFrame" in js.get_data(as_text=True)
     main = re.search(r'<main id="mn">(.*?)</main>', client().lang("en").get("/").get_data(as_text=True), re.S).group(1)
     text = re.sub(r"<(script|style)[\s\S]*?</\1>|<[^>]+>", " ", main)
     for r in mod.q("SELECT j.title, e.business FROM jobs j JOIN employers e ON e.user_id=j.employer_id"):

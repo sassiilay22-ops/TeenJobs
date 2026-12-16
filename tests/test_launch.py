@@ -56,7 +56,7 @@ def test_css_is_a_cached_file(client, mod):
     assert m and m.group(2) == mod.CSS_V and "<style>" not in b.split("</head>")[0]
     r = client().get(m.group(1))
     assert r.status_code == 200 and r.mimetype == "text/css" and "immutable" in r.headers["Cache-Control"]
-    assert "family=Heebo:wght@200..700" in b
+    assert "wght@400..900" in b
 
 def test_header_buttons_have_hebrew_names(client):
     b = client().get("/").get_data(as_text=True)
