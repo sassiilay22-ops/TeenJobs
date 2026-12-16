@@ -78,3 +78,11 @@ def test_pwa(client):
     assert c.get("/offline").status_code == 200
     home = c.get("/").get_data(as_text=True)
     assert 'rel="manifest"' in home and "serviceWorker" in home and 'content="#0A0A0A"' in home
+
+
+def test_home_photos(client):
+    b = client().get("/").get_data(as_text=True)
+    for n in ("hero", "band", "emp"):
+        assert A.IMG[n] and f"/static/{n}.jpg?v=" in b and f"/static/{n}-m.jpg?v=" in b
+        assert client().get(A.IMG[n]).status_code == 200
+    assert 'rel="preload" as="image"' in b and 'loading="lazy"' in b

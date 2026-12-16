@@ -610,7 +610,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(HERO_IMG=HERO_IMG, WITHDRAWN=WITHDRAWN, DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(IMG=IMG, WITHDRAWN=WITHDRAWN, DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -4063,7 +4063,16 @@ html{background:var(--bg)}
 .f-end .f-btn.line:hover{border-color:var(--ink)}
 
 .f-hero{--fbg:var(--blk);color:#fff;min-height:calc(100svh - 72px);display:flex;flex-direction:column;justify-content:flex-end;padding:72px 0 0}
-.f-hero[data-img]::before{background:linear-gradient(to top,rgba(0,0,0,.82),rgba(0,0,0,.25) 55%,rgba(0,0,0,.45)),var(--img) center/cover no-repeat,var(--blk)}
+.fb[data-img]::before{background:var(--ov),var(--img) var(--pos,center)/cover no-repeat,var(--blk)}
+@media (max-width:900px){.fb[data-img]::before{background:var(--ov),var(--imgm) var(--pos,center)/cover no-repeat,var(--blk)}}
+.f-hero{--ov:linear-gradient(to top,rgba(0,0,0,.9),rgba(0,0,0,.25) 62%,rgba(0,0,0,.5)),linear-gradient(to left,rgba(0,0,0,.78),rgba(0,0,0,0) 62%);--pos:30% 30%}
+[dir=ltr] .f-hero::before{transform:scaleX(-1)}
+.f-band{--ov:linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,.78));--pos:center 62%}
+.f-band[data-img]{padding-top:min(42vw,420px)}
+.f-emp-img{margin:0;overflow:hidden;aspect-ratio:4/5;align-self:stretch;max-height:640px}
+.f-emp-img img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 40%;transition:transform 1.6s var(--ease)}
+.f-emp:hover .f-emp-img img{transform:scale(1.03)}
+.f-emp .f-emp-l{margin-top:40px}
 .f-hero .f-lab{color:rgba(255,255,255,.6)}
 .f-hero .f-h1{color:#fff}
 .f-sub{margin:26px 0 0;max-width:40ch;font-size:1.12rem;font-weight:300;line-height:1.6;color:rgba(255,255,255,.72)}
@@ -4127,7 +4136,7 @@ html{background:var(--bg)}
 .f-steps h3{font-size:1.5rem !important;margin:0 0 12px}
 .f-steps p{margin:0;color:var(--mut);line-height:1.7;max-width:34ch}
 
-.f-emp{--fbg:var(--blk);color:#fff;margin-top:140px;padding:120px 0;display:grid;grid-template-columns:1.1fr .9fr;gap:80px;align-items:end}
+.f-emp{--fbg:var(--blk);color:#fff;margin-top:140px;padding:120px 0;display:grid;grid-template-columns:1fr 1fr;gap:80px;align-items:center}
 .f-emp .f-lab{color:rgba(255,255,255,.55)}
 .f-emp .f-h2{color:#fff}
 .f-p{margin:22px 0 36px;max-width:42ch;font-size:1.08rem;font-weight:300;line-height:1.7;color:rgba(255,255,255,.7)}
@@ -4158,6 +4167,7 @@ html{background:var(--bg)}
  .f-q-go{grid-column:1/-1;min-height:56px;margin:22px 0 0}
  .f-rail{grid-auto-columns:calc((100% - 24px)/2.3)}
  .f-emp{grid-template-columns:1fr;gap:56px}
+ .f-emp-img{aspect-ratio:4/3;order:-1}
  .f-steps,.f-guides{grid-template-columns:1fr;gap:28px}
  .f-steps span{margin-bottom:20px}
 }
@@ -4547,7 +4557,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title|tr }}"><meta property="og:description" content="{{ desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary_large_image">
 {% if ld %}<script type="application/ld+json">{{ ld|tojson }}</script>{% endif %}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="icon" href="/favicon.ico?v=4" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=4"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=4"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=4"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
-<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@200..700&display=swap" rel="stylesheet"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@200..700&display=swap" rel="stylesheet"><link rel="manifest" href="/manifest.webmanifest">{% if request.path == '/' and IMG.hero %}<link rel="preload" as="image" href="{{ IMG.hero_m }}" media="(max-width:900px)"><link rel="preload" as="image" href="{{ IMG.hero }}" media="(min-width:901px)">{% endif %}<link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
 <script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'light';if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body class="{{ 'is-home' if request.path == '/' }}"><a class="skip" href="#mn">דלג לתוכן</a>
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.1A8 8 0 1 1 21 12z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
 <div id="ld"><span class="mark tj ld-m">TJ</span></div>
@@ -4567,7 +4577,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 10.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 10.2 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4714,7 +4724,7 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 
 T["home"] = """{% extends 'base' %}{% block c %}{% set PER = {'month': 'לחודש', 'job': 'לעבודה'} %}
-<section class="f-hero fb"{% if HERO_IMG %} data-img style="--img:url('{{ HERO_IMG }}')"{% endif %} aria-labelledby="ht"><div>
+<section class="f-hero fb"{% if IMG.hero %} data-img style="--img:url('{{ IMG.hero }}');--imgm:url('{{ IMG.hero_m }}')"{% endif %} aria-labelledby="ht"><div>
 <p class="f-lab">עבודה לנוער · גילאי 14 עד 21</p>
 <h1 class="f-h1" id="ht">ההזדמנות הבאה שלך<br>מתחילה כאן.</h1>
 <p class="f-sub">משרות שמתאימות לגיל, לשעות, לעיר ולחיים שלך.</p>
@@ -4733,7 +4743,7 @@ T["home"] = """{% extends 'base' %}{% block c %}{% set PER = {'month': 'לחוד
 <span class="f-job-m">{{ j.city|tr }} · {% if j.max_age %}{{ ('Ages %d to %d' if lang == 'en' else 'גילאי %d עד %d')|format(j.min_age, j.max_age) }}{% else %}{{ ('From age %d' if lang == 'en' else 'מגיל %d')|format(j.min_age) }}{% endif %} · <bdi dir="ltr">{{ '%02d'|format(j.start_h) }}:00–{{ '%02d'|format(j.end_h) }}:00</bdi></span>
 <span class="f-more">לפרטים</span></a>{% endfor %}</div></section>{% endif %}
 
-<section class="f-band fb" aria-label="האתר במספרים"><p class="f-quote f-rv">עבודה ראשונה היא הרבה יותר מכסף. זה הניסיון, העצמאות והביטחון שנשארים איתך.</p>
+<section class="f-band fb"{% if IMG.band %} data-img style="--img:url('{{ IMG.band }}');--imgm:url('{{ IMG.band_m }}')"{% endif %} aria-label="האתר במספרים"><p class="f-quote f-rv">עבודה ראשונה היא הרבה יותר מכסף. זה הניסיון, העצמאות והביטחון שנשארים איתך.</p>
 <dl class="f-nums f-rv"><div><dt>משרות פתוחות</dt><dd data-n="{{st.jobs}}">{{st.jobs}}</dd></div><div><dt>עסקים ומעסיקים</dt><dd data-n="{{st.biz}}">{{st.biz}}</dd></div><div><dt>חשבונות באתר</dt><dd data-n="{{st.users}}">{{st.users}}</dd></div><div><dt>משרות שאוישו דרכנו</dt><dd data-n="{{st.filled}}">{{st.filled}}</dd></div></dl></section>
 
 <section class="f-sec" aria-labelledby="ct"><div class="f-head f-rv"><div><p class="f-lab">תחומים</p><h2 class="f-h2" id="ct">במה בא לך לעבוד?</h2></div><a class="f-link" href="/jobs">לכל המשרות</a></div>
@@ -4746,8 +4756,9 @@ T["home"] = """{% extends 'base' %}{% block c %}{% set PER = {'month': 'לחוד
 
 <section class="f-emp fb" aria-labelledby="em"><div class="f-rv"><p class="f-lab">לעסקים</p><h2 class="f-h2" id="em">מחפשים כוח צעיר?</h2><p class="f-p">מגיעים לבני נוער עם מוטיבציה, ומוצאים את האנשים הנכונים לעסק שלכם.</p>
 <div class="f-btns"><a class="f-btn" href="/post">פרסום משרה</a><a class="f-btn line" href="/employers">איך זה עובד לעסקים</a></div>
+<ul class="f-emp-l"><li><b>01</b>בודקים כל משרה מול חוק עבודת הנוער</li><li><b>02</b>מועמדים מגיעים עם פרופיל וגיל</li><li><b>03</b>מנהלים הכול ממקום אחד: סטטוסים וצ'אט</li></ul>
 <p class="emp-price">{% if pay_on %}<b>תשלום חד-פעמי</b> <span>{% for t in TIERS %}{{ TIER_LABEL[t]|tr }}: {{ ('Free' if lang == 'en' else 'חינם') if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% else %}<b>כרגע הפרסום בחינם.</b>{% endif %}</p></div>
-<ul class="f-emp-l f-rv"><li><b>01</b>בודקים כל משרה מול חוק עבודת הנוער</li><li><b>02</b>מועמדים מגיעים עם פרופיל וגיל</li><li><b>03</b>מנהלים הכול ממקום אחד: סטטוסים וצ'אט</li></ul></section>
+{% if IMG.emp %}<figure class="f-emp-img f-rv"><picture><source media="(max-width:900px)" srcset="{{ IMG.emp_m }}"><img src="{{ IMG.emp }}" alt="{{ 'Two young employees behind a cafe counter' if lang == 'en' else 'שני עובדים צעירים מאחורי דלפק של בית קפה' }}" loading="lazy" decoding="async"></picture></figure>{% endif %}</section>
 
 {% if guides %}<section class="f-sec" aria-labelledby="gd"><div class="f-head f-rv"><div><p class="f-lab">מדריכים</p><h2 class="f-h2" id="gd">לפני העבודה הראשונה</h2></div><a class="f-link" href="/guides">לכל המדריכים</a></div>
 <div class="f-guides f-rv">{% for slug, g in guides[:3] %}<a href="/guides/{{slug}}"><b>{{ g.h1 }}</b><span>{{ g.desc }}</span><span class="f-more">לקריאה</span></a>{% endfor %}</div></section>{% endif %}
@@ -6315,8 +6326,11 @@ Claude בדק את המשרה שוב. => Claude rechecked the job.
 CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
 try: JS_V = hashlib.sha256(open(os.path.join(app.static_folder, "home.js"), "rb").read()).hexdigest()[:10]
 except OSError: JS_V = "1"
-_hero = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "hero.jpg")
-HERO_IMG = f"/static/hero.jpg?v={int(os.path.getmtime(_hero))}" if os.path.exists(_hero) else ""
+def _img(n):
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", n + ".jpg")
+    return f"/static/{n}.jpg?v={int(os.path.getmtime(p))}" if os.path.exists(p) else ""
+# תמונות דף הבית (Unsplash, רישיון חופשי). גרסת "-m" קטנה לטלפונים
+IMG = {n.replace("-", "_"): _img(n) for n in ("hero", "hero-m", "band", "band-m", "emp", "emp-m")}
 
 MANIFEST = {"name": "TeenJobs – עבודה לנוער", "short_name": "TeenJobs", "description": "משרות לבני נוער בגילאי 14–21, ליד הבית.",
             "start_url": "/?utm_source=pwa", "scope": "/", "display": "standalone", "dir": "rtl", "lang": "he",
