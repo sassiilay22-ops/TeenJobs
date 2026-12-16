@@ -610,7 +610,7 @@ def inject():
     adm = is_admin()
     ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
                reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
-    return dict(WITHDRAWN=WITHDRAWN, DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(HERO_IMG=HERO_IMG, WITHDRAWN=WITHDRAWN, DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
 
@@ -3948,134 +3948,255 @@ html{background:var(--bg)}
 .agew .i{color:var(--warn);flex:none;margin-top:2px}
 .wd{display:inline}.wd .btn{padding:6px 10px;font-size:.82rem}
 
+
+/* ================= 10.1 – שפה עיצובית יוקרתית: שחור-לבן, קווים דקים, טיפוגרפיה רזה ================= */
+:root,[data-theme=light]{--bg:#FFFFFF;--sf:#FFFFFF;--ink:#0A0A0A;--line:rgba(10,10,10,.14);--on:#0A0A0A;--mut:#6E6E6E;--soft:#EDEDED;--lv:#F4F4F4;--bl:#F4F4F4;--pl:#F4F4F4;
+--mint:#F4F4F4;--peach:#F4F4F4;--lilac:#F4F4F4;--v:#1F4DFF;--b:#1F4DFF;--b2:#0A0A0A;--n:#1F4DFF;--gold:#1F4DFF;--volt:#1F4DFF;--eb:#1F4DFF;--eb2:#0A0A0A;--navy:#0A0A0A;--navy2:#141414;--navy3:#262626;
+--ok:#0F7B3B;--warn:#A15C00;--bad:#C81E3A;--blk:#0A0A0A;--f:"Heebo","Rubik",system-ui,sans-serif;--disp:var(--f);--sh:none;--sh2:none;--focus:0 0 0 2px var(--ink);--ease:cubic-bezier(.22,.61,.36,1)}
+[data-theme=dark]{--bg:#0A0A0A;--sf:#111111;--ink:#F2F2F2;--line:rgba(255,255,255,.14);--on:#0A0A0A;--mut:#9C9C9C;--soft:#1E1E1E;--lv:#161616;--bl:#161616;--pl:#161616;
+--mint:#161616;--peach:#161616;--lilac:#161616;--v:#5C7CFF;--b:#5C7CFF;--b2:#F2F2F2;--n:#5C7CFF;--volt:#5C7CFF;--eb:#5C7CFF;--eb2:#F2F2F2;--focus:0 0 0 2px var(--ink);--ok:#4ADE80;--warn:#F5B54A;--bad:#FF6B81}
+html{background:var(--bg)}
+:is(html,[data-theme]) body{font-family:var(--f);font-weight:400;letter-spacing:0;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+:is(html,[data-theme]) body :is(h1,h2,h3,h4){font-family:var(--f);font-weight:300;letter-spacing:-.015em}
+:is(html,[data-theme]) body :is(b,strong){font-weight:600}
+/* בלי פינות מעוגלות, צללים והילות. עיגולים אמיתיים (תמונת משתמש, נקודות) נשארים */
+:is(html,[data-theme]) body *:not(.av):not(.dot):not([type=radio]):not(.sw):not(.sw *):not(.ld-m){border-radius:0 !important}
+:is(html,[data-theme]) body *:not(.f-keep){box-shadow:none !important;text-shadow:none !important}
+:is(html,[data-theme]) body *{backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
+:is(html,[data-theme]) :focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+::selection{background:var(--ink);color:var(--bg)}
+#ld{display:none !important}
+:is(html,[data-theme]) main{animation:none}
+
+/* ניווט */
+:is(html,[data-theme]) .nav{min-height:72px;background:var(--bg);border-bottom:1px solid var(--line);transition:background .4s var(--ease),color .4s var(--ease),border-color .4s}
+:is(html,[data-theme]) .logo{font:600 1rem/1 var(--f);letter-spacing:.28em;text-transform:uppercase;color:var(--ink);gap:0}
+:is(html,[data-theme]) .logo .mark{display:none}
+:is(html,[data-theme]) .links a{background:none !important;color:inherit;font-weight:400;font-size:.95rem;padding:8px 2px;margin:0 12px;position:relative}
+:is(html,[data-theme]) .links a::after{content:"";position:absolute;inset:auto 0 0;height:1px;background:currentColor;transform:scaleX(0);transform-origin:right;transition:transform .35s var(--ease)}
+[dir=ltr] .links a::after{transform-origin:left}
+:is(html,[data-theme]) .links a:hover::after,:is(html,[data-theme]) .links a[aria-current]::after{transform:scaleX(1)}
+:is(html,[data-theme]) .nav-r>a:not(.btn):not(.ib){font-weight:400}
+:is(html,[data-theme]) .ib{background:transparent;border:0;color:inherit}
+:is(html,[data-theme]) .ubtn{background:transparent;border:1px solid var(--line);color:inherit}
+:is(html,[data-theme]) .av{background:var(--ink);color:var(--bg)}
+:is(html,[data-theme]) .user .menu{background:var(--sf);border:1px solid var(--line)}
+:is(html,[data-theme]) .crown{background:transparent;border:1px solid currentColor;color:inherit}
+/* בדף הבית: הניווט שחור ונבלע בתמונה הפותחת עד שגוללים */
+.is-home .nav:not(.sc){background:var(--blk);color:#fff;border-color:rgba(255,255,255,.12)}
+.is-home .nav:not(.sc) .logo,.is-home .nav:not(.sc) .nav-r>a:not(.btn){color:#fff}
+.is-home .nav:not(.sc) .btn{background:#fff;color:#0A0A0A;border-color:#fff}
+.is-home .nav:not(.sc) .btn:hover{background:transparent;color:#fff}
+.is-home .nav:not(.sc) .ubtn{border-color:rgba(255,255,255,.3);color:#fff}
+
+/* כפתורים */
+:is(html,[data-theme]) .btn,:is(html,[data-theme]) .btn.neon,:is(html,[data-theme]) .fin-b{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 30px;background:var(--ink) !important;color:var(--bg) !important;border:1px solid var(--ink) !important;font:500 .92rem/1 var(--f);letter-spacing:.06em;animation:none;transform:none !important;transition:background .3s var(--ease),color .3s var(--ease)}
+:is(html,[data-theme]) .btn:hover,:is(html,[data-theme]) .btn.neon:hover{background:transparent !important;color:var(--ink) !important}
+:is(html,[data-theme]) .btn.sm{min-height:38px;padding:0 18px;font-size:.85rem}
+:is(html,[data-theme]) .btn.lg{min-height:56px;padding:0 38px}
+:is(html,[data-theme]) .btn:is(.ghost,.white){background:transparent !important;color:var(--ink) !important;border:1px solid var(--line) !important}
+:is(html,[data-theme]) .btn:is(.ghost,.white):hover{border-color:var(--ink) !important}
+:is(html,[data-theme]) .btn.danger{background:transparent !important;color:var(--bad) !important;border-color:var(--bad) !important}
+
+/* משטחים, טפסים ותגיות */
+:is(html,[data-theme]) .card{background:var(--sf);border:1px solid var(--line)}
+:is(html,[data-theme]) :is(input,select,textarea){background:transparent;border:0;border-bottom:1px solid var(--line);padding-inline:2px;color:var(--ink);font-family:var(--f);transition:border-color .25s}
+:is(html,[data-theme]) :is(input,select,textarea):is(:hover,:focus){border-bottom-color:var(--ink);box-shadow:none;outline:0}
+:is(html,[data-theme]) textarea{border:1px solid var(--line);padding:12px}
+:is(html,[data-theme]) :is([type=checkbox],[type=radio]){accent-color:var(--ink);border:0}
+:is(html,[data-theme]) label{font-weight:500}
+:is(html,[data-theme]) .tag,:is(html,[data-theme]) .tag:is(.g,.o,.p){background:transparent;color:var(--mut);border:1px solid var(--line);font-weight:500;font-size:.76rem;letter-spacing:.04em;padding:3px 8px}
+:is(html,[data-theme]) .tag.g{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+:is(html,[data-theme]) .tag.o{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+:is(html,[data-theme]) .flash{background:var(--ink);color:var(--bg);border:0;border-inline-start:3px solid var(--v)}
+:is(html,[data-theme]) .agew{border-radius:0;background:transparent;border:1px solid var(--warn)}
+:is(html,[data-theme]) .adminbar{background:var(--ink);color:var(--bg)}
+:is(html,[data-theme]) .dh{background:var(--blk) !important;color:#fff}
+:is(html,[data-theme]) .dh :is(h1,h2,p,small,span,b){color:#fff}
+
+/* כרטיס משרה: טיפוגרפי, קו עליון דק, בלי קופסה */
+:is(html,[data-theme]) .job{background:transparent;border:0;border-top:1px solid var(--ink);padding:20px 0 4px;transform:none !important;transition:none}
+:is(html,[data-theme]) .job:hover{box-shadow:none}
+:is(html,[data-theme]) .job .ava{display:none}
+:is(html,[data-theme]) .job .jt{font-weight:400;font-size:1.22rem;line-height:1.3}
+:is(html,[data-theme]) .job:hover .jt{text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:1px}
+:is(html,[data-theme]) .job .wage{font:200 2.9rem/1 var(--f);letter-spacing:-.03em;color:var(--ink);margin:14px 0 8px}
+:is(html,[data-theme]) .job .wage small{font:400 .82rem var(--f);letter-spacing:0;color:var(--mut)}
+:is(html,[data-theme]) .job .meta{color:var(--mut);font-size:.88rem}
+:is(html,[data-theme]) .job .meta .i{display:none}
+:is(html,[data-theme]) .job .meta span+span::before{content:"·";margin-inline:8px 6px}
+:is(html,[data-theme]) .job .go{background:none !important;border:0 !important;color:var(--ink) !important;padding:0 !important;font-weight:500;font-size:.88rem;display:inline-flex;align-items:center;gap:10px;min-height:0}
+:is(html,[data-theme]) .job .go::after{content:"";width:26px;height:1px;background:currentColor;transition:width .35s var(--ease)}
+:is(html,[data-theme]) .job:hover .go::after{width:44px}
+:is(html,[data-theme]) .heart{background:transparent;border:0;color:var(--mut)}
+:is(html,[data-theme]) .heart.on{color:var(--ink)}
+:is(html,[data-theme]) .heart.on .i{fill:currentColor}
+
+/* פוטר ותפריט תחתון */
+:is(html,[data-theme]) footer{background:var(--blk);color:rgba(255,255,255,.55);border:0;font-weight:400;font-size:.82rem;letter-spacing:.02em;padding-top:56px}
+:is(html,[data-theme]) footer nav{gap:10px 28px;margin-bottom:26px}
+:is(html,[data-theme]) footer a{color:#fff;font-weight:400}
+:is(html,[data-theme]) footer a:hover{text-decoration:underline;text-underline-offset:4px}
+:is(html,[data-theme]) .tabbar{background:var(--bg);border-top:1px solid var(--line)}
+:is(html,[data-theme]) .tabbar a{color:var(--mut);font-weight:400}
+:is(html,[data-theme]) .tabbar a:is([aria-current],:hover){color:var(--ink)}
+
 /* ================= דף הבית ================= */
-.h10{position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.85fr);gap:56px;align-items:center;padding:64px 0 76px;color:#EEF3FF}
-.h10::before{content:"";position:absolute;z-index:-2;inset:-24px calc(50% - 50vw) 0;background:var(--navy)}
-.h10::after{content:"TJ";position:absolute;z-index:-1;inset-inline-end:-6vw;bottom:-11vw;font:700 34vw/1 var(--disp);color:transparent;-webkit-text-stroke:1px rgba(91,140,255,.16);pointer-events:none;user-select:none}
-[dir=ltr] .h10::after{inset-inline-end:auto;inset-inline-start:-6vw}
-.h10-k{display:inline-flex;align-items:center;gap:10px;margin:0 0 22px;padding:6px 14px 6px 12px;border:1px solid rgba(169,198,255,.25);border-radius:999px;font-size:.9rem;font-weight:600;color:#C9D6F5}
-.h10-k .dot{width:8px;height:8px;border-radius:50%;background:var(--volt);box-shadow:0 0 0 0 rgba(198,255,61,.6);animation:h10p 2.4s infinite}
-@keyframes h10p{70%{box-shadow:0 0 0 9px rgba(198,255,61,0)}100%{box-shadow:0 0 0 0 rgba(198,255,61,0)}}
-.h10-t{font:700 clamp(3.7rem,8.6vw,7.6rem)/.86 var(--disp);letter-spacing:-.005em;margin:0 0 22px;color:#fff}
-.h10-t em{font-style:normal;color:var(--volt);position:relative;white-space:nowrap}
-.h10-s{font-size:1.15rem;line-height:1.6;color:#B9C6E8;max-width:36ch;margin:0 0 30px}
-.h10-q{display:grid;grid-template-columns:1.5fr 1fr .62fr 1.05fr auto;align-items:stretch;background:#fff;border-radius:18px;padding:6px;box-shadow:0 30px 60px -30px rgba(0,0,0,.8);color:#0B1230}
-.h10-q label{display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 14px;border-inline-start:1px solid #E1E7F6;min-width:0;cursor:text}
-.h10-q label:first-child{border:0}
-.h10-q label span{font-size:.72rem;font-weight:700;color:#55608A;letter-spacing:.02em}
-:is(html,[data-theme]) .h10-q input,:is(html,[data-theme]) .h10-q select{border:0;background:transparent;padding:2px 0;color:#0B1230;font-weight:600;font-size:.98rem;box-shadow:none;width:100%;min-height:28px}
-:is(html,[data-theme]) .h10-q input::placeholder{color:#8590B5;font-weight:400}
-:is(html,[data-theme]) .h10-q input:focus,:is(html,[data-theme]) .h10-q select:focus{box-shadow:none}
-.h10-q label:focus-within{background:#F1F5FF;border-radius:12px}
-:is(html,[data-theme]) .h10-go{border-radius:13px;padding:0 24px;font-size:1rem;gap:8px;display:inline-flex;align-items:center}
-.h10-hint{margin:14px 0 0;font-size:.88rem;color:#8FA0CC}.h10-hint a{color:#DCE6FF;text-decoration:underline}
-.h10-tix{position:relative;display:grid;gap:14px;padding:10px 0}
-.tix{--r:0deg;position:relative;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto auto;gap:4px 16px;padding:18px 22px 14px;border-radius:18px;background:#fff;color:#0B1230;text-decoration:none;transform:rotate(var(--r));transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s;box-shadow:0 26px 50px -30px rgba(0,0,0,.9)}
-.tix::before,.tix::after{content:"";position:absolute;top:calc(64% - 11px);width:22px;height:22px;border-radius:50%;background:var(--navy)}
-.tix::before{left:-11px}.tix::after{right:-11px}
-.tix.t1{--r:-3deg;margin-inline-start:6%}.tix.t2{--r:2.2deg;background:var(--eb);color:#fff;margin-inline-end:4%}.tix.t3{--r:-1.2deg;background:var(--volt);margin-inline-start:12%}
-.tix:hover,.tix:focus-visible{transform:rotate(0) translateY(-4px);box-shadow:0 34px 60px -30px rgba(0,0,0,.95)}
-.tix-h{min-width:0}.tix-h b{display:block;font-weight:800;font-size:1.06rem;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tix-h small{display:block;opacity:.72;font-size:.85rem;margin-top:2px}
-.tix-w{grid-row:span 2;text-align:end;font-size:.82rem;font-weight:600;opacity:.9}.tix-w b{display:block;font:700 2.9rem/.9 var(--disp)}
-.tix-m{font-size:.82rem;font-weight:600;opacity:.8;padding-bottom:12px}
-.tix-f{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;border-top:2px dashed currentColor;border-color:color-mix(in srgb,currentColor 22%,transparent);padding-top:10px;font-size:.78rem;font-weight:700;letter-spacing:.06em;opacity:.85}
-.tix-none{border:1px dashed rgba(169,198,255,.3);border-radius:18px;padding:28px;color:#B9C6E8;text-align:center}
+.is-home main{padding-top:0}
+.fb{position:relative;isolation:isolate}
+.fb::before{content:"";position:absolute;z-index:-1;inset:0 calc(50% - 50vw);background:var(--fbg,var(--blk))}
+.f-lab{margin:0 0 18px;font:500 .78rem/1.2 var(--f);letter-spacing:.2em;text-transform:uppercase;color:var(--mut)}
+.f-h1{font:200 clamp(3rem,7.4vw,6.6rem)/.98 var(--f) !important;letter-spacing:-.035em !important;margin:0}
+.f-h2{font:200 clamp(2.2rem,4.4vw,3.8rem)/1.02 var(--f) !important;letter-spacing:-.03em !important;margin:0}
+.f-link{display:inline-flex;align-items:center;gap:12px;color:var(--ink);text-decoration:none;font-weight:500;font-size:.92rem;white-space:nowrap}
+.f-link::after,.f-more::after{content:"";width:34px;height:1px;background:currentColor;transition:width .4s var(--ease)}
+.f-link:hover::after,a:hover>.f-more::after{width:56px}
+.f-more{display:inline-flex;align-items:center;gap:12px;font-weight:500;font-size:.88rem}
+.f-btns{display:flex;flex-wrap:wrap;gap:12px}
+.f-btn{display:inline-flex;align-items:center;justify-content:center;min-height:56px;padding:0 40px;background:#fff;color:#0A0A0A;border:1px solid #fff;text-decoration:none;font:500 .95rem/1 var(--f);letter-spacing:.06em;transition:background .35s var(--ease),color .35s var(--ease)}
+.f-btn:hover{background:transparent;color:#fff}
+.f-btn.line{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
+.f-btn.line:hover{border-color:#fff}
+.f-end .f-btn{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.f-end .f-btn:hover{background:transparent;color:var(--ink)}
+.f-end .f-btn.line{background:transparent;color:var(--ink);border-color:var(--line)}
+.f-end .f-btn.line:hover{border-color:var(--ink)}
 
-.h10-num{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line);margin:0 0 72px}
-.h10-num div{padding:26px 18px 22px;border-inline-start:1px solid var(--line)}.h10-num div:first-child{border:0;padding-inline-start:0}
-.h10-num b{display:block;font:700 clamp(2.8rem,5vw,4.4rem)/.9 var(--disp);color:var(--ink)}
-.h10-num span{color:var(--mut);font-weight:600;font-size:.92rem}
-.h10-num div:first-child b{color:var(--v)}
+.f-hero{--fbg:var(--blk);color:#fff;min-height:calc(100svh - 72px);display:flex;flex-direction:column;justify-content:flex-end;padding:72px 0 0}
+.f-hero[data-img]::before{background:linear-gradient(to top,rgba(0,0,0,.82),rgba(0,0,0,.25) 55%,rgba(0,0,0,.45)),var(--img) center/cover no-repeat,var(--blk)}
+.f-hero .f-lab{color:rgba(255,255,255,.6)}
+.f-hero .f-h1{color:#fff}
+.f-sub{margin:26px 0 0;max-width:40ch;font-size:1.12rem;font-weight:300;line-height:1.6;color:rgba(255,255,255,.72)}
+.f-q{display:grid;grid-template-columns:1.6fr 1fr .6fr 1fr auto;margin:48px 0 0;border-top:1px solid rgba(255,255,255,.22);border-bottom:1px solid rgba(255,255,255,.22)}
+.f-q label{display:flex;flex-direction:column;justify-content:center;gap:6px;padding:16px 18px;border-inline-start:1px solid rgba(255,255,255,.14);cursor:text;min-width:0}
+.f-q label:first-child{border:0;padding-inline-start:0}
+.f-q label span{font:500 .7rem/1 var(--f);letter-spacing:.2em;text-transform:uppercase;color:rgba(255,255,255,.5)}
+:is(html,[data-theme]) .f-q :is(input,select){border:0;padding:0;min-height:30px;color:#fff;font:300 1.08rem var(--f);background:transparent;width:100%}
+:is(html,[data-theme]) .f-q select option{color:#0A0A0A;background:#fff}
+:is(html,[data-theme]) .f-q input::placeholder{color:rgba(255,255,255,.4)}
+.f-q label:focus-within span{color:#fff}
+.f-q-go{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-width:150px;margin:10px 0;padding:0 32px;background:#fff;color:#0A0A0A;border:1px solid #fff;font:500 .95rem/1 var(--f);letter-spacing:.06em;cursor:pointer;transition:background .35s var(--ease),color .35s var(--ease)}
+.f-q-go:hover{background:transparent;color:#fff}
+.f-hero-foot{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:22px 0 26px;font-size:.84rem;color:rgba(255,255,255,.55)}
+.f-hero-foot a{color:#fff}
+.f-scroll{display:inline-flex;align-items:center;gap:12px;text-decoration:none;color:#fff;font-size:.78rem;letter-spacing:.2em;text-transform:uppercase}
+.f-scroll i{position:relative;width:1px;height:38px;background:rgba(255,255,255,.25);overflow:hidden}
+.f-scroll i::after{content:"";position:absolute;inset:0;background:#fff;animation:fdrop 2.2s var(--ease) infinite}
+@keyframes fdrop{0%{transform:translateY(-100%)}60%,100%{transform:translateY(100%)}}
 
-.sh{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin:0 0 22px}
-.sh h2{font:700 clamp(2.4rem,4.6vw,3.6rem)/.92 var(--disp);margin:0;letter-spacing:.005em}
-.sh p{margin:6px 0 0;color:var(--mut);max-width:52ch}
-.sh .more{font-weight:700;color:var(--v);white-space:nowrap;text-decoration:none}.sh .more:hover{text-decoration:underline}
-.h10-sec{margin:0 0 88px}
+.f-sec{padding:120px 0 0}
+.f-head{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin:0 0 44px}
+.f-ctl{display:flex;align-items:center;gap:8px}
+.f-arr{width:48px;height:48px;display:grid;place-items:center;background:transparent;border:1px solid var(--line);color:var(--ink);cursor:pointer;transition:border-color .3s,background .3s,color .3s}
+.f-arr:hover{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.f-arr[data-rail="-1"] .i{transform:scaleX(-1)}
+[dir=ltr] .f-arr .i{transform:scaleX(-1)}[dir=ltr] .f-arr[data-rail="-1"] .i{transform:none}
+.f-ctl .f-link{margin-inline-start:20px}
+.f-rail{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 72px)/4);gap:24px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding-bottom:4px}
+.f-rail::-webkit-scrollbar{display:none}
+.f-job{scroll-snap-align:start;display:flex;flex-direction:column;gap:6px;min-height:330px;padding:22px 0 0;border-top:1px solid var(--ink);color:var(--ink);text-decoration:none}
+.f-job-k{font:500 .72rem/1.2 var(--f);letter-spacing:.18em;text-transform:uppercase;color:var(--mut);margin-bottom:12px}
+.f-job-t{font-weight:400 !important;font-size:1.3rem;line-height:1.3}
+.f-job:hover .f-job-t{text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:1px}
+.f-job-b{color:var(--mut);font-size:.92rem}
+.f-job-w{margin-top:auto;font:200 3.4rem/1 var(--f);letter-spacing:-.04em}
+.f-job-w small{font:400 .82rem var(--f);letter-spacing:0;color:var(--mut)}
+.f-job-m{color:var(--mut);font-size:.86rem;padding:10px 0 18px;border-bottom:1px solid var(--line)}
+.f-job .f-more{margin-top:16px}
 
-.h10-feat{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:16px;align-items:stretch}
-.h10-feat>.job{margin:0}
-.hl{grid-row:span 2;position:relative;display:flex;flex-direction:column;gap:14px;padding:28px;border-radius:24px;background:var(--navy2);color:#EEF3FF;text-decoration:none;overflow:hidden;isolation:isolate;transition:transform .25s}
-[data-theme=dark] .hl{background:var(--eb)}
-.hl::after{content:"";position:absolute;z-index:-1;width:340px;height:340px;inset-inline-end:-140px;bottom:-160px;border-radius:50%;border:56px solid rgba(198,255,61,.14)}
-.hl:hover{transform:translateY(-3px)}
-.hl .l-k{display:inline-flex;align-self:flex-start;gap:6px;align-items:center;background:var(--volt);color:var(--navy);font-weight:800;font-size:.78rem;padding:5px 10px;border-radius:999px}
-.hl h3{font:700 clamp(2.2rem,3.6vw,3rem)/.95 var(--disp);margin:6px 0 0;color:#fff}
-.hl .l-b{color:#C9D6F5;font-weight:600}
-.hl .l-w{margin-top:auto;font:700 5rem/.85 var(--disp);color:#fff}.hl .l-w small{font:600 1rem "Rubik",sans-serif;color:#C9D6F5}
-.hl .l-m{display:flex;flex-wrap:wrap;gap:8px}.hl .l-m span{border:1px solid rgba(201,214,245,.3);border-radius:999px;padding:5px 11px;font-size:.84rem;font-weight:600}
-.hl .l-go{display:inline-flex;align-items:center;gap:8px;font-weight:800;color:var(--volt)}
+.f-band{--fbg:var(--blk);color:#fff;margin-top:140px;padding:120px 0}
+.f-quote{margin:0;max-width:24ch;font:200 clamp(2rem,4vw,3.4rem)/1.15 var(--f);letter-spacing:-.025em}
+.f-nums{display:grid;grid-template-columns:repeat(4,1fr);margin:90px 0 0;border-top:1px solid rgba(255,255,255,.18)}
+.f-nums div{display:flex;flex-direction:column;padding:28px 24px 0;border-inline-start:1px solid rgba(255,255,255,.18)}
+.f-nums div:first-child{border:0;padding-inline-start:0}
+.f-nums dt{order:2;margin-top:10px;font-size:.86rem;color:rgba(255,255,255,.55)}
+.f-nums dd{order:1;margin:0;font:200 clamp(3rem,5.4vw,4.8rem)/1 var(--f);letter-spacing:-.04em}
 
-.h10-cat{display:grid;grid-template-columns:1fr 1fr;column-gap:40px;border-top:1px solid var(--line)}
-.ci{display:grid;grid-template-columns:44px 1fr auto 24px;align-items:center;gap:14px;padding:18px 12px;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none;border-radius:0;transition:background .2s,color .2s,padding .2s}
-.ci-n{font:700 1.1rem/1 var(--disp);color:var(--mut);letter-spacing:.06em}
-.ci-t{font-weight:700;font-size:1.12rem}
-.ci-c{font-size:.85rem;font-weight:600;color:var(--mut);white-space:nowrap}
-.ci .i{transition:transform .2s;color:var(--v)}
-[dir=ltr] .ci .i{transform:scaleX(-1)}
-.ci:hover,.ci:focus-visible{background:var(--eb);color:#fff;padding-inline:20px;border-radius:12px}
-.ci:hover .ci-n,.ci:hover .ci-c,.ci:hover .i,.ci:focus-visible .ci-n,.ci:focus-visible .ci-c,.ci:focus-visible .i{color:#fff}
-.ci:hover .i{transform:translateX(-4px)}[dir=ltr] .ci:hover .i{transform:scaleX(-1) translateX(-4px)}
-.ci.hot .ci-c{color:var(--v)}.ci.hot .ci-c::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--volt);margin-inline-end:6px;box-shadow:0 0 0 1px rgba(11,18,48,.2)}
+.f-cats{display:grid;grid-template-columns:1fr 1fr;column-gap:64px;border-top:1px solid var(--line)}
+.f-cats a{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:24px 0;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none;position:relative}
+.f-cats a::after{content:"";position:absolute;inset:auto 0 -1px;height:1px;background:var(--ink);transform:scaleX(0);transform-origin:right;transition:transform .5s var(--ease)}
+[dir=ltr] .f-cats a::after{transform-origin:left}
+.f-cats a:hover::after{transform:scaleX(1)}
+.f-cat-t{font-weight:300;font-size:1.45rem;letter-spacing:-.01em;transition:transform .5s var(--ease)}
+.f-cats a:hover .f-cat-t{transform:translateX(-10px)}[dir=ltr] .f-cats a:hover .f-cat-t{transform:translateX(10px)}
+.f-cat-c{font-size:.84rem;color:var(--mut);white-space:nowrap}
 
-.h10-how{display:grid;grid-template-columns:repeat(3,1fr);gap:0;counter-reset:s}
-.hw{position:relative;padding:0 0 0 28px;padding-inline:0 28px}
-.hw+.hw{border-inline-start:1px solid var(--line);padding-inline-start:28px}
-.hw b{display:block;font:700 7.5rem/.8 var(--disp);color:transparent;-webkit-text-stroke:2px var(--v);margin-bottom:10px}
-.hw h3{margin:0 0 6px;font-size:1.25rem}.hw p{margin:0;color:var(--mut);line-height:1.6}
+.f-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:40px}
+.f-steps li{border-top:1px solid var(--ink);padding-top:22px}
+.f-steps span{display:block;font:500 .78rem/1 var(--f);letter-spacing:.2em;color:var(--mut);margin-bottom:46px}
+.f-steps h3{font-size:1.5rem !important;margin:0 0 12px}
+.f-steps p{margin:0;color:var(--mut);line-height:1.7;max-width:34ch}
 
-.h10-emp{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center;background:var(--eb);color:#fff;border-radius:28px;padding:52px;position:relative;overflow:hidden;isolation:isolate}
-.h10-emp::before{content:"";position:absolute;z-index:-1;inset:auto auto -45% -10%;width:520px;height:520px;border-radius:50%;background:radial-gradient(closest-side,rgba(6,10,28,.35),transparent)}
-.h10-emp h2{font:700 clamp(2.8rem,5.4vw,4.6rem)/.9 var(--disp);margin:0 0 14px;color:#fff}
-.h10-emp p{color:#E3EBFF;font-size:1.08rem;line-height:1.6;max-width:40ch;margin:0 0 26px}
-.h10-emp .row{gap:12px;flex-wrap:wrap}
-:is(html,[data-theme]) .h10-emp .btn{background:var(--volt);color:var(--navy)}
-:is(html,[data-theme]) .h10-emp .btn:hover{background:#D7FF73}
-:is(html,[data-theme]) .h10-emp .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.45)}
-.h10-emp ul{list-style:none;padding:0;margin:0 0 26px;display:grid;gap:8px}.h10-emp li{display:flex;gap:10px;align-items:center;font-weight:600}.h10-emp li .i{color:var(--volt)}
-.inb{background:#fff;color:#0B1230;border-radius:20px;padding:18px;box-shadow:0 40px 70px -40px rgba(6,10,28,.9);transform:rotate(-1.5deg)}
-.inb-h{display:flex;justify-content:space-between;align-items:center;font-weight:800;margin:0 0 10px}.inb-h small{color:#55608A;font-weight:600}
-.inb-r{display:grid;grid-template-columns:36px 1fr auto;gap:12px;align-items:center;padding:11px 4px;border-top:1px solid #E6ECFA}
-.inb-r i{width:36px;height:36px;border-radius:50%;background:#DCE6FF;display:grid;place-items:center;font-style:normal;font-weight:800;color:#2F6BFF}
-.inb-r span{display:grid;gap:6px}.inb-r span s{display:block;height:8px;border-radius:9px;background:#E3E9F7;text-decoration:none}.inb-r span s+s{width:60%;background:#EEF2FA}
-.inb-r em{font-style:normal;font-size:.76rem;font-weight:800;padding:4px 9px;border-radius:999px;background:#EAF0FF;color:#1E4FD8}
-.inb-r em.ok{background:var(--volt);color:#0B1230}
+.f-emp{--fbg:var(--blk);color:#fff;margin-top:140px;padding:120px 0;display:grid;grid-template-columns:1.1fr .9fr;gap:80px;align-items:end}
+.f-emp .f-lab{color:rgba(255,255,255,.55)}
+.f-emp .f-h2{color:#fff}
+.f-p{margin:22px 0 36px;max-width:42ch;font-size:1.08rem;font-weight:300;line-height:1.7;color:rgba(255,255,255,.7)}
+.f-emp-l{list-style:none;margin:0;padding:0;border-top:1px solid rgba(255,255,255,.18)}
+.f-emp-l li{display:flex;gap:22px;align-items:baseline;padding:20px 0;border-bottom:1px solid rgba(255,255,255,.18);font-weight:300;font-size:1.05rem}
+.f-emp-l b{font:500 .74rem/1 var(--f) !important;letter-spacing:.2em;color:rgba(255,255,255,.45)}
+.emp-price{margin:26px 0 0;font-size:.86rem;color:rgba(255,255,255,.55)}.emp-price b{color:#fff;font-weight:500}
 
-.emp-price{margin:18px 0 0;font-size:.92rem;color:#DCE6FF}.emp-price b{color:#fff}
-.h10-g{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.gl{display:flex;flex-direction:column;gap:8px;padding:22px;border:1px solid var(--line);border-radius:18px;text-decoration:none;color:var(--ink);transition:border-color .2s}
-.gl:hover{border-color:var(--eb)}.gl small{color:var(--v);font-weight:800;font-size:.75rem;letter-spacing:.08em}.gl b{font-size:1.1rem}.gl span{color:var(--mut);font-size:.92rem;line-height:1.55}
+.f-guides{display:grid;grid-template-columns:repeat(3,1fr);gap:40px}
+.f-guides a{display:flex;flex-direction:column;gap:12px;padding-top:22px;border-top:1px solid var(--ink);color:var(--ink);text-decoration:none}
+.f-guides b{font-weight:400 !important;font-size:1.25rem;line-height:1.35}
+.f-guides a:hover b{text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:1px}
+.f-guides span:not(.f-more){color:var(--mut);line-height:1.65;font-size:.94rem}
+.f-guides .f-more{margin-top:6px}
 
-.h10-end{position:relative;text-align:center;padding:84px 20px 92px;margin:0 0 40px;border-radius:32px;background:var(--navy);color:#fff;overflow:hidden;isolation:isolate}
-.h10-end::before{content:"";position:absolute;z-index:-1;inset:0;background:radial-gradient(60% 80% at 50% 120%,rgba(47,107,255,.55),transparent 70%)}
-.h10-end h2{font:700 clamp(4rem,13vw,10.5rem)/.82 var(--disp);margin:0 0 18px;color:#fff}
-.h10-end h2 em{font-style:normal;color:var(--volt)}
-.h10-end p{color:#B9C6E8;font-size:1.1rem;margin:0 auto 28px;max-width:44ch}
-.h10-end .row{justify-content:center;gap:12px;flex-wrap:wrap}
-:is(html,[data-theme]) .h10-end .btn.ghost{color:#fff;border-color:rgba(255,255,255,.4)}
+.f-end{padding:160px 0 60px;text-align:start}
+.f-end .f-h1{margin-bottom:44px}
+
+.js .f-rv{opacity:0;transform:translateY(28px);transition:opacity 1s var(--ease),transform 1s var(--ease)}
+.js .f-rv.in{opacity:1;transform:none}
 
 @media (max-width:1000px){
- .h10{grid-template-columns:minmax(0,1fr);gap:36px;padding:40px 0 52px}
- .h10-tix{grid-template-columns:repeat(3,minmax(240px,1fr));overflow-x:auto;scroll-snap-type:x mandatory;padding:12px 4px 18px;margin-inline:-4px}
- .tix{scroll-snap-align:start;margin:0 !important}
- .h10-q{grid-template-columns:1fr 1fr}.h10-q label{border:0;border-bottom:1px solid #E1E7F6}.h10-q label:first-child{grid-column:1/-1}
- .h10-q label:nth-child(4){grid-column:1/-1}.h10-go{grid-column:1/-1;min-height:50px;justify-content:center;margin-top:6px}
- .h10-feat{grid-template-columns:1fr 1fr}.hl{grid-column:1/-1;grid-row:auto}
- .h10-emp{grid-template-columns:1fr;padding:34px 24px}
+ .f-q{grid-template-columns:1fr 1fr;border-bottom:0}
+ .f-q label{border:0;border-bottom:1px solid rgba(255,255,255,.18);padding-inline:0}
+ .f-q label:first-child{grid-column:1/-1}
+ .f-q label:nth-child(3){padding-inline-start:18px;border-inline-start:1px solid rgba(255,255,255,.14)}
+ .f-q label:nth-child(4){grid-column:1/-1}
+ .f-q-go{grid-column:1/-1;min-height:56px;margin:22px 0 0}
+ .f-rail{grid-auto-columns:calc((100% - 24px)/2.3)}
+ .f-emp{grid-template-columns:1fr;gap:56px}
+ .f-steps,.f-guides{grid-template-columns:1fr;gap:28px}
+ .f-steps span{margin-bottom:20px}
 }
 @media (max-width:700px){
- .h10-t{font-size:clamp(3.4rem,17vw,5rem)}
- .h10-num{grid-template-columns:1fr 1fr;margin-bottom:56px}.h10-num div:nth-child(3){border:0;padding-inline-start:0}.h10-num div:nth-child(n+3){border-top:1px solid var(--line)}
- .h10-feat,.h10-cat,.h10-how,.h10-g{grid-template-columns:1fr}
- .hw,.hw+.hw{padding:0 0 22px;border:0;border-bottom:1px solid var(--line);margin-bottom:22px}.hw b{font-size:5.4rem}
- .sh{flex-direction:column;align-items:flex-start}
- .h10-sec{margin-bottom:64px}
- .hl .l-w{font-size:4rem}
- .h10-end{border-radius:24px;padding:60px 18px 66px}
+ .f-hero{min-height:auto;padding-top:56px}
+ .f-h1{font-size:clamp(2.7rem,12.5vw,4rem) !important}
+ .f-sec{padding-top:88px}
+ .f-head{flex-direction:column;align-items:flex-start;margin-bottom:30px}
+ .f-ctl .f-arr{display:none}.f-ctl .f-link{margin:0}
+ .f-rail{grid-auto-columns:80%;gap:18px}
+ .f-band,.f-emp{margin-top:96px;padding:88px 0}
+ .f-nums{grid-template-columns:1fr 1fr;margin-top:60px}
+ .f-nums div:nth-child(3){border:0;padding-inline-start:0}
+ .f-nums div:nth-child(n+3){border-top:1px solid rgba(255,255,255,.18);margin-top:28px}
+ .f-cats{grid-template-columns:1fr}
+ .f-cat-t{font-size:1.25rem}
+ .f-end{padding-top:110px}
+ .f-hero-foot .f-scroll{display:none}
+ .f-btn{width:100%}
 }
-:is(html,[data-theme]) .dh{background:linear-gradient(120deg,#0B1230,#1E4FD8 70%,#2F6BFF);color:#fff}:is(html,[data-theme]) .dh :is(h1,h2,p,small){color:#fff}
-@media (prefers-reduced-motion:reduce){.h10-k .dot{animation:none}.tix,.ci,.job,.hl{transition:none}.tix{transform:none}}
+/* תיקונים: כלל ישן (.js li) תופס כל רשימה באתר, כי ל-html יש class="js" */
+:is(html,[data-theme]) .f-steps li{display:block;padding:22px 0 0;margin:0;background:none;border:0;border-top:1px solid var(--ink)}
+:is(html,[data-theme]) .f-emp-l li{display:flex;grid-template-columns:none;padding:20px 0;margin:0;background:none;border:0;border-bottom:1px solid rgba(255,255,255,.18)}
+:is(html,[data-theme]) .f-emp-l li>b{display:inline;width:auto;height:auto;background:none;color:rgba(255,255,255,.45);flex:0 0 auto}
+/* ריווח אותיות רק באנגלית: בעברית הוא פוגע בקריאוּת */
+[dir=rtl] :is(.f-lab,.f-job-k,.f-steps span,.f-emp-l b,.f-q label span,.f-scroll,.logo){letter-spacing:.04em}
+[dir=rtl] .logo{letter-spacing:.22em}
+::picker-icon{color:currentColor;opacity:.45}
+.f-q select::picker-icon{color:#fff;opacity:.6}
+/* משטחים צבעוניים ישנים: הבחירה מסומנת בשחור, המידע מופרד בקווים */
+:is(html,[data-theme]) :is(.st.hl,.kc input:checked+span,.seg input:checked+span,.big .card:nth-child(1)){background:var(--ink) !important;color:var(--bg) !important;border-color:var(--ink) !important}
+:is(html,[data-theme]) :is(.st.hl,.kc input:checked+span,.big .card:nth-child(1)) :is(*,small,.i,b,p,h2,h3){color:inherit !important}
+:is(html,[data-theme]) .big .card{background:transparent !important;color:var(--ink) !important;border:1px solid var(--line);transform:none !important}
+:is(html,[data-theme]) .big .card:not(:nth-child(1)):hover{border-color:var(--ink)}
+:is(html,[data-theme]) .ava.lg{background:transparent !important;color:var(--ink) !important;border:1px solid var(--line)}
+:is(html,[data-theme]) .facts>div{background:transparent !important;border:0;border-top:1px solid var(--line);padding-inline:0}
+:is(html,[data-theme]) :is(.pnote,.fi,.cc){background:transparent !important;border:1px solid var(--line)}
+:is(html,[data-theme]) .flow3 li>b,:is(html,[data-theme]) .js li>b{background:transparent !important;color:var(--ink);border:1px solid var(--line)}
+@media (prefers-reduced-motion:reduce){.f-rv{opacity:1;transform:none;transition:none}.f-scroll i::after{animation:none}.f-cats a::after,.f-cat-t{transition:none}}
 """
 
 # ===================== תבניות =====================
@@ -4422,12 +4543,12 @@ T["qr"] = """{% extends 'base' %}{% block c %}<div class="card narrow qr"><h1> �
 
 
 T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" dir="{{ 'ltr' if lang=='en' else 'rtl' }}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#060A1C"><meta name="description" content="{{ desc|tr }}"><meta name="robots" content="{{ 'noindex,follow' if noindex else 'index,follow,max-snippet:-1' }}"><link rel="canonical" href="{{ canon }}">{% if GSV %}<meta name="google-site-verification" content="{{ GSV }}">{% endif %}
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0A0A0A"><meta name="description" content="{{ desc|tr }}"><meta name="robots" content="{{ 'noindex,follow' if noindex else 'index,follow,max-snippet:-1' }}"><link rel="canonical" href="{{ canon }}">{% if GSV %}<meta name="google-site-verification" content="{{ GSV }}">{% endif %}
 <meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title|tr }}"><meta property="og:description" content="{{ desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary_large_image">
 {% if ld %}<script type="application/ld+json">{{ ld|tojson }}</script>{% endif %}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="icon" href="/favicon.ico?v=4" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=4"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=4"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=4"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
-<link href="https://fonts.googleapis.com/css2?family=Karantina:wght@400;700&family=Rubik:wght@400..900&display=swap" rel="stylesheet"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
-<script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'dark';if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body><a class="skip" href="#mn">דלג לתוכן</a>
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@200..700&display=swap" rel="stylesheet"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
+<script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'light';if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body class="{{ 'is-home' if request.path == '/' }}"><a class="skip" href="#mn">דלג לתוכן</a>
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.1A8 8 0 1 1 21 12z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
 <div id="ld"><span class="mark tj ld-m">TJ</span></div>
 <header class="nav" id="nv"><a class="logo" href="/" aria-label="{{BRAND}} – דף הבית"><span class="mark tj" aria-hidden="true">TJ</span>{{BRAND}}</a>
@@ -4446,7 +4567,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 10.0 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 10.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4468,7 +4589,7 @@ T["card"] = """<article class="job"><a class="stretch" href="/job/{{j.id}}" aria
 <div class="row top"><div class="ava" aria-hidden="true"><svg class="i"><use href="#i-{{ TICON.get(j.jtype,'briefcase') }}"/></svg></div><div class="grow"><b class="jt">{{j.title}}</b><span class="mut sm">{{j.business}}{% if j.verified %} <svg class="i vf"><use href="#i-shield"/></svg>{% endif %}</span></div>
 <form method="post" action="/fav/{{j.id}}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה"><svg class="i"><use href="#i-heart"/></svg></button></form></div>
 <div class="wage">{{ '%g'|format(j.wage) }} <small>₪ {{ {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') }}</small></div>
-<div class="meta"><span><svg class="i"><use href="#i-pin"/></svg> {{j.city|tr}}</span><span><svg class="i"><use href="#i-clock"/></svg> {{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</span><span>{% if j.max_age %}{{ ('Ages %d–%d' if lang == 'en' else 'גילאי %d–%d')|format(j.min_age, j.max_age) }}{% else %}מגיל {{j.min_age}}{% endif %}</span></div>
+<div class="meta"><span><svg class="i"><use href="#i-pin"/></svg> {{j.city|tr}}</span><span><svg class="i"><use href="#i-clock"/></svg> {{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</span><span>{% if j.max_age %}{{ ('Ages %d to %d' if lang == 'en' else 'גילאי %d עד %d')|format(j.min_age, j.max_age) }}{% else %}מגיל {{j.min_age}}{% endif %}</span></div>
 <div><span class="tag">{{j.duration|tr}}</span>{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if j.weekend %}<span class="tag p">סופי שבוע</span>{% endif %}{% if me and me.city and me.city==j.city %}<span class="tag">קרוב אליך</span>{% endif %}{% if not j.verified %}{% if j.ai_ok %}<span class="tag">נבדק אוטומטית</span>{% else %}<span class="tag o">לא מאומת</span>{% endif %}{% endif %}</div>
 <div class="foot"><small class="mut">פורסם {{ j.created|ago }}{% if j.cnt %} · <span class="stars">★</span> {{ '%.1f'|format(j.avg) }}{% endif %}</small><span class="go">לצפייה במשרה</span></div></article>"""
 
@@ -4525,7 +4646,7 @@ T["job"] = """{% extends 'base' %}{% block c %}
 {% if j.phone %}{% if me %}<p>טלפון ליצירת קשר: <a href="tel:{{j.phone|tel}}" dir="ltr"><b>{{j.phone|phone}}</b></a></p>{% else %}<p class="mut sm">התחברו כדי לראות את הטלפון של המעסיק.</p>{% endif %}{% endif %}
 {% if j.address %}{% if me %}<p><svg class="i"><use href="#i-pin"/></svg> כתובת: <b>{{j.address}}</b></p>{% else %}<p class="mut sm">התחברו כדי לראות את הכתובת.</p>{% endif %}{% endif %}
 {% if ap %}<p><span class="tag g">הגשת מועמדות · סטטוס: {{ap.status|tr}}</span></p><a class="btn lg" href="/chat/{{ap.id}}" style="width:100%"><svg class="i"><use href="#i-chat"/></svg> צ'אט עם המעסיק</a>
-{% elif mode=='teen' and me.age and (me.age < j.min_age or (j.max_age and me.age > j.max_age)) %}<div class="agew" role="note"><svg class="i"><use href="#i-flag"/></svg><span><b>המשרה הזו לא מתאימה לגיל שלך.</b> {{ ('Ages %d–%d' if lang == 'en' else 'היא מיועדת לגילאי %d–%d.')|format(j.min_age, j.max_age) if j.max_age else ('From age %d.' if lang == 'en' else 'היא מיועדת מגיל %d.')|format(j.min_age) }} <a href="/jobs?age={{me.age}}"><u>משרות שמתאימות לך</u></a></span></div>
+{% elif mode=='teen' and me.age and (me.age < j.min_age or (j.max_age and me.age > j.max_age)) %}<div class="agew" role="note"><svg class="i"><use href="#i-flag"/></svg><span><b>המשרה הזו לא מתאימה לגיל שלך.</b> {{ ('Ages %d to %d.' if lang == 'en' else 'היא מיועדת לגילאי %d עד %d.')|format(j.min_age, j.max_age) if j.max_age else ('From age %d.' if lang == 'en' else 'היא מיועדת מגיל %d.')|format(j.min_age) }} <a href="/jobs?age={{me.age}}"><u>משרות שמתאימות לך</u></a></span></div>
 {% elif mode=='teen' %}<form class="f" method="post" action="/apply/{{j.id}}"><textarea name="message" placeholder="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)" aria-label="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)"></textarea><button class="btn lg">שליחת מועמדות</button></form>
 {% elif not me %}<a class="btn lg" href="/login?next=/job/{{j.id}}" style="width:100%">התחברו כדי להגיש מועמדות</a><p class="mut sm" style="margin:10px 0 0">אין לכם חשבון? <a href="/register?role=teen"><u>הרשמה בדקה</u></a></p>
 {% else %}<p class="mut">עברו למצב "מחפש עבודה" בתפריט כדי להגיש מועמדות.</p>{% endif %}
@@ -4593,53 +4714,50 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 
 T["home"] = """{% extends 'base' %}{% block c %}{% set PER = {'month': 'לחודש', 'job': 'לעבודה'} %}
-<section class="h10" aria-labelledby="h10t"><div>
-<p class="h10-k"><span class="dot" aria-hidden="true"></span>{{ ('%d open jobs right now · ages 14–21' if lang == 'en' else '%d משרות פתוחות עכשיו · גילאי 14–21')|format(st.jobs) }}</p>
-<h1 class="h10-t" id="h10t">ההזדמנות הבאה שלך<br><em>מתחילה כאן.</em></h1>
-<p class="h10-s">משרות שמתאימות לגיל, למערכת השעות, למקום ולחיים שלך. כל משרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה.</p>
-<form class="h10-q" method="get" action="/jobs" role="search" aria-label="חיפוש משרות">
+<section class="f-hero fb"{% if HERO_IMG %} data-img style="--img:url('{{ HERO_IMG }}')"{% endif %} aria-labelledby="ht"><div>
+<p class="f-lab">עבודה לנוער · גילאי 14 עד 21</p>
+<h1 class="f-h1" id="ht">ההזדמנות הבאה שלך<br>מתחילה כאן.</h1>
+<p class="f-sub">משרות שמתאימות לגיל, לשעות, לעיר ולחיים שלך.</p>
+<form class="f-q" method="get" action="/jobs" role="search" aria-label="חיפוש משרות">
 <label><span>מה</span><input type="search" name="q" placeholder="מלצרות, בייביסיטר, שם של עסק" aria-label="מה מחפשים"></label>
 <label><span>איפה</span><select name="city" aria-label="עיר"><option value="">כל הארץ</option>{% for c in CITIES if CITY_URL.get(c) %}<option value="{{c}}">{{c|tr}}</option>{% endfor %}</select></label>
 <label><span>גיל</span><select name="age" aria-label="הגיל שלי"><option value="">כל גיל</option>{% for x in range(14, 22) %}<option value="{{x}}">{{x}}</option>{% endfor %}</select></label>
 <label><span>תחום</span><select name="jtype" aria-label="תחום"><option value="">כל התחומים</option>{% for t in TYPES if t != OTHER %}<option value="{{t}}">{{t|tr}}</option>{% endfor %}</select></label>
-<button class="btn h10-go"><svg class="i"><use href="#i-search"/></svg><span>חיפוש</span></button></form>
-<p class="h10-hint">מעסיקים? <a href="/post">פרסום משרה לוקח שתי דקות</a></p></div>
-<div class="h10-tix" aria-label="משרות שעלו לאחרונה">{% for j in hero[:3] %}<a class="tix t{{loop.index}}" href="/job/{{j.id}}">
-<span class="tix-h"><b>{{ j.title }}</b><small>{{ j.business }}</small></span>
-<span class="tix-w"><b>{{ '%g'|format(j.wage) }}₪</b>{{ PER.get(j.wage_period, 'לשעה') }}</span>
-<span class="tix-m">{{ j.city|tr }} · {{ ('from age %d' if lang == 'en' else 'מגיל %d')|format(j.min_age) }} · <bdi dir="ltr">{{ '%02d'|format(j.start_h) }}–{{ '%02d'|format(j.end_h) }}</bdi></span>
-<span class="tix-f"><span>{{ j.jtype|tr }}</span><span>לצפייה ←</span></span></a>{% else %}<div class="tix-none">משרות חדשות יופיעו כאן ברגע שיאושרו.</div>{% endfor %}</div></section>
+<button class="f-q-go">חיפוש</button></form></div>
+<div class="f-hero-foot"><span>{{ ('%d open jobs right now' if lang == 'en' else '%d משרות פתוחות עכשיו')|format(st.jobs) }} · <a href="/post">פרסום משרה לעסקים</a></span><a class="f-scroll" href="#new"><i aria-hidden="true"></i>גללו</a></div></section>
 
-<div class="h10-num" aria-label="האתר במספרים"><div><b data-n="{{st.jobs}}">{{st.jobs}}</b><span>משרות פתוחות</span></div><div><b data-n="{{st.biz}}">{{st.biz}}</b><span>עסקים ומעסיקים</span></div>
-<div><b data-n="{{st.users}}">{{st.users}}</b><span>חשבונות באתר</span></div><div><b data-n="{{st.filled}}">{{st.filled}}</b><span>משרות שאוישו דרכנו</span></div></div>
+{% if hero %}<section class="f-sec" id="new" aria-labelledby="nt"><div class="f-head f-rv"><div><p class="f-lab">חדש באתר</p><h2 class="f-h2" id="nt">המשרות האחרונות</h2></div>
+<div class="f-ctl"><button type="button" class="f-arr" data-rail="-1" aria-label="הקודם"><svg class="i"><use href="#i-chev"/></svg></button><button type="button" class="f-arr" data-rail="1" aria-label="הבא"><svg class="i"><use href="#i-chev"/></svg></button><a class="f-link" href="/jobs">לכל המשרות</a></div></div>
+<div class="f-rail" id="rail">{% for j in (hero + rest)[:8] %}<a class="f-job" href="/job/{{j.id}}"><span class="f-job-k">{{ j.jtype|tr }}</span><b class="f-job-t">{{ j.title }}</b><span class="f-job-b">{{ j.business }}</span>
+<span class="f-job-w">{{ '%g'|format(j.wage) }} <small>₪ {{ PER.get(j.wage_period, 'לשעה') }}</small></span>
+<span class="f-job-m">{{ j.city|tr }} · {% if j.max_age %}{{ ('Ages %d to %d' if lang == 'en' else 'גילאי %d עד %d')|format(j.min_age, j.max_age) }}{% else %}{{ ('From age %d' if lang == 'en' else 'מגיל %d')|format(j.min_age) }}{% endif %} · <bdi dir="ltr">{{ '%02d'|format(j.start_h) }}:00–{{ '%02d'|format(j.end_h) }}:00</bdi></span>
+<span class="f-more">לפרטים</span></a>{% endfor %}</div></section>{% endif %}
 
-{% if hero %}<section class="h10-sec" aria-labelledby="ft"><div class="sh"><div><h2 id="ft">חדש באתר</h2><p>המשרות האחרונות שעברו בדיקה. שכר, שעות וגיל – הכול כתוב מראש.</p></div><a class="more" href="/jobs">לכל המשרות ←</a></div>
-<div class="h10-feat">{% set j = hero[0] %}<a class="hl" href="/job/{{j.id}}"><span class="l-k"><svg class="i"><use href="#i-bolt"/></svg> הכי חדשה</span><h3>{{ j.title }}</h3><span class="l-b">{{ j.business }}{% if j.verified %} · <span>מעסיק מאומת</span>{% endif %}</span>
-<span class="l-w">{{ '%g'|format(j.wage) }}₪ <small>{{ PER.get(j.wage_period, 'לשעה') }}</small></span>
-<span class="l-m"><span>{{ j.city|tr }}</span><span>{{ ('from age %d' if lang == 'en' else 'מגיל %d')|format(j.min_age) }}</span><span><bdi dir="ltr">{{ '%02d'|format(j.start_h) }}:00–{{ '%02d'|format(j.end_h) }}:00</bdi></span><span>{{ j.duration|tr }}</span></span>
-<span class="l-go">לפרטים והגשה ←</span></a>
-{% for j in (hero[1:] + rest)[:4] %}{% include 'card' %}{% endfor %}</div></section>{% endif %}
+<section class="f-band fb" aria-label="האתר במספרים"><p class="f-quote f-rv">עבודה ראשונה היא הרבה יותר מכסף. זה הניסיון, העצמאות והביטחון שנשארים איתך.</p>
+<dl class="f-nums f-rv"><div><dt>משרות פתוחות</dt><dd data-n="{{st.jobs}}">{{st.jobs}}</dd></div><div><dt>עסקים ומעסיקים</dt><dd data-n="{{st.biz}}">{{st.biz}}</dd></div><div><dt>חשבונות באתר</dt><dd data-n="{{st.users}}">{{st.users}}</dd></div><div><dt>משרות שאוישו דרכנו</dt><dd data-n="{{st.filled}}">{{st.filled}}</dd></div></dl></section>
 
-<section class="h10-sec" aria-labelledby="ct"><div class="sh"><div><h2 id="ct">לפי תחום</h2><p>בוחרים במה בא לכם לעבוד, ורואים רק את מה שרלוונטי.</p></div></div>
-<nav class="h10-cat" aria-labelledby="ct">{% for t in TYPES if t != OTHER and TYPE_URL.get(t) %}{% set n = cats.get(t, 0) %}<a class="ci{{ ' hot' if n }}" href="{{ TYPE_URL[t] }}"><span class="ci-n">{{ '%02d'|format(loop.index) }}</span><span class="ci-t">{{ t|tr }}</span><span class="ci-c">{% if n %}{{ ('%d open' if lang == 'en' else '%d פתוחות')|format(n) }}{% else %}{{ 'Coming soon' if lang == 'en' else 'בקרוב' }}{% endif %}</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></a>{% endfor %}</nav></section>
+<section class="f-sec" aria-labelledby="ct"><div class="f-head f-rv"><div><p class="f-lab">תחומים</p><h2 class="f-h2" id="ct">במה בא לך לעבוד?</h2></div><a class="f-link" href="/jobs">לכל המשרות</a></div>
+<nav class="f-cats" aria-labelledby="ct">{% for t in TYPES if t != OTHER and TYPE_URL.get(t) %}{% set n = cats.get(t, 0) %}<a href="{{ TYPE_URL[t] }}"><span class="f-cat-t">{{ t|tr }}</span><span class="f-cat-c">{% if n %}{{ ('%d open' if lang == 'en' else '%d פתוחות')|format(n) }}{% else %}{{ 'Coming soon' if lang == 'en' else 'בקרוב' }}{% endif %}</span></a>{% endfor %}</nav></section>
 
-<section class="h10-sec" id="how" aria-labelledby="hw"><div class="sh"><div><h2 id="hw">איך זה עובד</h2><p>שלושה צעדים, בלי טפסים מסובכים ובלי קורות חיים.</p></div></div>
-<div class="h10-how"><div class="hw"><b aria-hidden="true">1</b><h3>מוצאים משרה שמתאימה</h3><p>מסננים לפי גיל, עיר, שעות ותחום. רואים מראש כמה משלמים ומתי עובדים.</p></div>
-<div class="hw"><b aria-hidden="true">2</b><h3>מגישים בלחיצה</h3><p>פרופיל קצר אחד, והוא נשלח לכל משרה. המעסיק עונה בצ'אט באתר, בלי לחשוף את הטלפון שלכם.</p></div>
-<div class="hw"><b aria-hidden="true">3</b><h3>מתחילים לעבוד</h3><p>עוקבים אחרי הסטטוס, מקבלים זימון לראיון ומתחילים להרוויח. אפשר לשתף את ההורים בעדכונים.</p></div></div></section>
+<section class="f-sec" id="how" aria-labelledby="hw"><div class="f-head f-rv"><div><p class="f-lab">איך זה עובד</p><h2 class="f-h2" id="hw">שלושה צעדים. בלי קורות חיים.</h2></div></div>
+<ol class="f-steps f-rv"><li><span>01</span><h3>מוצאים משרה שמתאימה</h3><p>מסננים לפי גיל, עיר, שעות ותחום. רואים מראש כמה משלמים ומתי עובדים.</p></li>
+<li><span>02</span><h3>מגישים בלחיצה</h3><p>פרופיל קצר אחד, והוא נשלח לכל משרה. המעסיק עונה בצ'אט באתר, בלי לחשוף את הטלפון שלכם.</p></li>
+<li><span>03</span><h3>מתחילים לעבוד</h3><p>עוקבים אחרי הסטטוס, מקבלים זימון לראיון ומתחילים להרוויח. אפשר לשתף את ההורים בעדכונים.</p></li></ol></section>
 
-<section class="h10-sec h10-emp" aria-labelledby="em"><div><h2 id="em">מחפשים כוח צעיר?</h2><p>מגיעים לבני נוער עם מוטיבציה, ומוצאים את האנשים הנכונים לעסק שלכם.</p>
-<ul><li><svg class="i"><use href="#i-check"/></svg>בודקים כל משרה מול חוק עבודת הנוער</li><li><svg class="i"><use href="#i-check"/></svg>מועמדים מגיעים עם פרופיל וגיל</li><li><svg class="i"><use href="#i-check"/></svg>מנהלים הכול ממקום אחד: סטטוסים וצ'אט</li></ul>
-<div class="row"><a class="btn lg" href="/post">פרסום משרה</a><a class="btn ghost lg" href="/employers">איך זה עובד לעסקים</a></div>
+<section class="f-emp fb" aria-labelledby="em"><div class="f-rv"><p class="f-lab">לעסקים</p><h2 class="f-h2" id="em">מחפשים כוח צעיר?</h2><p class="f-p">מגיעים לבני נוער עם מוטיבציה, ומוצאים את האנשים הנכונים לעסק שלכם.</p>
+<div class="f-btns"><a class="f-btn" href="/post">פרסום משרה</a><a class="f-btn line" href="/employers">איך זה עובד לעסקים</a></div>
 <p class="emp-price">{% if pay_on %}<b>תשלום חד-פעמי</b> <span>{% for t in TIERS %}{{ TIER_LABEL[t]|tr }}: {{ ('Free' if lang == 'en' else 'חינם') if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% else %}<b>כרגע הפרסום בחינם.</b>{% endif %}</p></div>
-<div class="inb" aria-hidden="true"><div class="inb-h">מועמדים חדשים<small>מלצרות · ערב</small></div>
-<div class="inb-r"><i>נ</i><span><s></s><s></s></span><em>חדש</em></div><div class="inb-r"><i>י</i><span><s></s><s></s></span><em>זימון לראיון</em></div><div class="inb-r"><i>ע</i><span><s></s><s></s></span><em class="ok">התקבל/ה</em></div></div></section>
+<ul class="f-emp-l f-rv"><li><b>01</b>בודקים כל משרה מול חוק עבודת הנוער</li><li><b>02</b>מועמדים מגיעים עם פרופיל וגיל</li><li><b>03</b>מנהלים הכול ממקום אחד: סטטוסים וצ'אט</li></ul></section>
 
-{% if guides %}<section class="h10-sec" aria-labelledby="gd"><div class="sh"><div><h2 id="gd">לפני העבודה הראשונה</h2><p>שכר, שעות וזכויות – בשפה פשוטה.</p></div><a class="more" href="/guides">לכל המדריכים ←</a></div>
-<div class="h10-g">{% for slug, g in guides[:3] %}<a class="gl" href="/guides/{{slug}}"><small>מדריך</small><b>{{ g.h1 }}</b><span>{{ g.desc }}</span></a>{% endfor %}</div></section>{% endif %}
+{% if guides %}<section class="f-sec" aria-labelledby="gd"><div class="f-head f-rv"><div><p class="f-lab">מדריכים</p><h2 class="f-h2" id="gd">לפני העבודה הראשונה</h2></div><a class="f-link" href="/guides">לכל המדריכים</a></div>
+<div class="f-guides f-rv">{% for slug, g in guides[:3] %}<a href="/guides/{{slug}}"><b>{{ g.h1 }}</b><span>{{ g.desc }}</span><span class="f-more">לקריאה</span></a>{% endfor %}</div></section>{% endif %}
 
-<section class="h10-end" aria-labelledby="en"><h2 id="en">הזמן <em>שלך.</em></h2><p>הכסף הראשון, הניסיון הראשון, העצמאות הראשונה. זה מתחיל בחיפוש אחד.</p>
-<div class="row"><a class="btn lg" href="/jobs">מציאת עבודה</a>{% if not me %}<a class="btn ghost lg" href="/register?role=teen">הרשמה בחינם</a>{% endif %}</div></section>
+<section class="f-end" aria-labelledby="en"><h2 class="f-h1 f-rv" id="en">הצעד הראשון<br>מתחיל בחיפוש אחד.</h2>
+<div class="f-btns"><a class="f-btn" href="/jobs">מציאת עבודה</a>{% if not me %}<a class="f-btn line" href="/register?role=teen">הרשמה בחינם</a>{% endif %}</div></section>
+<script>(()=>{const r=document.getElementById('rail');if(!r)return;const rtl=document.dir==='rtl';
+document.querySelectorAll('[data-rail]').forEach(b=>b.addEventListener('click',()=>r.scrollBy({left:(+b.dataset.rail)*r.clientWidth*.75*(rtl?-1:1),behavior:'smooth'})));
+const o=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');o.unobserve(e.target)}}),{threshold:.15});
+document.querySelectorAll('.f-rv').forEach(e=>o.observe(e))})()</script>
 {% endblock %}"""
 
 T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><h1>מדריכים לבני נוער</h1><p class="lead">כל מה שצריך לדעת לפני העבודה הראשונה: שכר, גיל, שעות וזכויות. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p>
@@ -5733,6 +5851,21 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 מתחילה כאן. => starts here.
 משרות שמתאימות לגיל, למערכת השעות, למקום ולחיים שלך. כל משרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה. => Jobs that fit your age, your schedule, your location and your life. Every job is checked against the youth employment law before it goes live.
 מה => What
+עבודה לנוער · גילאי 14 עד 21 => Youth jobs · ages 14 to 21
+משרות שמתאימות לגיל, לשעות, לעיר ולחיים שלך. => Jobs that fit your age, your hours, your city and your life.
+פרסום משרה לעסקים => Post a job for businesses
+גללו => Scroll
+המשרות האחרונות => Latest jobs
+הקודם => Previous
+הבא => Next
+לפרטים => Details
+עבודה ראשונה היא הרבה יותר מכסף. זה הניסיון, העצמאות והביטחון שנשארים איתך. => A first job is about more than money. It is the experience, the independence and the confidence that stay with you.
+במה בא לך לעבוד? => What do you want to do?
+שלושה צעדים. בלי קורות חיים. => Three steps. No CV.
+לכל המדריכים => All guides
+לקריאה => Read
+הצעד הראשון => The first step
+מתחיל בחיפוש אחד. => starts with one search.
 מפת אזורים => Area map
 משרות לפי אזור => Jobs by area
 מראה אזורים כלליים בלבד. כתובת מדויקת ופרטי קשר מוצגים רק בדף משרה מאושר. => Shows general areas only. The exact address and contact details appear only on an approved job page.
@@ -6182,9 +6315,12 @@ Claude בדק את המשרה שוב. => Claude rechecked the job.
 CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
 try: JS_V = hashlib.sha256(open(os.path.join(app.static_folder, "home.js"), "rb").read()).hexdigest()[:10]
 except OSError: JS_V = "1"
+_hero = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "hero.jpg")
+HERO_IMG = f"/static/hero.jpg?v={int(os.path.getmtime(_hero))}" if os.path.exists(_hero) else ""
+
 MANIFEST = {"name": "TeenJobs – עבודה לנוער", "short_name": "TeenJobs", "description": "משרות לבני נוער בגילאי 14–21, ליד הבית.",
             "start_url": "/?utm_source=pwa", "scope": "/", "display": "standalone", "dir": "rtl", "lang": "he",
-            "background_color": "#060A1C", "theme_color": "#060A1C",
+            "background_color": "#0A0A0A", "theme_color": "#0A0A0A",
             "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
                       {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
                       {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}

@@ -29,7 +29,7 @@ def test_max_age_saved_and_filtered(client, make):
     assert "משרה עד גיל 17" in client().get("/jobs?age=16").get_data(as_text=True)
     assert "משרה עד גיל 17" not in client().get("/jobs?age=19").get_data(as_text=True)
     assert "גיל מקסימלי</small><b>17</b>" in client().get(f"/job/{j['id']}").get_data(as_text=True)
-    assert "גילאי 16–17" in client().get("/jobs").get_data(as_text=True)                            # בכרטיס ברשימה
+    assert "גילאי 16 עד 17" in client().get("/jobs").get_data(as_text=True)                            # בכרטיס ברשימה
 
 
 def test_age_warning_and_apply_block(client, make):
@@ -77,4 +77,4 @@ def test_pwa(client):
     assert "/me" not in js and "/chat" not in js                                                     # לא שומר דפים אישיים
     assert c.get("/offline").status_code == 200
     home = c.get("/").get_data(as_text=True)
-    assert 'rel="manifest"' in home and "serviceWorker" in home and 'content="#060A1C"' in home
+    assert 'rel="manifest"' in home and "serviceWorker" in home and 'content="#0A0A0A"' in home
