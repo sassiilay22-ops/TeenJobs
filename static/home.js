@@ -1,6 +1,6 @@
 /* TeenJobs – אנימציות בדף הבית.
    בלי ספריות: לולאת requestAnimationFrame אחת שמעדכנת רק משתני CSS ו-transform.
-   כרטיס הפתיחה: שלושה טלפונים במניפה שמתחלפים לבד (או בלחיצה על הנקודות).
+   כרטיס הפתיחה: טלפון אחד בתלת-ממד שנכנסים לתוכו בגלילה.
    מחשב גדול: אזורים שנכנסים לפי הגלילה. "הפחתת תנועה": הכול סטטי. */
 (() => {
   const R = document.documentElement, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -25,27 +25,79 @@
       hcat.style.setProperty('--hx', extra + 'px');
       hcat.style.height = full && extra > 40 ? (vh + extra) + 'px' : '';
     }
+    zMeasure();
     dirty = true;
   }
 
-  // ---------- שלושת הטלפונים: המרכזי מתחלף כל כמה שניות ----------
-  const fan = $('#fan'), phones = fan ? [...fan.querySelectorAll('.phn')] : [], dots = $$('[data-pg]');
-  const POS = ['c', 's', 'e'];
-  let front = 0, auto = null;
-  function show(i) {
-    if (!phones.length) return;
-    front = (i + phones.length) % phones.length;
-    phones.forEach((p, k) => {
-      const pos = POS[(k - front + phones.length) % phones.length];
-      p.dataset.pos = pos;
-      const sc = p.querySelector('.sc');
-      if (sc) { sc.classList.remove('on'); if (pos === 'c') { void sc.offsetWidth; sc.classList.add('on'); } }
-    });
-    dots.forEach(d => d.classList.toggle('on', +d.dataset.pg === front));
+  // ---------- טלפון בתלת-ממד: בגלילה הוא מתיישר, גדל עד שהוא ממלא את המסך, ובמסך שלו ממשיך האתר ----------
+  // כרטיס הפתיחה נעצר (sticky) לאורך D פיקסלים של גלילה. ההמשך של הדף עולה מתחתיו,
+  // וכשהטלפון מלא – הכרטיס נעלם והאתר האמיתי נמצא בדיוק במקום של מה שהיה במסך הטלפון.
+  const ph = $('.ph'), pin = $('.ph-pin'), card = $('.ph-card'), ptx = $('.ph-tx'), slot = $('#pslot'), p3 = $('#p3d'), vv = $('#p3vv'), nv = $('#nv');
+  let zoom = false, Z = null, mx = 0, my = 0;
+  const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+  function zMeasure() {
+    zoom = !!(ph && pin && card && slot && p3 && vv && !calm && innerHeight > 460);
+    R.classList.toggle('zoom3', zoom);
+    if (!p3) return;
+    [ph, pin, card, ptx, p3].forEach(e => e && e.removeAttribute('style'));
+    vv.textContent = '';
+    if (!zoom) { if (p3.parentNode !== slot) slot.appendChild(p3); return; }
+    if (p3.parentNode !== pin) pin.appendChild(p3);
+    const vw = R.clientWidth, nh = nv && /sticky|fixed/.test(getComputedStyle(nv).position) ? nv.offsetHeight : 0;
+    const P = Math.max(pin.offsetHeight, vh - nh), T = Math.min(nh, vh - P), D = Math.round(vh * 1.35);
+    pin.style.height = P + 'px'; pin.style.top = T + 'px';
+    ph.style.height = (P + D) + 'px'; ph.style.marginBottom = (nh - vh) + 'px';
+    const pr = pin.getBoundingClientRect(), sr = slot.getBoundingClientRect();
+    const start = ph.getBoundingClientRect().top + scrollY - T;   // לפי הקטע ולא לפי הכרטיס, שאולי כבר נעצר
+    Z = { vw, nh, T, P, D, start, pl: pr.left, sx: sr.left - pr.left, sy: sr.top - pr.top, sw: sr.width, sh: sr.height };
+    buildClone();
+    dirty = true;
   }
-  const play = () => { clearInterval(auto); if (!calm && phones.length) auto = setInterval(() => { if (!document.hidden) show(front + 1); }, 3800); };
-  dots.forEach(d => d.addEventListener('click', () => { show(+d.dataset.pg); play(); }));
-  phones.forEach((p, k) => p.addEventListener('click', () => { if (k !== front) { show(k); play(); } }));
+
+  // העתק של המשך הדף (לא לחיץ) שמוצג בתוך המסך של הטלפון, במיקום שבו הדף האמיתי יהיה בסוף
+  function buildClone() {
+    const main = $('#mn'), first = ph.nextElementSibling; if (!main || !first) return;
+    const m = main.cloneNode(false); m.removeAttribute('id');
+    const top0 = first.getBoundingClientRect().top;
+    for (let el = first; el && el.getBoundingClientRect().top - top0 < vh * 5; el = el.nextElementSibling)
+      if (!/^(SCRIPT|TEMPLATE)$/.test(el.tagName)) m.appendChild(el.cloneNode(true));
+    m.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+    m.querySelectorAll('.rvw, .fly, .jr, .hcat, .fin').forEach(x => x.classList.add('in'));
+    m.querySelectorAll('.off').forEach(x => x.classList.remove('off'));
+    m.querySelectorAll('img[loading]').forEach(x => x.loading = 'eager');
+    vv.style.width = Z.vw + 'px'; vv.style.height = (vh * 6) + 'px'; vv.style.transform = 'none';
+    vv.appendChild(m);
+    p3.style.transform = 'none';   // מודדים בלי ההטיה בתלת-ממד, אחרת המדידה מעוותת
+    const vr = vv.getBoundingClientRect(), cf = m.firstElementChild.getBoundingClientRect(), rf = first.getBoundingClientRect();
+    p3.style.transform = '';
+    // המיקום האופקי קבוע; האנכי מחושב בכל פריים לפי המקום של הדף האמיתי (למקרה שמשהו למעלה משנה גובה)
+    Object.assign(Z, { first, m, dx: rf.left - (cf.left - vr.left), cy: cf.top - vr.top });
+  }
+
+  function zFrame(t) {
+    if (!zoom || !Z) return false;
+    const start = ph.getBoundingClientRect().top + scrollY - Z.T, end = start + Z.D, p = cl((scrollY - start) / Z.D);
+    pin.style.visibility = p >= 1 ? 'hidden' : '';
+    if (p >= 1) return false;
+    const a = sm(p, 0, .4), z = ease(cl((p - .15) / .85));
+    const top = pin.getBoundingClientRect().top;
+    const x = lerp(Z.sx, -Z.pl, z), y = lerp(Z.sy, -top, z), w = lerp(Z.sw, Z.vw, z), h = lerp(Z.sh, vh, z);
+    const bz = lerp(Z.sw * .034, 0, z), rad = lerp(Z.sw * .15, 0, z);
+    const idle = 1 - a, fl = Math.sin(t / 950) * 7 * idle, s = rtl ? -1 : 1;
+    const st = p3.style;
+    st.left = x.toFixed(1) + 'px'; st.top = (y + fl).toFixed(1) + 'px'; st.width = w.toFixed(1) + 'px'; st.height = h.toFixed(1) + 'px';
+    st.padding = bz.toFixed(2) + 'px'; st.borderRadius = rad.toFixed(1) + 'px';
+    st.setProperty('--sr', Math.max(0, rad - bz).toFixed(1) + 'px');
+    st.setProperty('--ed', (1 - sm(z, 0, .25)).toFixed(3)); st.setProperty('--ui', (1 - sm(z, 0, .3)).toFixed(3)); st.setProperty('--sh', (1 - z).toFixed(3));
+    st.transform = `perspective(${lerp(1500, 6000, z).toFixed(0)}px) rotateY(${(s * 24 * idle + mx * 7 * idle).toFixed(2)}deg) rotateX(${(9 * idle - my * 6 * idle).toFixed(2)}deg) rotateZ(${(s * 3 * idle).toFixed(2)}deg)`;
+    if (Z.m) Z.m.style.transform = `translate(${Z.dx.toFixed(1)}px, ${(Z.first.getBoundingClientRect().top - (end - scrollY) - Z.cy).toFixed(1)}px)`;
+    vv.style.transform = `scale(${((w - 2 * bz) / Z.vw).toFixed(4)})`;
+    card.style.transform = `scale(${lerp(1, .93, z).toFixed(4)})`;
+    if (ptx) ptx.style.opacity = (1 - sm(p, .04, .4)).toFixed(3);
+    return p < .02 && !document.hidden;   // בראש הדף הטלפון מרחף, אז ממשיכים לצייר
+  }
+  if (fine) addEventListener('pointermove', e => { mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; if (zoom) dirty = true; }, { passive: true });
 
   // ---------- התקדמות של אזור לפי הגלילה (0 כשנכנס מלמטה, 1 כשהגיע לשליש העליון) ----------
   const prog = (el, start = 1, end = .3) => { const r = el.getBoundingClientRect(); return cl((vh * start - r.top) / (vh * (start - end))); };
@@ -69,12 +121,18 @@
     if (bz) bz.style.setProperty('--q', prog(bz, .95, .3).toFixed(3));
   }
 
-  function loop() {
-    if (dirty) { dirty = false; sectionsFrame(); }
+  function loop(t) {
+    if (dirty) { dirty = false; sectionsFrame(); if (zFrame(t || 0)) dirty = true; }
     requestAnimationFrame(loop);
   }
   addEventListener('scroll', () => { dirty = true; }, { passive: true });
-  addEventListener('resize', () => { clearTimeout(measure.t); measure.t = setTimeout(measure, 120); }, { passive: true });
+  // בטלפון שורת הכתובת משנה קצת את הגובה בזמן גלילה – לא מחשבים מחדש בגלל זה
+  let lastW = innerWidth, lastH = innerHeight;
+  addEventListener('resize', () => {
+    if (innerWidth === lastW && Math.abs(innerHeight - lastH) < 140) return;
+    lastW = innerWidth; lastH = innerHeight;
+    clearTimeout(measure.t); measure.t = setTimeout(measure, 120);
+  }, { passive: true });
 
   // ---------- עכבר: כפתורים מגנטיים, כרטיסים בהטיה, זרקור ----------
   if (fine && !calm) {
@@ -117,7 +175,7 @@
     if (!calm) setInterval(() => { if (!document.hidden) next(); }, 5200);
   }
 
-  measure(); show(0); play();
+  measure();
   bigQ.addEventListener('change', measure);
   addEventListener('load', measure);
   requestAnimationFrame(loop);

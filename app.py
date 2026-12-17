@@ -3898,6 +3898,30 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 .agew{display:flex;gap:10px;align-items:flex-start;border:1px solid rgba(245,158,11,.5);background:rgba(245,158,11,.1);border-radius:14px;padding:12px 14px;margin:0 0 12px}
 .agew .i{color:#f59e0b;flex:none;margin-top:2px}
 .wd{display:inline}.wd .btn{padding:6px 10px;font-size:.82rem}
+
+/* 10.6: טלפון אחד בתלת-ממד. בגלילה הוא מתיישר, גדל וממלא את המסך, ובמסך שלו ממשיך האתר */
+.ph-vis{perspective:1600px}
+.ph-slot{position:relative;width:clamp(220px,18vw,290px);aspect-ratio:9/19.3;margin:auto}
+.p3d{position:absolute;inset:0;box-sizing:border-box;padding:3.4%;border-radius:15%/7.2%;background:linear-gradient(150deg,#3a2a22,#120b08 42%,#21160f);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.18),inset 0 0 0 4px #070504,0 60px 90px -34px rgba(10,3,0,calc(.85 * var(--sh,1)));transform-style:preserve-3d;transform:rotateY(-24deg) rotateX(9deg) rotateZ(-3deg);will-change:transform}
+[dir=ltr] .p3d{transform:rotateY(24deg) rotateX(9deg) rotateZ(3deg)}
+.p3-e{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(90deg,#4a362c,#140c09 14%,#140c09 86%,#4a362c);transform:translateZ(calc(var(--z) * -2.2px));opacity:var(--ed,1);pointer-events:none}
+.p3-back{background:#0c0705;box-shadow:0 0 0 1px rgba(255,255,255,.06)}
+.p3d .p3-scr{height:100%;border-radius:var(--sr,12.5%/5.9%);transform:translateZ(1px);font-size:clamp(9px,.8vw,11.5px)}
+.p3d .p3-isl{opacity:var(--ui,1)}
+.p3d .sc{opacity:1;transform:none;transition:none}
+.p3-gl{position:absolute;inset:0;z-index:4;pointer-events:none;border-radius:inherit;background:linear-gradient(118deg,rgba(255,255,255,.17),transparent 36%,transparent 72%,rgba(255,255,255,.05));opacity:var(--ui,1)}
+.p3-vv{display:none;position:absolute;top:0;left:0;transform-origin:0 0;pointer-events:none;background:var(--bg)}
+.p3-vv main{animation:none !important;margin-block:0 !important}
+.p3-vv .hcat{height:auto !important}.p3-vv .hcat-st{position:relative !important;height:auto !important}.p3-vv .hcat-tr{transform:none !important}
+.p3-vv .fly-c{opacity:1 !important;transform:none !important}
+/* מצב גלילה (נדלק בסקריפט) */
+.zoom3 .ph-pin{position:sticky;z-index:40;isolation:isolate}
+.zoom3 .ph-pin::before{content:"";position:absolute;inset:-40px calc(50% - 50vw);z-index:-1;background:var(--bg)}
+.zoom3 .ph-card{transform-origin:50% 40%;will-change:transform}
+.zoom3 .p3d{inset:auto;z-index:6;pointer-events:none}
+.zoom3 .p3-vv{display:block;z-index:2}
+.zoom3 .p3d :is(.p3-sb,.p3-app,.p3-tab){visibility:hidden}
+@media(max-width:1000px){.ph-slot{width:clamp(170px,48vw,230px);margin-top:18px}}
 """
 
 # ===================== תבניות =====================
@@ -4268,7 +4292,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 10.5 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 10.6 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4443,7 +4467,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 </div>{% endif %}{% endmacro %}
 
 <section class="ph" id="top">
-<div class="ph-card">
+<div class="ph-pin"><div class="ph-card">
 <div class="ph-tx">
 <span class="ph-kick">{% if me %}<b>היי {{ me.name or me.email.split('@')[0] }}</b> טוב לראות אותך שוב{% else %}<b>חדש</b> הפלטפורמה לעבודה ראשונה בישראל{% endif %}</span>
 <h1>העבודה הראשונה שלך מתחילה כאן.</h1>
@@ -4454,20 +4478,21 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <div class="ph-links"><a href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה חינם לבני נוער</a><a href="#biz">אני מגייס/ת עובדים ←</a></div>
 <ul class="ph-chk"><li><svg class="i"><use href="#i-shield"/></svg> כל משרה נבדקת לפני פרסום</li><li><svg class="i"><use href="#i-lock"/></svg> בלי לחשוף טלפון וכתובת</li><li><svg class="i"><use href="#i-heart"/></svg> בחינם לבני נוער</li></ul>
 </div>
-<div class="ph-vis"><div class="ph-fan" id="fan" aria-hidden="true">
-{% for n in [1, 2, 4] %}<div class="phn" data-pos="{{ ['c','s','e'][loop.index0] }}"><div class="p3-scr"><div class="p3-isl"></div><div class="p3-sb"><span>9:41</span><span class="sig"><i></i><i></i><i></i></span></div>
-<div class="p3-app">{{ scene(n) }}</div>
-<div class="p3-tab"><i class="on"><svg class="i"><use href="#i-home"/></svg></i><i><svg class="i"><use href="#i-search"/></svg></i><i><svg class="i"><use href="#i-heart"/></svg></i><i><svg class="i"><use href="#i-user"/></svg></i></div></div></div>{% endfor %}
+<div class="ph-vis"><div class="ph-slot" id="pslot"><div class="p3d" id="p3d" aria-hidden="true" inert>
+<i class="p3-e" style="--z:1"></i><i class="p3-e" style="--z:2"></i><i class="p3-e" style="--z:3"></i><i class="p3-e" style="--z:4"></i><i class="p3-e" style="--z:5"></i><i class="p3-e p3-back" style="--z:6"></i>
+<div class="p3-scr"><div class="p3-isl"></div><div class="p3-sb"><span>9:41</span><span class="sig"><i></i><i></i><i></i></span></div>
+<div class="p3-app">{{ scene(1) }}</div>
+<div class="p3-tab"><i class="on"><svg class="i"><use href="#i-home"/></svg></i><i><svg class="i"><use href="#i-search"/></svg></i><i><svg class="i"><use href="#i-heart"/></svg></i><i><svg class="i"><use href="#i-user"/></svg></i></div>
+<div class="p3-vv" id="p3vv"></div><i class="p3-gl"></i></div></div></div></div>
 </div>
-<div class="ph-dots"><button type="button" data-pg="0" class="on" aria-label="מגלים משרות"></button><button type="button" data-pg="1" aria-label="מוצאים התאמה"></button><button type="button" data-pg="2" aria-label="מתקבלים לעבודה"></button></div></div>
 </div>
+</section>
 <div class="ph-stats">
 <div class="pst"><b dir="ltr"><span class="cnt" data-n="{{ TYPES|length - 1 }}">{{ TYPES|length - 1 }}</span>+</b><span>תחומי עבודה, מבייביסיטר ועד מלצרות</span></div>
 <div class="pst"><b>100%</b><span>מהמשרות נבדקות מול חוק עבודת הנוער לפני פרסום</span></div>
 <div class="pst"><b>0 ₪</b><span>לבני נוער: הרשמה, חיפוש והגשת מועמדות</span></div>
 <div class="pst pmasc" id="masc"><img src="/static/mascot.webp" alt="" width="560" height="489" loading="lazy"><span class="pbub" id="mbub" data-m="יש לי משרה בשבילך!|כל משרה נבדקת לפני פרסום|השכר כתוב מראש, בלי הפתעות|מגיל 14 בחופש, מגיל 15 כל השנה">יש לי משרה בשבילך!</span></div>
 </div>
-</section>
 
 <nav class="tape" aria-label="סוגי עבודה"><div class="tk">{% for k in range(2) %}{% for t in TYPES %}{% if t != OTHER %}<span{% if k %} aria-hidden="true"{% endif %}><a href="{{ TYPE_URL[t] }}"{% if k %} tabindex="-1"{% endif %}>{{t|tr}}</a></span>{% endif %}{% endfor %}{% endfor %}</div></nav>
 
