@@ -3369,7 +3369,7 @@ label:has(>input[type=checkbox]){font-weight:700;display:flex;align-items:center
 @media(max-width:900px){.emph{grid-template-columns:minmax(0,1fr)!important}.emph .art{max-width:280px;order:-1}}
 @media(max-width:760px){.ghero{grid-template-columns:minmax(0,1fr);gap:8px}.ghero-art{max-width:220px;margin:0 auto;order:-1}}
 /* ===== 6.0: פלטת "אספרסו" – חום אספרסו, שמנת חמה, קרמל ונגיעות זהב ===== */
-:root{--bg:#FBF5EC;--sf:#FFFDF9;--ink:#2B1A12;--line:#2B1A12;--on:#2B1A12;--mut:#76604F;--soft:#EADBC6;--v:#8C2A3E;--b:#8A5232;--b2:#6B2233;--n:#C9A27A;--mint:#A9C49A;--peach:#F0B98A;--lilac:#E4CFB4;--lv:#F6ECDF;--bl:#F2E6D6;--pl:#F7E4D2;--gold:#C9A04E;--grid:color-mix(in srgb,#2B1A12 8%,transparent)}
+:root{--bg:#FBF5EC;--sf:#FFFDF9;--ink:#2B1A12;--line:#2B1A12;--on:#2B1A12;--mut:#76604F;--soft:#EADBC6;--v:#6B1D2E;--b:#8A5232;--b2:#521825;--n:#C9A27A;--mint:#A9C49A;--peach:#F0B98A;--lilac:#E4CFB4;--lv:#F6ECDF;--bl:#F2E6D6;--pl:#F7E4D2;--gold:#C9A04E;--grid:color-mix(in srgb,#2B1A12 8%,transparent)}
 [data-theme=dark]{--bg:#17100C;--sf:#241913;--ink:#F6EADB;--line:#F6EADB;--mut:#CDB8A3;--soft:#3B2B21;--lv:#2C1F17;--bl:#2A1E16;--pl:#33221A;--grid:color-mix(in srgb,#F6EADB 7%,transparent)}
 .tag.p{background:#F7DCC8;color:#7A3B16}[data-theme=dark] .tag.p{background:#4A2C1C;color:#F7D2B4}
 .big .card:nth-child(3){background:var(--peach)}
@@ -3801,14 +3801,14 @@ html:not(.x3d) .fly.in .fly-c{opacity:1;transform:none}
 @media(max-width:760px){.dgrid{grid-template-columns:1fr 1fr !important;gap:10px}.dgrid .st{padding:12px 14px}.dgrid .st b{font-size:1.7rem}.dgrid .st .i{display:none}}
 @view-transition{navigation:auto}
 /* ===== 8.0: כהה כברירת מחדל, כרטיס פתיחה כתום וכפתורי גלולה ===== */
-[data-theme=dark]{--bg:#140B09;--sf:#20130F;--ink:#F7EDE6;--line:rgba(255,230,220,.13);--mut:#BFA69A;--soft:#35221B;--lv:#241612;--bl:#22140F;--pl:#2E1716;--v:#A3304E;--b:#D9A47E;--b2:#7A1F35;--n:#C9A27A;--gold:#C9A27A;--bw:1px;--sh:0 24px 48px -28px rgba(0,0,0,.85);--sh2:0 30px 60px -30px rgba(0,0,0,.9);--grid:transparent;--focus:0 0 0 3px rgba(163,48,78,.5)}
+[data-theme=dark]{--bg:#140B09;--sf:#20130F;--ink:#F7EDE6;--line:rgba(255,230,220,.13);--mut:#BFA69A;--soft:#35221B;--lv:#241612;--bl:#22140F;--pl:#2E1716;--v:#7A1F38;--b:#D9A47E;--b2:#7A1F35;--n:#C9A27A;--gold:#C9A27A;--bw:1px;--sh:0 24px 48px -28px rgba(0,0,0,.85);--sh2:0 30px 60px -30px rgba(0,0,0,.9);--grid:transparent;--focus:0 0 0 3px rgba(122,31,56,.5)}
 [data-theme=dark] body{background:var(--bg)}
 body{letter-spacing:-.005em}
 h1,h2,h3{letter-spacing:-.025em}
 .btn{border-radius:999px;font-weight:700}
 [data-theme=dark] .btn{background:#F7EFE6;color:#120C08;border:1px solid transparent;box-shadow:none}
 [data-theme=dark] .btn:hover{background:#fff;transform:translateY(-1px);box-shadow:0 10px 30px -12px rgba(255,255,255,.35)}
-[data-theme=dark] .btn.neon,[data-theme=dark] .fin-b{background:linear-gradient(135deg,#B23A57,#6E1A30) !important;color:#fff !important;border-color:transparent !important;animation:none;box-shadow:0 12px 30px -12px rgba(163,48,78,.7) !important}
+[data-theme=dark] .btn.neon,[data-theme=dark] .fin-b{background:linear-gradient(135deg,#8A2340,#4F1222) !important;color:#fff !important;border-color:transparent !important;animation:none;box-shadow:0 12px 30px -12px rgba(122,31,56,.7) !important}
 [data-theme=dark] .btn.white,[data-theme=dark] .btn.ghost,[data-theme=dark] .btn.glass,[data-theme=dark] .btn.blue{background:rgba(255,255,255,.04);color:var(--ink);border:1px solid rgba(255,236,220,.18)}
 [data-theme=dark] .btn.white:hover,[data-theme=dark] .btn.ghost:hover{background:rgba(255,255,255,.09);box-shadow:none}
 [data-theme=dark] .btn.danger{background:#e5533d;color:#fff}
@@ -3819,16 +3819,16 @@ h1,h2,h3{letter-spacing:-.025em}
 [data-theme=dark] :is(input,select,textarea){background:#100D0B;border-color:rgba(255,236,220,.14);color:var(--ink);box-shadow:none}
 [data-theme=dark] :is(input,select,textarea):focus{border-color:var(--v);box-shadow:var(--focus)}
 [data-theme=dark] .xkick{border-color:rgba(255,236,220,.12);background:rgba(255,255,255,.03)}
-[data-theme=dark] .fin{background:radial-gradient(70% 90% at 50% 0%,#4A1424,#140B09 72%)}
+[data-theme=dark] .fin{background:radial-gradient(70% 90% at 50% 0%,#3A0F1C,#140B09 72%)}
 
 /* כרטיס הפתיחה */
 .ph{margin-top:18px}
 .ph-card{position:relative;overflow:hidden;isolation:isolate;display:grid;grid-template-columns:1.05fr .95fr;align-items:center;gap:24px;width:min(1360px,calc(100vw - 32px));margin-inline:calc(50% - min(680px,calc(50vw - 16px)));min-height:min(720px,calc(100vh - 110px));padding:clamp(28px,4.6vw,72px);border-radius:clamp(24px,2.6vw,40px);color:#fff;
-background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60%),radial-gradient(50% 60% at 10% 100%,rgba(20,8,3,.9),transparent 70%),linear-gradient(155deg,#A6475A 0%,#86233D 30%,#5E2320 60%,#2E140C 86%,#170A06 100%);box-shadow:0 40px 120px -40px rgba(134,35,61,.6)}
+background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60%),radial-gradient(50% 60% at 10% 100%,rgba(20,8,3,.9),transparent 70%),linear-gradient(155deg,#7E2A3C 0%,#641A2E 30%,#4A1A1A 60%,#2E140C 86%,#170A06 100%);box-shadow:0 40px 120px -40px rgba(100,26,46,.6)}
 .ph-card::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(1px 1px at 20% 30%,rgba(255,255,255,.5),transparent),radial-gradient(1px 1px at 70% 80%,rgba(255,255,255,.35),transparent);opacity:.6}
 .ph-tx{position:relative;z-index:2;max-width:640px}
 .ph-kick{display:inline-flex;align-items:center;gap:10px;padding:5px 14px 5px 6px;padding-inline:6px 14px;border-radius:999px;background:rgba(20,8,3,.28);border:1px solid rgba(255,255,255,.22);font-size:.9rem;font-weight:600;color:#FFE9D6;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
-.ph-kick b{background:#fff;color:#7A1F35;border-radius:999px;padding:2px 10px;font-weight:700}
+.ph-kick b{background:#fff;color:#5E1628;border-radius:999px;padding:2px 10px;font-weight:700}
 .ph h1{font-size:clamp(2.5rem,5.4vw,5.6rem);line-height:1.02;letter-spacing:-.04em;font-weight:700;margin:22px 0 18px;color:#fff;text-wrap:balance}
 .ph-lead{font-size:clamp(1.02rem,1.25vw,1.25rem);line-height:1.6;color:rgba(255,244,234,.9);max-width:560px;margin:0 0 30px}
 .ph-sb{display:flex;align-items:center;gap:4px;padding:6px;max-width:640px;border-radius:999px;background:rgba(18,8,3,.62);border:1px solid rgba(255,255,255,.16);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 20px 50px -20px rgba(0,0,0,.6)}
@@ -3866,7 +3866,7 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 [data-theme=dark] .pst{background:linear-gradient(180deg,#1A1511,#120E0B);border-color:rgba(255,236,220,.08)}
 .pst b{text-align:start;align-self:flex-start;font-size:clamp(2.2rem,3.4vw,3.4rem);line-height:1;font-weight:700;letter-spacing:-.04em;color:var(--ink)}
 .pst>span{color:var(--mut);font-size:.98rem;line-height:1.5}
-.pst.pmasc{flex-direction:row;align-items:flex-end;justify-content:flex-start;padding:18px 22px 0;cursor:pointer;background:radial-gradient(90% 90% at 50% 100%,rgba(163,48,78,.35),transparent 70%),var(--sf)}
+.pst.pmasc{flex-direction:row;align-items:flex-end;justify-content:flex-start;padding:18px 22px 0;cursor:pointer;background:radial-gradient(90% 90% at 50% 100%,rgba(122,31,56,.35),transparent 70%),var(--sf)}
 .pst.pmasc img{display:block;width:min(52%,170px);height:auto;align-self:flex-end;transition:transform .4s;filter:drop-shadow(0 14px 18px rgba(0,0,0,.45))}
 .pst.pmasc.hop img{animation:phop .6s cubic-bezier(.3,1.6,.5,1)}@keyframes phop{40%{transform:translateY(-14px) rotate(-4deg)}}
 .pst .pbub{position:absolute;top:18px;inset-inline-end:16px;max-width:52%;padding:9px 13px;border-radius:16px 16px 16px 4px;background:#fff;color:#120C08;font-weight:600;font-size:.86rem;line-height:1.35;box-shadow:0 10px 30px -12px rgba(0,0,0,.5)}
@@ -4268,7 +4268,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 10.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 10.5 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -6054,7 +6054,7 @@ def service_worker():
 def offline():
     return ("""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>אין חיבור | TeenJobs</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#140B09;color:#fbf5ec;font:16px/1.6 system-ui,sans-serif;text-align:center;padding:24px}
-b{display:inline-grid;place-items:center;width:56px;height:56px;border-radius:16px;background:#8C2A3E;font-size:1.6rem}h1{margin:18px 0 6px}a{color:#D9A47E}</style></head>
+b{display:inline-grid;place-items:center;width:56px;height:56px;border-radius:16px;background:#6B1D2E;font-size:1.6rem}h1{margin:18px 0 6px}a{color:#D9A47E}</style></head>
 <body><div><b>TJ</b><h1>אין חיבור לאינטרנט</h1><p>בדקו את החיבור ונסו שוב.<br>No internet connection.</p><p><a href="/">נסו שוב</a></p></div></body></html>""",
             200, {"Cache-Control": "public, max-age=3600"})
 
