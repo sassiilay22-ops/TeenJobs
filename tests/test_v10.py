@@ -77,4 +77,4 @@ def test_pwa(client):
     assert "/me" not in js and "/chat" not in js                                                     # לא שומר דפים אישיים
     assert c.get("/offline").status_code == 200
     home = c.get("/").get_data(as_text=True)
-    assert 'rel="manifest"' in home and "serviceWorker" in home and 'content="#0C0A09"' in home
+    assert 'rel="manifest"' in home and "serviceWorker" in home and 'content="#140B09"' in home
