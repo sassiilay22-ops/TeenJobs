@@ -75,29 +75,40 @@
     Object.assign(Z, { first, m, dx: rf.left - (cf.left - vr.left), cy: cf.top - vr.top });
   }
 
+  // התצוגה רודפת אחרי הגלילה בריכוך (גלגלת העכבר קופצת במדרגות, וכך זה נראה רציף),
+  // והטלפון גדל בקצב אחיד לעין (לפי יחס הגודל ולא לפי פיקסלים).
+  let q = null, sx = 0, sy = 0, lastT = 0;
+  const easeS = t => -(Math.cos(Math.PI * t) - 1) / 2;
   function zFrame(t) {
     if (!zoom || !Z) return false;
+    const dt = Math.min(64, lastT ? t - lastT : 16); lastT = t;
     const start = ph.getBoundingClientRect().top + scrollY - Z.T, end = start + Z.D, p = cl((scrollY - start) / Z.D);
-    pin.style.visibility = p >= 1 ? 'hidden' : '';
-    if (p >= 1) return false;
-    const a = sm(p, 0, .4), z = ease(cl((p - .15) / .85));
+    const k = 1 - Math.exp(-dt / 110);
+    q = q === null ? p : q + (p - q) * k; if (Math.abs(p - q) < .0004) q = p;
+    sx += (mx - sx) * (1 - Math.exp(-dt / 220)); sy += (my - sy) * (1 - Math.exp(-dt / 220));
+    const done = q >= 1;
+    pin.style.visibility = done ? 'hidden' : '';
+    if (done) return false;
+    const a = sm(q, 0, .45), z = easeS(cl((q - .12) / .88));
+    const g = Z.sw * Math.pow(Z.vw / Z.sw, z), u = (g - Z.sw) / (Z.vw - Z.sw);   // גדילה אחידה, ו-u בין 0 ל-1 לשאר הערכים
     const top = pin.getBoundingClientRect().top;
-    const x = lerp(Z.sx, -Z.pl, z), y = lerp(Z.sy, -top, z), w = lerp(Z.sw, Z.vw, z), h = lerp(Z.sh, vh, z);
-    const bz = lerp(Z.sw * .034, 0, z), rad = lerp(Z.sw * .15, 0, z);
+    const x = lerp(Z.sx, -Z.pl, u), y = lerp(Z.sy, -top, u), w = g, h = lerp(Z.sh, vh, u);
+    const bz = lerp(Z.sw * .034, 0, u), rad = lerp(Z.sw * .15, 0, u);
     const idle = 1 - a, fl = Math.sin(t / 950) * 7 * idle, s = rtl ? -1 : 1;
     const st = p3.style;
-    st.left = x.toFixed(1) + 'px'; st.top = (y + fl).toFixed(1) + 'px'; st.width = w.toFixed(1) + 'px'; st.height = h.toFixed(1) + 'px';
-    st.padding = bz.toFixed(2) + 'px'; st.borderRadius = rad.toFixed(1) + 'px';
-    st.setProperty('--sr', Math.max(0, rad - bz).toFixed(1) + 'px');
-    st.setProperty('--ed', (1 - sm(z, 0, .25)).toFixed(3)); st.setProperty('--ui', (1 - sm(z, 0, .3)).toFixed(3)); st.setProperty('--sh', (1 - z).toFixed(3));
-    st.transform = `perspective(${lerp(1500, 6000, z).toFixed(0)}px) rotateY(${(s * 24 * idle + mx * 7 * idle).toFixed(2)}deg) rotateX(${(9 * idle - my * 6 * idle).toFixed(2)}deg) rotateZ(${(s * 3 * idle).toFixed(2)}deg)`;
-    if (Z.m) Z.m.style.transform = `translate(${Z.dx.toFixed(1)}px, ${(Z.first.getBoundingClientRect().top - (end - scrollY) - Z.cy).toFixed(1)}px)`;
-    vv.style.transform = `scale(${((w - 2 * bz) / Z.vw).toFixed(4)})`;
-    card.style.transform = `scale(${lerp(1, .93, z).toFixed(4)})`;
-    if (ptx) ptx.style.opacity = (1 - sm(p, .04, .4)).toFixed(3);
-    return p < .02 && !document.hidden;   // בראש הדף הטלפון מרחף, אז ממשיכים לצייר
-  }
-  if (fine) addEventListener('pointermove', e => { mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; if (zoom) dirty = true; }, { passive: true });
+    st.left = x.toFixed(2) + 'px'; st.top = (y + fl).toFixed(2) + 'px'; st.width = w.toFixed(2) + 'px'; st.height = h.toFixed(2) + 'px';
+    st.padding = bz.toFixed(2) + 'px'; st.borderRadius = rad.toFixed(2) + 'px';
+    st.setProperty('--sr', Math.max(0, rad - bz).toFixed(2) + 'px');
+    st.setProperty('--ed', (1 - sm(u, 0, .2)).toFixed(3)); st.setProperty('--ui', (1 - sm(u, 0, .25)).toFixed(3)); st.setProperty('--sh', (1 - u).toFixed(3));
+    st.transform = `perspective(${lerp(1500, 6000, u).toFixed(0)}px) rotateY(${((s * 24 + sx * 7) * idle).toFixed(3)}deg) rotateX(${((9 - sy * 6) * idle).toFixed(3)}deg) rotateZ(${(s * 3 * idle).toFixed(3)}deg)`;
+    // בתוך המסך: הדף במקום שבו הוא יהיה בסוף (או במקום הנוכחי שלו, אם כבר גללו מעבר)
+    if (Z.m) Z.m.style.transform = `translate(${Z.dx.toFixed(1)}px, ${(Z.first.getBoundingClientRect().top - Math.max(0, end - scrollY) - Z.cy).toFixed(2)}px)`;
+    vv.style.transform = `scale(${((w - 2 * bz) / Z.vw).toFixed(5)})`;
+    card.style.transform = `scale(${lerp(1, .93, u).toFixed(4)})`;
+    card.style.opacity = (1 - sm(u, .55, 1) * .6).toFixed(3);
+    if (ptx) ptx.style.opacity = (1 - sm(q, .03, .38)).toFixed(3);
+    return !document.hidden && (q !== p || q < .02 || Math.abs(mx - sx) + Math.abs(my - sy) > .002);   // ממשיכים לצייר עד שהתצוגה הגיעה
+  }  if (fine) addEventListener('pointermove', e => { mx = e.clientX / innerWidth - .5; my = e.clientY / innerHeight - .5; if (zoom) dirty = true; }, { passive: true });
 
   // ---------- התקדמות של אזור לפי הגלילה (0 כשנכנס מלמטה, 1 כשהגיע לשליש העליון) ----------
   const prog = (el, start = 1, end = .3) => { const r = el.getBoundingClientRect(); return cl((vh * start - r.top) / (vh * (start - end))); };
