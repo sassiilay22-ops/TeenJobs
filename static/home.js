@@ -59,14 +59,14 @@
   function buildClone() {
     const main = $('#mn'), first = ph.nextElementSibling; if (!main || !first) return;
     const m = main.cloneNode(false); m.removeAttribute('id');
-    const top0 = first.getBoundingClientRect().top;
-    for (let el = first; el && el.getBoundingClientRect().top - top0 < vh * 5; el = el.nextElementSibling)
+    const top0 = first.getBoundingClientRect().top, need = Z.sh * Z.vw / Z.sw + vh * .6;
+    for (let el = first; el && el.getBoundingClientRect().top - top0 < need; el = el.nextElementSibling)
       if (!/^(SCRIPT|TEMPLATE)$/.test(el.tagName)) m.appendChild(el.cloneNode(true));
     m.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
     m.querySelectorAll('.rvw, .fly, .jr, .hcat, .fin').forEach(x => x.classList.add('in'));
     m.querySelectorAll('.off').forEach(x => x.classList.remove('off'));
     m.querySelectorAll('img[loading]').forEach(x => x.loading = 'eager');
-    vv.style.width = Z.vw + 'px'; vv.style.height = (vh * 6) + 'px'; vv.style.transform = 'none';
+    vv.style.width = Z.vw + 'px'; vv.style.height = Math.ceil(need + vh) + 'px'; vv.style.transform = 'none';
     vv.appendChild(m);
     p3.style.transform = 'none';   // מודדים בלי ההטיה בתלת-ממד, אחרת המדידה מעוותת
     const vr = vv.getBoundingClientRect(), cf = m.firstElementChild.getBoundingClientRect(), rf = first.getBoundingClientRect();
@@ -99,8 +99,8 @@
     st.left = x.toFixed(2) + 'px'; st.top = (y + fl).toFixed(2) + 'px'; st.width = w.toFixed(2) + 'px'; st.height = h.toFixed(2) + 'px';
     st.padding = bz.toFixed(2) + 'px'; st.borderRadius = rad.toFixed(2) + 'px';
     st.setProperty('--sr', Math.max(0, rad - bz).toFixed(2) + 'px');
-    st.setProperty('--ed', (1 - sm(u, 0, .2)).toFixed(3)); st.setProperty('--ui', (1 - sm(u, 0, .25)).toFixed(3)); st.setProperty('--sh', (1 - u).toFixed(3));
-    st.transform = `perspective(${lerp(1500, 6000, u).toFixed(0)}px) rotateY(${((s * 24 + sx * 7) * idle).toFixed(3)}deg) rotateX(${((9 - sy * 6) * idle).toFixed(3)}deg) rotateZ(${(s * 3 * idle).toFixed(3)}deg)`;
+    st.setProperty('--ed', (1 - sm(u, 0, .2)).toFixed(3)); st.setProperty('--ui', (1 - sm(u, 0, .25)).toFixed(3)); st.setProperty('--sh', (1 - u).toFixed(3)); st.setProperty('--gx', (sx * 1.4 - q * 1.2).toFixed(3));
+    st.transform = `perspective(${lerp(1500, 6000, u).toFixed(0)}px) rotateY(${((s * 28 + sx * 8) * idle).toFixed(3)}deg) rotateX(${((10 - sy * 6) * idle).toFixed(3)}deg) rotateZ(${(s * 3 * idle).toFixed(3)}deg)`;
     // בתוך המסך: הדף במקום שבו הוא יהיה בסוף (או במקום הנוכחי שלו, אם כבר גללו מעבר)
     if (Z.m) Z.m.style.transform = `translate(${Z.dx.toFixed(1)}px, ${(Z.first.getBoundingClientRect().top - Math.max(0, end - scrollY) - Z.cy).toFixed(2)}px)`;
     vv.style.transform = `scale(${((w - 2 * bz) / Z.vw).toFixed(5)})`;

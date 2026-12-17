@@ -404,7 +404,7 @@ def sel(name, options, cur="", other="", first=None):
     for o in options:
         h.append(f'<option value="{escape(o)}"{" selected" if o == cur else ""}{" data-o=1" if o == OTHER else ""}>{escape(tr(o))}</option>')
     hint = L("כתבו כאן איזה", "Type which one")
-    h.append(f'</select><input name="{name}_other" class="oth" maxlength="30" value="{escape(other)}" placeholder="{escape(hint)}"{"" if cur == OTHER else " hidden"}>')
+    h.append(f'</select><input name="{name}_other" class="oth" maxlength="30" value="{escape(other)}" placeholder="{escape(hint)}" aria-label="{escape(hint)}"{"" if cur == OTHER else " hidden"}>')
     return Markup("".join(h))
 
 def period_of(f):
@@ -3902,20 +3902,23 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 /* 10.6: טלפון אחד בתלת-ממד. בגלילה הוא מתיישר, גדל וממלא את המסך, ובמסך שלו ממשיך האתר */
 .ph-vis{perspective:1600px}
 .ph-slot{position:relative;width:clamp(220px,18vw,290px);aspect-ratio:9/19.3;margin:auto}
-.p3d{position:absolute;inset:0;box-sizing:border-box;padding:3.4%;border-radius:15%/7.2%;background:linear-gradient(150deg,#3a2a22,#120b08 42%,#21160f);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.18),inset 0 0 0 4px #070504,0 60px 90px -34px rgba(10,3,0,calc(.85 * var(--sh,1)));transform-style:preserve-3d;transform:rotateY(-24deg) rotateX(9deg) rotateZ(-3deg);will-change:transform}
-[dir=ltr] .p3d{transform:rotateY(24deg) rotateX(9deg) rotateZ(3deg)}
+.p3d{position:absolute;inset:0;box-sizing:border-box;padding:3.4%;border-radius:15%/7.2%;background:linear-gradient(150deg,#3a2a22,#120b08 42%,#21160f);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.18),inset 0 0 0 4px #070504,0 60px 90px -34px rgba(10,3,0,calc(.85 * var(--sh,1)));transform-style:preserve-3d;transform:rotateY(-28deg) rotateX(10deg) rotateZ(-3deg);will-change:transform}
+[dir=ltr] .p3d{transform:rotateY(28deg) rotateX(10deg) rotateZ(3deg)}
 .p3-e{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(90deg,#4a362c,#140c09 14%,#140c09 86%,#4a362c);transform:translateZ(calc(var(--z) * -2.2px));opacity:var(--ed,1);pointer-events:none}
 .p3-back{background:#0c0705;box-shadow:0 0 0 1px rgba(255,255,255,.06)}
 .p3d .p3-scr{height:100%;border-radius:var(--sr,12.5%/5.9%);transform:translateZ(1px);font-size:clamp(9px,.8vw,11.5px)}
 .p3d .p3-isl{opacity:var(--ui,1)}
 .p3d .sc{opacity:1;transform:none;transition:none}
-.p3-gl{position:absolute;inset:0;z-index:4;pointer-events:none;border-radius:inherit;background:linear-gradient(118deg,rgba(255,255,255,.17),transparent 36%,transparent 72%,rgba(255,255,255,.05));opacity:var(--ui,1)}
+.p3-gl{position:absolute;inset:0;z-index:4;pointer-events:none;border-radius:inherit;background:linear-gradient(118deg,transparent 30%,rgba(255,255,255,.2) 45%,rgba(255,255,255,.04) 55%,transparent 70%);background-size:260% 260%;background-position:calc(50% + var(--gx,0) * 60%) 50%;opacity:var(--ui,1)}
+/* כפתורי הצד: בולטים מהמסגרת, באמצע העובי */
+.p3-k{position:absolute;width:4px;border-radius:2px;background:linear-gradient(90deg,#5a4236,#1a110c);transform:translateZ(-6px);opacity:var(--ed,1);pointer-events:none}
+.p3-k.k1{inset-inline-end:-3px;top:19%;height:5%}.p3-k.k2{inset-inline-end:-3px;top:26.5%;height:9%}.p3-k.k3{inset-inline-start:-3px;top:24%;height:12%}
 .p3-vv{display:none;position:absolute;top:0;left:0;transform-origin:0 0;pointer-events:none;background:var(--bg)}
 .p3-vv main{animation:none !important;margin-block:0 !important}
 .p3-vv .hcat{height:auto !important}.p3-vv .hcat-st{position:relative !important;height:auto !important}.p3-vv .hcat-tr{transform:none !important}
 .p3-vv .fly-c{opacity:1 !important;transform:none !important}
 /* מצב גלילה (נדלק בסקריפט) */
-.zoom3 .ph-pin{position:sticky;z-index:40;isolation:isolate}
+.zoom3 .ph-pin{position:sticky;z-index:40;isolation:isolate}.zoom3 .ph,.zoom3 .ph *{overflow-anchor:none}
 .zoom3 .ph-pin::before{content:"";position:absolute;inset:-40px calc(50% - 50vw);z-index:-1;background:var(--bg)}
 .zoom3 .ph-card{transform-origin:50% 40%;will-change:transform}
 .zoom3 .p3d{inset:auto;z-index:6;pointer-events:none}
@@ -4292,7 +4295,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 10.7 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 10.8 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4479,7 +4482,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <ul class="ph-chk"><li><svg class="i"><use href="#i-shield"/></svg> כל משרה נבדקת לפני פרסום</li><li><svg class="i"><use href="#i-lock"/></svg> בלי לחשוף טלפון וכתובת</li><li><svg class="i"><use href="#i-heart"/></svg> בחינם לבני נוער</li></ul>
 </div>
 <div class="ph-vis"><div class="ph-slot" id="pslot"><div class="p3d" id="p3d" aria-hidden="true" inert>
-<i class="p3-e" style="--z:1"></i><i class="p3-e" style="--z:2"></i><i class="p3-e" style="--z:3"></i><i class="p3-e" style="--z:4"></i><i class="p3-e" style="--z:5"></i><i class="p3-e p3-back" style="--z:6"></i>
+<i class="p3-e" style="--z:1"></i><i class="p3-e" style="--z:2"></i><i class="p3-e" style="--z:3"></i><i class="p3-e" style="--z:4"></i><i class="p3-e" style="--z:5"></i><i class="p3-e p3-back" style="--z:6"></i><i class="p3-k k1"></i><i class="p3-k k2"></i><i class="p3-k k3"></i>
 <div class="p3-scr"><div class="p3-isl"></div><div class="p3-sb"><span>9:41</span><span class="sig"><i></i><i></i><i></i></span></div>
 <div class="p3-app">{{ scene(1) }}</div>
 <div class="p3-tab"><i class="on"><svg class="i"><use href="#i-home"/></svg></i><i><svg class="i"><use href="#i-search"/></svg></i><i><svg class="i"><use href="#i-heart"/></svg></i><i><svg class="i"><use href="#i-user"/></svg></i></div>
@@ -5650,6 +5653,7 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק. => This link is invalid or expired. You can manage your jobs in your business area.
 המשרה הזו כבר לא קיימת. => This job no longer exists.
 הרשמה עם Google => Sign up with Google
+· שאלות? => · Questions?
 גיל מקסימלי (לא חובה) => Maximum age (optional)
 בלי הגבלה => No limit
 גיל מקסימלי => Maximum age
