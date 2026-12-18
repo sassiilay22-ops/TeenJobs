@@ -300,6 +300,11 @@ def db():
         if PG:
             c = _pool().getconn()
             if c.closed: _pool().putconn(c, close=True); c = _pool().getconn()
+            if not getattr(c, "autocommit", True):
+                # כל פקודת כתיבה ממילא נשמרת מיד (ex עושה commit), אז אין צורך בטרנזקציה פתוחה. בלי autocommit
+                # psycopg2 שולח BEGIN לפני כל שאילתה ו-ROLLBACK בסוף הבקשה: עוד שתי הלוך-חזור למסד בכל דף.
+                try: c.rollback(); c.autocommit = True
+                except Exception: pass
             g.db = c; g.db_used = False
         else: g.db = sqlite3.connect(DB); g.db.row_factory = sqlite3.Row
     return g.db
@@ -555,12 +560,13 @@ def validate_job(f):
     return err
 
 # ===================== עזרים =====================
-def is_admin():
-    """מנהל = מי שהתחבר (עם קוד אימות למייל) מאחת מכתובות המנהל, או מי שהזין את קוד הניהול."""
+def is_admin(u=None):
+    """מנהל = מי שהתחבר (עם קוד אימות למייל) מאחת מכתובות המנהל, או מי שהזין את קוד הניהול.
+    u: שורת המשתמש אם כבר נטענה (חוסך שאילתה)."""
     if session.get("admin"): return True
     uid = session.get("uid")
     if not uid: return False
-    u = q("SELECT email FROM users WHERE id=?", (uid,), True)
+    if u is None: u = q("SELECT email FROM users WHERE id=?", (uid,), True)
     return bool(u and (u["email"] or "").lower() in ADMINS)
 
 def need_admin(fn):
@@ -607,9 +613,8 @@ def need(mode=None):
 def inject():
     me = q("SELECT * FROM users WHERE id=?", (session.get("uid"),), True) if session.get("uid") else None
     favs = {r["job_id"] for r in q("SELECT job_id FROM favs WHERE user_id=?", (session["uid"],))} if session.get("uid") else set()
-    adm = is_admin()
-    ast = dict(pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
-               reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"]) if adm else {}
+    adm = is_admin(me)
+    ast = dict(q("SELECT (SELECT COUNT(*) FROM jobs WHERE approved=0) pend, (SELECT COUNT(DISTINCT job_id) FROM reports) reps", one=True)) if adm else {}
     return dict(WITHDRAWN=WITHDRAWN, DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, BENTO=BENTO, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, JS_V=JS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, CSS=CSS, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)))
@@ -4308,7 +4313,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages()|unique %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 11.0 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 11.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
