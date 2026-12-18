@@ -3930,6 +3930,14 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 .zoom3 .p3-vv{display:block;z-index:2}
 .zoom3 .p3d :is(.p3-sb,.p3-app,.p3-tab){visibility:hidden}
 @media(max-width:1000px){.ph-slot{width:clamp(170px,48vw,230px);margin-top:18px}}
+/* שם המשתמש בכותרת: שורה אחת, ובטלפון רק העיגול עם האות */
+.ubtn{white-space:nowrap;flex:none}.ubtn b{max-width:160px;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:760px){.ubtn{padding:3px}.ubtn b,.ubtn .crown{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.ubtn .av{width:34px;height:34px;font-size:.95rem}}
+/* כרטיסי משרה קומפקטיים בטלפון */
+@media(max-width:760px){.job{padding:12px 14px;gap:7px}.job .ava{width:36px;height:36px;border-radius:10px}.job .ava .i{width:1.15em;height:1.15em}.jt{font-size:.97rem}.job .mut.sm{font-size:.8rem}
+.job .heart{width:32px;height:32px;border-radius:9px}.job .heart .i{width:1rem;height:1rem}.job .wage{font-size:1.2rem;line-height:1.2}.job .wage small{display:inline;font-size:.74rem}.job .jt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.job .grow{min-width:0}
+.job .meta{gap:4px 10px;font-size:.78rem}.job .tag{font-size:.7rem;padding:0 8px;margin:1px}.job .foot{padding-top:7px}.job .foot small{font-size:.74rem}.job .go{font-size:.76rem;padding:1px 8px}
+.rail .job{min-width:236px;flex-basis:236px}.rail{gap:12px}}
 """
 
 # ===================== תבניות =====================
@@ -4297,10 +4305,10 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% else %}<a href="/login">התחברות</a><a class="btn sm" href="/jobs">מציאת עבודה</a>{% endif %}
 <button class="ib burger" type="button" id="bg" aria-label="תפריט" aria-controls="lk" aria-expanded="false"><svg class="i"><use href="#i-menu"/></svg></button></div></header>
 {% if is_admin and request.path != '/admin' %}<div class="adminbar"><span>שלום {{ (me.name if me and me.name else 'אדמין') }}, מה שלומך? אתה מחובר כ<b>מנהל האתר</b>{% if ast.pend %} · <b>{{ast.pend}}</b> משרות מחכות לאישור שלך{% endif %}{% if ast.reps %} · <b>{{ast.reps}}</b> משרות עם דיווחים{% endif %}</span><a href="/admin">ללוח הניהול</a></div>{% endif %}
-{% for m in get_flashed_messages() %}<div class="flash">{{m|tr}}</div>{% endfor %}
+{% for m in get_flashed_messages()|unique %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 10.9 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 11.0 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
