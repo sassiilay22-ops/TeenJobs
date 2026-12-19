@@ -280,7 +280,8 @@ app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config.update(SEND_FILE_MAX_AGE_DEFAULT=604800, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=PROD, SESSION_COOKIE_SAMESITE="Lax",
-                  PERMANENT_SESSION_LIFETIME=timedelta(hours=8))
+                  PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+                  MAX_CONTENT_LENGTH=512 * 1024)      # אין באתר העלאת קבצים, אז טופס גדול מחצי מגה הוא ניסיון להעמיס על השרת
 
 # מאגר חיבורים: פתיחת חיבור חדש ל-Neon לוקחת כמעט שנייה, אז שומרים חיבורים פתוחים ומשתמשים בהם שוב.
 # נוצר בפעם הראשונה שצריך אותו (אחרי ש-gunicorn מפצל תהליכים), אחד לכל תהליך.
@@ -600,7 +601,10 @@ def need(mode=None):
         def w(*a, **k):
             if not session.get("uid"):
                 return redirect("/login?next=" + request.path)
-            if (q("SELECT banned FROM users WHERE id=?", (session["uid"],), True) or {"banned": 1})["banned"]:
+            u = q("SELECT banned, pw FROM users WHERE id=?", (session["uid"],), True)
+            if u and _pw_stale(u):
+                session.clear(); flash("הסיסמה של החשבון הוחלפה. התחברו מחדש."); return redirect("/login?next=" + request.path)
+            if (u or {"banned": 1})["banned"]:
                 session.clear(); flash("החשבון הזה נחסם."); return redirect("/")
             if not session.get("mode"): return redirect("/choose")
             if mode and session["mode"] != mode:
@@ -609,9 +613,18 @@ def need(mode=None):
         return w
     return deco
 
+def _pw_stale(u):
+    """אחרי החלפת סיסמה, כל חיבור ישן (למשל בטלפון שאבד) מתנתק. בחיבור זוכרים קצה של הסיסמה המוצפנת."""
+    tail = (u["pw"] or "")[-10:]
+    if "pv" not in session: session["pv"] = tail; return False      # חיבור מלפני השינוי: מתחילים לעקוב ממנו והלאה
+    return session["pv"] != tail
+
 @app.context_processor
 def inject():
     me = q("SELECT * FROM users WHERE id=?", (session.get("uid"),), True) if session.get("uid") else None
+    if me and _pw_stale(me):
+        l = session.get("lang"); session.clear(); me = None; session["t"] = secrets.token_hex(16)
+        if l: session["lang"] = l
     favs = {r["job_id"] for r in q("SELECT job_id FROM favs WHERE user_id=?", (session["uid"],))} if session.get("uid") else set()
     adm = is_admin(me)
     ast = dict(q("SELECT (SELECT COUNT(*) FROM jobs WHERE approved=0) pend, (SELECT COUNT(DISTINCT job_id) FROM reports) reps", one=True)) if adm else {}
@@ -718,12 +731,14 @@ def _csrf():                       # הגנת CSRF לכל טופס POST
     if "t" not in session: session["t"] = secrets.token_hex(16)
     if request.method == "POST" and not secrets.compare_digest(request.form.get("_t", "").encode(), session["t"].encode()):
         flash("הדף פג תוקף – נסו שוב.")
-        return redirect(request.referrer or "/")
+        ref = request.referrer or ""      # חוזרים רק לדף באתר שלנו, לא לאתר חיצוני ששלח את הטופס
+        return redirect(ref if ref.startswith(request.host_url) else "/")
 
 @app.after_request
 def _headers(r):                   # כותרות אבטחה
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "same-origin"
+    r.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), usb=(), interest-cohort=()"
     if PROD and request.is_secure:      # הדפדפן ייכנס לאתר רק ב-HTTPS מאובטח (שנה). בלי includeSubDomains, כדי לא להשפיע על דומיינים אחרים
         r.headers["Strict-Transport-Security"] = "max-age=31536000"
     pp = " https://*.paypal.com https://*.paypalobjects.com" if request.path in ("/employer/pay", "/admin/pay-preview") else ""     # PayPal נטען רק בדף התשלום
@@ -1125,6 +1140,9 @@ def verify_async(uid):
 @app.errorhandler(404)
 def _e404(e): return render_template("err", code=404, msg="העמוד שחיפשת לא נמצא."), 404
 
+@app.errorhandler(413)
+def _e413(e): return render_template("err", code=413, msg="הטופס ששלחתם גדול מדי. קצרו את הטקסט ונסו שוב."), 413
+
 @app.errorhandler(500)
 def _e500(e): return render_template("err", code=500, msg="משהו השתבש אצלנו. נסו שוב בעוד רגע."), 500
 
@@ -1255,7 +1273,8 @@ def jobs():
 def _landing(a, h1, intro):
     res = search_jobs(a)      # דף נחיתה ריק לא נכנס לגוגל, כדי שלא ייחשב "תוכן דל"
     return render_template("jobs", res=res, a=a, h1=h1, intro=intro, title=h1, noindex=not res, **jobs_ctx(a),
-                           desc=L(f"{h1}: {len(res)} משרות פתוחות עכשיו. {intro}", f"{h1}: {len(res)} open jobs right now. {intro}"))
+                           desc=L(f"{h1}: {'משרה אחת פתוחה' if len(res) == 1 else f'{len(res)} משרות פתוחות'} עכשיו. {intro}",
+                                  f"{h1}: {len(res)} open job{'' if len(res) == 1 else 's'} right now. {intro}"))
 
 @app.route("/jobs/city/<slug>")
 def jobs_city(slug):
@@ -1372,9 +1391,12 @@ def count_view(r):
     if not src:
         src = next((name for k, name in _SRC if k in host), host.removeprefix("www.")[:40] if host else "direct")
     stat("visits"); stat("src:" + src)
-def locked(k):      # 5 כישלונות ב-10 דקות לאותו מפתח, או 20 כישלונות מאותה כתובת IP
-    return hits_count("fail:" + k, 600) >= 5 or hits_count("failip:" + ip(), 600) >= 20
-def failed(k): hit("fail:" + k); hit("failip:" + ip())
+def locked(k, em=""):      # 5 כישלונות ב-10 דקות לאותו מפתח, 20 מאותה כתובת IP, או 30 בשעה על אותו אימייל מכל הכתובות יחד
+    return (hits_count("fail:" + k, 600) >= 5 or hits_count("failip:" + ip(), 600) >= 20
+            or bool(em) and hits_count("failem:" + em, 3600) >= 30)
+def failed(k, em=""):
+    hit("fail:" + k); hit("failip:" + ip())
+    if em: hit("failem:" + em)
 
 def site():
     return (PUBLIC_URL or request.host_url).rstrip("/")
@@ -1499,7 +1521,7 @@ def login():
         return redirect(n2 if n2.startswith(("/admin", "/job/", "/switch/", "/employer", "/me")) else "/choose")
     if request.method == "POST":
         email = request.form["email"].strip().lower(); k = email + str(request.remote_addr)
-        if locked(k): return render_template("auth", reg=False, err="יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.", v_email=email[:120]), 429
+        if locked(k, email[:120]): return render_template("auth", reg=False, err="יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.", v_email=email[:120]), 429
         else:
             u = q("SELECT * FROM users WHERE email=?", (email,), True)
             if u and u["banned"] and check_password_hash(u["pw"], request.form["pw"]):
@@ -1508,7 +1530,7 @@ def login():
                 hits_clear("fail:" + k)
                 if not LOGIN_CODE: return finish_login(u["id"])      # סיסמה נכונה → נכנסים מיד
                 send_code(u["id"]); return redirect("/verify")
-            failed(k); return render_template("auth", reg=False, err="אימייל או סיסמה שגויים.", field="pw", v_email=email[:120]), 400
+            failed(k, email[:120]); return render_template("auth", reg=False, err="אימייל או סיסמה שגויים.", field="pw", v_email=email[:120]), 400
     return render_template("auth", reg=False, v_email=request.args.get("email", "")[:120])
 
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
@@ -1584,7 +1606,8 @@ def finish_login(uid):
     session.pop("pending", None)
     session["uid"] = uid; session["t"] = secrets.token_hex(16); session.permanent = True
     session.pop("mode", None); nx = session.pop("next", "")
-    u = q("SELECT email FROM users WHERE id=?", (uid,), True)
+    u = q("SELECT email, pw FROM users WHERE id=?", (uid,), True)
+    if u: session["pv"] = (u["pw"] or "")[-10:]
     if not nx and u and (u["email"] or "").lower() in ADMINS: nx = "/admin"     # המנהל נוחת ישר בלוח הניהול
     if nx.startswith("/job/"): session["mode"] = "teen"          # חזרו למשרה כדי להגיש מועמדות
     return redirect(nx if nx.startswith(("/admin", "/job/", "/switch/")) else "/choose")
@@ -3020,7 +3043,7 @@ mark{background:var(--n);color:var(--on);padding:0 .14em;border-radius:.12em;box
 /* ניווט */
 .nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:18px;padding:12px max(20px,calc((100% - 1180px)/2));background:var(--sf);border-bottom:var(--bw) solid var(--line)}
 .logo{display:flex;align-items:center;gap:10px;font-weight:900;font-size:1.3rem;letter-spacing:-.02em}
-.mark{width:46px;height:46px;border-radius:50%;border:0;background:url(/static/logo-96.png?v=1) center/cover no-repeat;box-shadow:3px 3px 0 var(--line);transform:rotate(-4deg);transition:.2s}.logo:hover .mark{transform:rotate(4deg) scale(1.05)}.mark .i{display:none}
+.mark{width:46px;height:46px;border-radius:50%;border:0;background:url(/static/logo-96.webp?v=2) center/cover no-repeat;box-shadow:3px 3px 0 var(--line);transform:rotate(-4deg);transition:.2s}.logo:hover .mark{transform:rotate(4deg) scale(1.05)}.mark .i{display:none}
 .links{display:flex;gap:4px;margin-inline:auto}.links a,.nav-r>a:not(.btn):not(.ib){padding:8px 14px;border-radius:10px;font-weight:700;font-size:.95rem;border:var(--bw) solid transparent;transition:.15s}
 .links a:hover,.nav-r>a:not(.btn):not(.ib):hover{border-color:var(--line);background:var(--n);color:var(--on)}
 .nav-r{display:flex;align-items:center;gap:8px}.ib{width:40px;height:40px;display:grid;place-items:center;border-radius:10px;border:var(--bw) solid var(--line);background:var(--sf);color:var(--ink);cursor:pointer;font:inherit;transition:.15s}.ib:hover{background:var(--n);color:var(--on);transform:translate(-1px,-1px);box-shadow:3px 3px 0 var(--line)}.burger{display:none}
@@ -3478,7 +3501,7 @@ body{min-width:0}.xh>*{min-width:0}      /* html מוגדר כ-grid, ולכן ב
 .jc.b{background:var(--on);color:#FBF5EC;box-shadow:0 30px 60px -36px rgba(43,26,18,.8)}
 .jc::before{content:"";position:absolute;width:320px;height:320px;inset-inline-end:-120px;top:-140px;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--n) 40%,transparent),transparent);pointer-events:none}
 .jc.b::before{background:radial-gradient(closest-side,color-mix(in srgb,var(--v) 45%,transparent),transparent)}
-.jk{align-self:flex-start;font-weight:800;font-size:.8rem;border-radius:999px;padding:4px 12px;background:var(--lv);color:var(--v)}.jc.b .jk{background:rgba(233,190,98,.16);color:var(--n)}
+.jk{align-self:flex-start;font-weight:800;font-size:.8rem;border-radius:999px;padding:4px 12px;background:var(--lv);color:var(--v)}.jc.b .jk{background:rgba(233,190,98,.16);color:var(--n)}[data-theme=dark] .jc.t .jk{background:rgba(240,183,196,.14);color:#F0B7C4}
 .jc h3{font-size:clamp(1.5rem,2.6vw,2rem);letter-spacing:-.02em;margin:16px 0 8px;font-weight:900}
 .jc>p{margin:0 0 18px;color:var(--mut);font-weight:500}.jc.b>p{color:#D9C6B2}
 .js{list-style:none;padding:0;margin:0 0 24px;display:grid}
@@ -3817,11 +3840,15 @@ body{letter-spacing:-.005em}
 h1,h2,h3{letter-spacing:-.025em}
 .btn{border-radius:999px;font-weight:700}
 [data-theme=dark] .btn{background:#F7EFE6;color:#120C08;border:1px solid transparent;box-shadow:none}
+:root:not([data-theme=dark]) .btn:not(.white,.ghost,.glass,.blue,.neon,.danger),:root:not([data-theme=dark]) .chk input:checked+span{color:#fff}:root:not([data-theme=dark]) .band .btn{color:var(--on)}
 [data-theme=dark] .btn:hover{background:#fff;transform:translateY(-1px);box-shadow:0 10px 30px -12px rgba(255,255,255,.35)}
 [data-theme=dark] .btn.neon,[data-theme=dark] .fin-b{background:linear-gradient(135deg,#8A2340,#4F1222) !important;color:#fff !important;border-color:transparent !important;animation:none;box-shadow:0 12px 30px -12px rgba(122,31,56,.7) !important}
 [data-theme=dark] .btn.white,[data-theme=dark] .btn.ghost,[data-theme=dark] .btn.glass,[data-theme=dark] .btn.blue{background:rgba(255,255,255,.04);color:var(--ink);border:1px solid rgba(255,236,220,.18)}
 [data-theme=dark] .btn.white:hover,[data-theme=dark] .btn.ghost:hover{background:rgba(255,255,255,.09);box-shadow:none}
 [data-theme=dark] .btn.danger{background:#e5533d;color:#fff}
+/* 11.2 נגישות: ניגודיות של לפחות 4.5:1 לטקסט */
+.btn.danger,[data-theme=dark] .btn.danger{background:#B42318;color:#fff}[data-theme=dark] .btn.ghost[style*="dc2626"],[data-theme=dark] .btn.ghost.del{color:#FCA5A5 !important}
+:root:not([data-theme=dark]) .stars{color:#A85A00}.earnc small{color:#EADFD3;opacity:1}
 [data-theme=dark] .nav{background:rgba(20,11,9,.75);border-bottom:1px solid rgba(255,236,220,.08)}
 [data-theme=dark] .ib{border-color:rgba(255,236,220,.14);border-radius:999px;background:rgba(255,255,255,.03)}
 [data-theme=dark] .ib:hover{background:rgba(255,255,255,.08);color:var(--ink);box-shadow:none;transform:none}
@@ -3943,6 +3970,8 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 .job .heart{width:32px;height:32px;border-radius:9px}.job .heart .i{width:1rem;height:1rem}.job .wage{font-size:1.2rem;line-height:1.2}.job .wage small{display:inline;font-size:.74rem}.job .jt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.job .grow{min-width:0}
 .job .meta{gap:4px 10px;font-size:.78rem}.job .tag{font-size:.7rem;padding:0 8px;margin:1px}.job .foot{padding-top:7px}.job .foot small{font-size:.74rem}.job .go{font-size:.76rem;padding:1px 8px}
 .rail .job{min-width:236px;flex-basis:236px}.rail{gap:12px}}
+/* 11.2: בטלפון צר (עד 400px) הכפתורים בכותרת נדחסו וכפתור התפריט נחתך בקצה המסך */
+@media(max-width:400px){.nav{gap:6px}.nav-r{gap:4px;flex:none}.nav-r .ib{width:40px;height:40px}.ubtn .av{width:32px;height:32px}.logo{min-width:0;flex:0 1 auto}.row.top .grow h1{font-size:1.45rem !important;line-height:1.2}}
 """
 
 # ===================== תבניות =====================
@@ -3960,7 +3989,7 @@ T["auth"] = """{% extends 'base' %}{% block c %}<div class="authw"><div class="c
 {% if reg %}<label class="agree sm"><input type="checkbox" name="agree" value="1" required{{ ' autofocus aria-invalid=true' if field == 'agree' }}><span>קראתי ואני מסכים/ה ל<a href="/terms" target="_blank"><u>תנאי השימוש</u></a> ול<a href="/privacy" target="_blank"><u>מדיניות הפרטיות</u></a>. מתחת לגיל 18: ההורים שלי יודעים שאני משתמש/ת באתר.</span></label>{% endif %}
 <button class="btn lg">{{ 'יצירת חשבון' if reg else 'כניסה' }}</button></form>
 <p class="mut">{% if reg %}יש כבר חשבון? <a href="/login"><u>התחברות</u></a>{% else %}חדשים כאן? <a href="/register"><u>הרשמה</u></a> · <a href="/forgot"><u>שכחתי סיסמה</u></a>{% endif %}</p></div>
-<aside class="authside"><img class="as-m" src="/static/mascot.webp" alt="" width="560" height="489"><b>{{ 'למה להצטרף?' if reg else 'טוב לראות אותך שוב' }}</b><ul>
+<aside class="authside"><img class="as-m" src="/static/mascot.webp?v=2" alt="" width="560" height="489"><b>{{ 'למה להצטרף?' if reg else 'טוב לראות אותך שוב' }}</b><ul>
 <li><svg class="i"><use href="#i-shield"/></svg> כל משרה נבדקת לפני פרסום</li>
 <li><svg class="i"><use href="#i-clock"/></svg> שכר, שעות וגיל ברורים מראש</li>
 <li><svg class="i"><use href="#i-lock"/></svg> הטלפון והכתובת שלכם לא מוצגים באתר</li>
@@ -4002,7 +4031,7 @@ T["me"] = """{% extends 'base' %}{% block c %}
 <div class="dgrid"><div class="st"><svg class="i"><use href="#i-send"/></svg><small>מועמדויות</small><b>{{aps|length}}</b></div><div class="st"><svg class="i"><use href="#i-users"/></svg><small>זימונים לראיון</small><b>{{counts[STATUSES[2]]}}</b></div>
 <div class="st"><svg class="i"><use href="#i-heart"/></svg><small>משרות שמורות</small><b>{{favs|length}}</b></div><div class="st hl"><small>הכנסה חודשית משוערת</small><b>₪ {{ '{:,}'.format(total) }}</b></div></div>
 <div class="cols"><div><h2 id="apps">סטטוס המועמדויות</h2><div class="track">{% for a in aps %}{% set k = STATUSES.index(a.status) if a.status in STATUSES else 0 %}
-<div class="tr"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">· {{a.business}}</span></span><span><a class="btn ghost sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט עם המעסיק{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a> <span class="tag {{ 'g' if k==3 else 'p' if k==4 else '' }}">{{a.status|tr}}</span>{% if a.status not in (STATUSES[4], WITHDRAWN) %} <form class="wd" method="post" action="/apps/{{a.id}}/withdraw" onsubmit="return confirm(this.dataset.q)" data-q="לבטל את המועמדות למשרה הזו?"><button class="btn ghost sm">ביטול</button></form>{% endif %}</span></div>
+<div class="tr"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">· {{a.business}}</span></span><span><a class="btn ghost sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט עם המעסיק{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a> <span class="tag {{ 'g' if k==3 else 'p' if k==4 else '' }}">{{ ('נשלחה' if a.status == STATUSES[0] else a.status)|tr }}</span>{% if a.status not in (STATUSES[4], WITHDRAWN) %} <form class="wd" method="post" action="/apps/{{a.id}}/withdraw" onsubmit="return confirm(this.dataset.q)" data-q="לבטל את המועמדות למשרה הזו?"><button class="btn ghost sm">ביטול</button></form>{% endif %}</span></div>
 <div class="steps5">{% for i in range(4) %}<i class="{{ 'no' if k==4 and i>0 else 'on' if i<=k else '' }}"></i>{% endfor %}</div><div class="steps5x"><span>נשלחה</span><span>נצפתה</span><span>ראיון</span><span>התקבלת</span></div></div>
 {% else %}<div class="card empty">עוד לא הגשת מועמדות. <a href="/jobs"><u>למציאת עבודה</u></a></div>{% endfor %}</div>
 <h2>משרות מומלצות בשבילך</h2>{% if rec %}<div class="grid">{% for j in rec %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty">עדיין אין משרות שמתאימות לגיל ולעיר שלך. נעדכן כשיהיו!</div>{% endif %}</div>
@@ -4313,7 +4342,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages()|unique %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 11.1 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 11.2 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4512,7 +4541,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <div class="pst"><b dir="ltr"><span class="cnt" data-n="{{ TYPES|length - 1 }}">{{ TYPES|length - 1 }}</span>+</b><span>תחומי עבודה, מבייביסיטר ועד מלצרות</span></div>
 <div class="pst"><b>100%</b><span>מהמשרות נבדקות מול חוק עבודת הנוער לפני פרסום</span></div>
 <div class="pst"><b>0 ₪</b><span>לבני נוער: הרשמה, חיפוש והגשת מועמדות</span></div>
-<div class="pst pmasc" id="masc"><img src="/static/mascot.webp" alt="" width="560" height="489" loading="lazy"><span class="pbub" id="mbub" data-m="יש לי משרה בשבילך!|כל משרה נבדקת לפני פרסום|השכר כתוב מראש, בלי הפתעות|מגיל 14 בחופש, מגיל 15 כל השנה">יש לי משרה בשבילך!</span></div>
+<div class="pst pmasc" id="masc"><img src="/static/mascot.webp?v=2" alt="" width="560" height="489" loading="lazy"><span class="pbub" id="mbub" data-m="יש לי משרה בשבילך!|כל משרה נבדקת לפני פרסום|השכר כתוב מראש, בלי הפתעות|מגיל 14 בחופש, מגיל 15 כל השנה">יש לי משרה בשבילך!</span></div>
 </div>
 
 <nav class="tape" aria-label="סוגי עבודה"><div class="tk">{% for k in range(2) %}{% for t in TYPES %}{% if t != OTHER %}<span{% if k %} aria-hidden="true"{% endif %}><a href="{{ TYPE_URL[t] }}"{% if k %} tabindex="-1"{% endif %}>{{t|tr}}</a></span>{% endif %}{% endfor %}{% endfor %}</div></nav>
