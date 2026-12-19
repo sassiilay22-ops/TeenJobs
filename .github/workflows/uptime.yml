@@ -1,0 +1,31 @@
+# בדיקה יומית של האתר החי: אם אחד הדפים הראשיים לא עונה כמו שצריך, הריצה נכשלת
+# ו-GitHub שולח מייל לבעל/ת המאגר. אפשר גם להריץ ידנית מלשונית Actions ("Run workflow").
+name: Uptime
+on:
+  schedule:
+    - cron: "0 5 * * *"      # כל יום ב-05:00 UTC (07:00/08:00 בישראל)
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      SITE: https://teenjobs-oyys.onrender.com
+    steps:
+      - name: Wake the server (free tier sleeps)
+        run: curl -fsS --retry 5 --retry-delay 10 --retry-all-errors --max-time 90 "$SITE/health" -o /dev/null
+      - name: Check main pages
+        run: |
+          set -e
+          check() {
+            code=$(curl -sS -o page.html -w "%{http_code}" --retry 3 --retry-delay 5 --retry-all-errors --max-time 60 "$SITE$1")
+            if [ "$code" != "200" ]; then echo "::error::$1 returned $code"; exit 1; fi
+            if [ -n "$2" ] && ! grep -q "$2" page.html; then echo "::error::$1 is missing '$2'"; exit 1; fi
+            echo "OK $1"
+          }
+          check / "TeenJobs"
+          check /jobs "TeenJobs"
+          check /health "ok"
+          check /robots.txt "Sitemap"
+          check /sitemap.xml "<urlset"
+          check /employers "TeenJobs"
+          check /login "TeenJobs"
