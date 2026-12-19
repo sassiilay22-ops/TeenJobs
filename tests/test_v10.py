@@ -68,7 +68,7 @@ def test_withdraw(client, make):
     assert A.q("SELECT status FROM apps WHERE id=?", (aid,), True)["status"] == A.WITHDRAWN          # המעסיק לא יכול לשנות
 
 
-def test_pwa(client):
+def test_pwa(client, mod):
     c = client()
     m = c.get("/manifest.webmanifest"); data = json.loads(m.get_data(as_text=True))
     assert m.status_code == 200 and "manifest" in m.mimetype and data["start_url"].startswith("/") and data["icons"]
@@ -77,4 +77,4 @@ def test_pwa(client):
     assert "/me" not in js and "/chat" not in js                                                     # לא שומר דפים אישיים
     assert c.get("/offline").status_code == 200
     home = c.get("/").get_data(as_text=True)
-    assert 'rel="manifest"' in home and "serviceWorker" in home and 'content="#140B09"' in home
+    assert 'rel="manifest"' in home and "serviceWorker" in home and 'content="%s"' % mod._pal("#140B09") in home

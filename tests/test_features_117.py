@@ -117,3 +117,11 @@ def test_form_fields_have_accessible_names(client):
     import re as _re
     for tag in _re.findall(r"<label>[^<]+</label>\s*<(?:input|select|textarea)[^>]*>", b):
         assert "aria-label=" in tag
+
+
+def test_teal_palette_and_tj_logo(client, mod):
+    assert mod._pal("#6B1D2E") != "#6B1D2E" and mod._pal("#DC2626") == "#DC2626"      # בורדו הופך לטורקיז, אדום של שגיאה נשאר
+    assert mod._pal("#ffffff") == "#ffffff" and mod._pal("#3678FF") == "#3678FF"      # לבן וכחול לא משתנים
+    assert "#6B1D2E" not in mod.CSS and "#FBF5EC" not in mod.CSS
+    b = client().get("/").get_data(as_text=True)
+    assert '<span class="mark" aria-hidden="true">TJ</span>' in b and "logo-96" not in mod.CSS

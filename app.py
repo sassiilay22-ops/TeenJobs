@@ -3148,7 +3148,7 @@ mark{background:var(--n);color:var(--on);padding:0 .14em;border-radius:.12em;box
 /* ניווט */
 .nav{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:18px;padding:12px max(20px,calc((100% - 1180px)/2));background:var(--sf);border-bottom:var(--bw) solid var(--line)}
 .logo{display:flex;align-items:center;gap:10px;font-weight:900;font-size:1.3rem;letter-spacing:-.02em}
-.mark{width:46px;height:46px;border-radius:50%;border:0;background:url(/static/logo-96.webp?v=2) center/cover no-repeat;box-shadow:3px 3px 0 var(--line);transform:rotate(-4deg);transition:.2s}.logo:hover .mark{transform:rotate(4deg) scale(1.05)}.mark .i{display:none}
+.mark{position:relative;width:44px;height:44px;border-radius:13px;border:0;background:var(--v);color:#fff;display:inline-grid;place-items:center;font-weight:900;font-size:1.12rem;letter-spacing:-.03em;line-height:1;padding-bottom:5px;box-shadow:0 6px 16px -8px color-mix(in srgb,var(--v) 80%,transparent);transform:rotate(-4deg);transition:.2s;flex:none}.mark::after{content:"";position:absolute;bottom:8px;inset-inline:14px;height:2px;border-radius:2px;background:var(--n)}.logo:hover .mark{transform:rotate(4deg) scale(1.05)}.mark .i{display:none}
 .links{display:flex;gap:4px;margin-inline:auto}.links a,.nav-r>a:not(.btn):not(.ib){padding:8px 14px;border-radius:10px;font-weight:700;font-size:.95rem;border:var(--bw) solid transparent;transition:.15s}
 .links a:hover,.nav-r>a:not(.btn):not(.ib):hover{border-color:var(--line);background:var(--n);color:var(--on)}
 .nav-r{display:flex;align-items:center;gap:8px}.ib{width:40px;height:40px;display:grid;place-items:center;border-radius:10px;border:var(--bw) solid var(--line);background:var(--sf);color:var(--ink);cursor:pointer;font:inherit;transition:.15s}.ib:hover{background:var(--n);color:var(--on);transform:translate(-1px,-1px);box-shadow:3px 3px 0 var(--line)}.burger{display:none}
@@ -4453,12 +4453,12 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#140B09"><meta name="description" content="{{ desc|tr }}"><meta name="robots" content="{{ 'noindex,follow' if noindex else 'index,follow,max-snippet:-1' }}"><link rel="canonical" href="{{ canon }}">{% if GSV %}<meta name="google-site-verification" content="{{ GSV }}">{% endif %}
 <meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title|tr }}"><meta property="og:description" content="{{ desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary_large_image">
 {% if ld %}<script type="application/ld+json">{{ ld|tojson }}</script>{% endif %}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="icon" href="/favicon.ico?v=5" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=5"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=5"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=5"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
+<link rel="icon" href="/favicon.ico?v=6" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=6"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=6"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=6"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..900&display=swap" rel="stylesheet" media="print" id="gf"><script>(function(l){if(l.sheet)l.media='all';else l.addEventListener('load',function(){l.media='all'})})(document.getElementById('gf'))</script><noscript><link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..900&display=swap" rel="stylesheet"></noscript><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
 <script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'dark';if(t)document.documentElement.dataset.theme=t;if(sessionStorage.getItem('ld'))document.documentElement.classList.add('nl');else sessionStorage.setItem('ld','1')}catch(e){}</script></head><body><a class="skip" href="#mn">דלג לתוכן</a>
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.1A8 8 0 1 1 21 12z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol></defs></svg>
-<div id="ld"><span class="mark ld-m"><svg class="i"><use href="#i-bolt"/></svg></span></div>
-<header class="nav" id="nv"><a class="logo" href="/"><span class="mark"><svg class="i"><use href="#i-bolt"/></svg></span>{{BRAND}}</a>
+<div id="ld"><span class="mark ld-m" aria-hidden="true">TJ</span></div>
+<header class="nav" id="nv"><a class="logo" href="/"><span class="mark" aria-hidden="true">TJ</span>{{BRAND}}</a>
 <nav class="links" id="lk" aria-label="תפריט ראשי"><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}>חיפוש עבודה</a><a href="/map"{{ ' aria-current=page' if request.path == '/map' }}>מפת משרות</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a></nav>
 <div class="nav-r"><button class="ib" type="button" id="thm" aria-label="מצב כהה או בהיר"><svg class="i"><use href="#i-moon"/></svg></button>
 <a class="ib" href="/lang/{{ 'he' if lang=='en' else 'en' }}" lang="{{ 'he' if lang=='en' else 'en' }}" aria-label="{{ 'עברית' if lang=='en' else 'English' }}" title="{{ 'עברית' if lang=='en' else 'English' }}"><svg class="i"><use href="#i-globe"/></svg></a>
@@ -4474,7 +4474,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages()|unique %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 11.7 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 11.8 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -6335,15 +6335,40 @@ Claude בדק את המשרה שוב. => Claude rechecked the job.
 מספר העוסק/ח"פ אינו תקין. כתבו את המספר האמיתי, או את המילה "פרטי" אם אתם אדם פרטי. => The business/company number isn't valid. Enter the real number, or the word "private" if you're a private person.
 הבדיקה רצה ברקע. רעננו את הדף בעוד כמה שניות. => The check is running in the background. Refresh the page in a few seconds.
 """.strip().splitlines()))
+# 11.8: פלטת טורקיז עדין. כל גוון חום/בורדו באתר מומר לגוון טורקיז מקביל (אותה בהירות, רוויה רכה יותר).
+# אדום של שגיאות, ירוק של הצלחה וכתום של אזהרות נשארים כמו שהם. כדי לחזור לחום ובורדו: PALETTE = "brown".
+PALETTE = "teal"
+_PAL_KEEP = {"DC2626", "C81E3A", "FF5A6E", "E5484D", "B42318", "E5533D", "7F1D1D", "FCA5A5", "F59E0B", "A85A00", "8A5A00",
+             "5C4100", "FBF0D9", "F3C77A", "F3B562", "1E7A46", "14532D", "DDF3E4", "E3F4E9", "7EE0A6"}
+def _pal_c(r, g, b):
+    import colorsys
+    h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255); hd = h * 360
+    if s < 0.04 or not (hd <= 55 or hd >= 320): return None      # אפור/לבן/שחור, כחול, ירוק וכו' לא משתנים
+    hn = hd if hd <= 55 else hd - 360
+    rr, gg, bb = colorsys.hls_to_rgb((178 + hn * 0.25) / 360, l, min(s * 0.8, 0.6) if l < 0.5 else s * 0.75)
+    return round(rr * 255), round(gg * 255), round(bb * 255)
+def _pal(s):
+    if PALETTE != "teal": return s
+    def hx(m):
+        v = m.group(1); v6 = "".join(c * 2 for c in v) if len(v) == 3 else v
+        if v6.upper() in _PAL_KEEP: return m.group(0)
+        c = _pal_c(int(v6[0:2], 16), int(v6[2:4], 16), int(v6[4:6], 16))
+        return m.group(0) if c is None else "#%02X%02X%02X" % c
+    s = re.sub(r"#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})\b", hx, s)
+    def rg(m):
+        c = _pal_c(int(m.group(2)), int(m.group(3)), int(m.group(4)))
+        return m.group(0) if c is None else "%s(%d,%d,%d" % (m.group(1), *c)
+    return re.sub(r"(rgba?)\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})", rg, s)
+CSS = _pal(CSS)
 CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
 try: JS_V = hashlib.sha256(open(os.path.join(app.static_folder, "home.js"), "rb").read()).hexdigest()[:10]
 except OSError: JS_V = "1"
 MANIFEST = {"name": "TeenJobs – עבודה לנוער", "short_name": "TeenJobs", "description": "משרות לבני נוער בגילאי 14–21, ליד הבית.",
             "start_url": "/?utm_source=pwa", "scope": "/", "display": "standalone", "dir": "rtl", "lang": "he",
-            "background_color": "#140B09", "theme_color": "#140B09",
-            "icons": [{"src": "/static/icon-192.png?v=5", "sizes": "192x192", "type": "image/png"},
-                      {"src": "/static/icon-512.png?v=5", "sizes": "512x512", "type": "image/png"},
-                      {"src": "/static/icon-512.png?v=5", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}
+            "background_color": _pal("#140B09"), "theme_color": _pal("#140B09"),
+            "icons": [{"src": "/static/icon-192.png?v=6", "sizes": "192x192", "type": "image/png"},
+                      {"src": "/static/icon-512.png?v=6", "sizes": "512x512", "type": "image/png"},
+                      {"src": "/static/icon-512.png?v=6", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}
 
 @app.route("/manifest.webmanifest")
 def manifest():
@@ -6367,22 +6392,22 @@ def service_worker():
 
 @app.route("/offline")
 def offline():
-    return ("""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    return (_pal("""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>אין חיבור | TeenJobs</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#140B09;color:#fbf5ec;font:16px/1.6 system-ui,sans-serif;text-align:center;padding:24px}
 b{display:inline-grid;place-items:center;width:56px;height:56px;border-radius:16px;background:#6B1D2E;font-size:1.6rem}h1{margin:18px 0 6px}a{color:#D9A47E}</style></head>
-<body><div><b>TJ</b><h1>אין חיבור לאינטרנט</h1><p>בדקו את החיבור ונסו שוב.<br>No internet connection.</p><p><a href="/">נסו שוב</a></p></div></body></html>""",
+<body><div><b>TJ</b><h1>אין חיבור לאינטרנט</h1><p>בדקו את החיבור ונסו שוב.<br>No internet connection.</p><p><a href="/">נסו שוב</a></p></div></body></html>"""),
             200, {"Cache-Control": "public, max-age=3600"})
 
 @app.route("/waking")
 def waking():
     """מסך "רגע, מתעוררים" (נשמר מראש אצל מבקרים חוזרים): בודק כל 2 שניות אם השרת ער, ואז טוען את הדף המבוקש."""
-    return ("""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+    return (_pal("""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>רגע, מתעוררים | TeenJobs</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#140B09;color:#fbf5ec;font:16px/1.6 system-ui,sans-serif;text-align:center;padding:24px}
 img{width:150px;height:auto;animation:b 1.6s ease-in-out infinite}@keyframes b{50%{transform:translateY(-10px) rotate(-3deg)}}h1{margin:14px 0 4px;font-size:1.5rem}p{margin:0;color:#D9C3B0}
 .d{display:inline-flex;gap:6px;margin-top:16px}.d i{width:9px;height:9px;border-radius:50%;background:#D9A47E;animation:p 1.2s infinite}.d i:nth-child(2){animation-delay:.2s}.d i:nth-child(3){animation-delay:.4s}
 @keyframes p{50%{opacity:.25;transform:scale(.7)}}@media(prefers-reduced-motion:reduce){img,.d i{animation:none}}</style></head>
 <body><main><img src="/static/mascot.webp?v=2" alt="" width="560" height="489"><h1>רגע, האתר מתעורר...</h1><p>זה לוקח כמה שניות, והדף ייטען לבד.<br>Waking up, one moment...</p><div class="d" aria-hidden="true"><i></i><i></i><i></i></div></main>
-<script>(()=>{let n=0;const go=()=>fetch('/health',{cache:'no-store'}).then(r=>{if(r.ok)location.reload();else throw 0}).catch(()=>{if(++n<60)setTimeout(go,2000)});setTimeout(go,1500)})()</script></body></html>""",
+<script>(()=>{let n=0;const go=()=>fetch('/health',{cache:'no-store'}).then(r=>{if(r.ok)location.reload();else throw 0}).catch(()=>{if(++n<60)setTimeout(go,2000)});setTimeout(go,1500)})()</script></body></html>"""),
             200, {"Cache-Control": "public, max-age=3600"})
 
 @app.route("/s/app-<v>.css")
@@ -6398,7 +6423,7 @@ def _a11y_labels(t):
         if '"' in lbl: return m.group(0)
         return f'<label>{lbl}</label>{sp}<{tag} aria-label="{lbl.strip()}"'
     return re.sub(r'<label>([^<>]{1,80}?)</label>(\s*)<(input|select|textarea)(?=[\s>])(?![^>]*aria-label)', fix, t)
-T = {n: _a11y_labels(t) for n, t in T.items()}
+T = {n: _pal(_a11y_labels(t)) for n, t in T.items()}
 
 T_all = dict(T)
 def en_tpl(t):
