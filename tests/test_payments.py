@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture
 def pay_on(mod, monkeypatch):
-    monkeypatch.setattr(mod, "PAY_ON", True); monkeypatch.setattr(mod, "PAYPAL_CLIENT_ID", "sb"); monkeypatch.setattr(mod, "PAYPAL_SECRET", "x")
+    monkeypatch.setattr(mod, "PAY_ON", True); monkeypatch.setattr(mod, "FIRST_JOB_FREE", False); monkeypatch.setattr(mod, "PAYPAL_CLIENT_ID", "sb"); monkeypatch.setattr(mod, "PAYPAL_SECRET", "x")
     return mod
 
 def test_pay_page_buttons_not_locked(client, make, pay_on):

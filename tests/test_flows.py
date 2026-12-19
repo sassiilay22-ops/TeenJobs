@@ -77,5 +77,10 @@ def test_logout(client, make):
 def test_unpaid_employer_cannot_post(client, make, mod, monkeypatch):
     monkeypatch.setattr(mod, "PAY_ON", True)
     biz, uid = make.employer(); mod.ex("UPDATE employers SET paid=0 WHERE user_id=?", (uid,))
-    r = client().login(biz, "employer").get("/employer/job/0")
+    c = client().login(biz, "employer")
+    assert c.get("/employer/job/0").status_code == 200          # 11.9: המשרה הראשונה בחינם
+    make.job(uid)
+    r = c.get("/employer/job/0")                                # מהמשרה השנייה: צריך לשלם
     assert r.status_code == 302 and "/employer/pay" in r.headers["Location"]
+    monkeypatch.setattr(mod, "FIRST_JOB_FREE", False); mod.ex("DELETE FROM jobs WHERE employer_id=?", (uid,))
+    assert "/employer/pay" in c.get("/employer/job/0").headers.get("Location", "")    # אפשר לכבות את "הראשונה בחינם"

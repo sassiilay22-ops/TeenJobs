@@ -5,7 +5,7 @@ import pytest
 
 @pytest.fixture
 def paypal(mod, monkeypatch):
-    monkeypatch.setattr(mod, "PAY_ON", True); monkeypatch.setattr(mod, "PAYPAL_CLIENT_ID", "sb"); monkeypatch.setattr(mod, "PAYPAL_SECRET", "x")
+    monkeypatch.setattr(mod, "PAY_ON", True); monkeypatch.setattr(mod, "FIRST_JOB_FREE", False); monkeypatch.setattr(mod, "PAYPAL_CLIENT_ID", "sb"); monkeypatch.setattr(mod, "PAYPAL_SECRET", "x")
     monkeypatch.setattr(mod, "LAUNCH_UNTIL", date(2099, 1, 1)); mod.set_free("free_all", False); mod.set_free("free_small", False)
     st = dict(orders={}, captured_but_lost=False)
     def fake(method, path, data=None, req_id=None):

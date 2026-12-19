@@ -6,7 +6,7 @@ import pytest
 
 @pytest.fixture
 def pay_on(mod, monkeypatch):
-    monkeypatch.setattr(mod, "PAY_ON", True); monkeypatch.setattr(mod, "PAYPAL_CLIENT_ID", "sb"); monkeypatch.setattr(mod, "PAYPAL_SECRET", "x")
+    monkeypatch.setattr(mod, "PAY_ON", True); monkeypatch.setattr(mod, "FIRST_JOB_FREE", False); monkeypatch.setattr(mod, "PAYPAL_CLIENT_ID", "sb"); monkeypatch.setattr(mod, "PAYPAL_SECRET", "x")
     monkeypatch.setattr(mod, "LAUNCH_UNTIL", date(2099, 1, 1))
     for k in ("free_all", "free_private", "free_small", "free_enterprise"): mod.set_free(k, False)
     yield mod

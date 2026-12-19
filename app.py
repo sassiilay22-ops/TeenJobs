@@ -60,6 +60,12 @@ TIER_PRICES = {"private": (_money_env("PRICE_PRIVATE", "0"), _money_env("LIST_PR
 def launch_on(t="small"):
     p, lp = TIER_PRICES[t]; return date.today() <= LAUNCH_UNTIL and p < lp
 def price_now(t="small"): return TIER_PRICES[t][0] if launch_on(t) else TIER_PRICES[t][1]
+# 11.9: הכנסות נוספות. הכול ניתן לשינוי ב-Render בלי לגעת בקוד
+PRICE_BOOST = _money_env("PRICE_BOOST", "19.90")     # הקפצת משרה לראש הרשימה
+BOOST_DAYS = 7
+PRICE_PRO = _money_env("PRICE_PRO", "199.00")        # מנוי פרו לחודש: כל המשרות של העסק מקודמות + פרסום ללא הגבלה
+PRO_DAYS = 30
+FIRST_JOB_FREE = os.environ.get("FIRST_JOB_FREE", "1") != "0"      # המשרה הראשונה של כל מעסיק בחינם
 if PG:
     import psycopg2, psycopg2.extras
 MIN_WAGE = 35.40          # שכר מינימום לשעה לבגירים, מ-1.4.2026 (לעדכן כשמשתנה)
@@ -188,7 +194,10 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("jobs", "max_age INTEGER"),          # 10.0: גיל מקסימלי (לא חובה)      # 9.9: אימייל של הורה (לא חובה) – מקבל מייל כשמזמינים לראיון או כשמתקבלים        # המזהה הקבוע של חשבון Google שמחובר למשתמש (אם התחבר עם Google)
             ("jobs", "renewed BIGINT"),          # מתי המשרה עלתה לאוויר או שהמעסיק אישר שהיא עדיין רלוונטית (שניות)
             ("jobs", "stale_sent BIGINT"),       # מתי נשלח למעסיק "המשרה עדיין רלוונטית?"
-            ("apps", "nudge INTEGER")]           # תזכורות: 0 = עוד לא נשלחה, 1 = תזכורת למעסיק נשלחה, 2 = גם הנער/ה עודכנ/ה           # מתי המשתמש אישר את תנאי השימוש ומדיניות הפרטיות       # הסוג שעליו שולם. ריק אצל מי ששילם = פטור מכל סוג (ותיק / כניסה חינם)
+            ("apps", "nudge INTEGER"),
+            ("jobs", "boost_until BIGINT"),      # 11.9: עד מתי המשרה מקודמת (שניות). ריק = לא מקודמת
+            ("employers", "pro_until BIGINT"),   # 11.9: עד מתי מנוי הפרו של העסק בתוקף
+            ("payments", "purpose TEXT")]        # 11.9: על מה התשלום. ריק = פרסום העסק (כמו קודם), boost:<משרה> / pro           # תזכורות: 0 = עוד לא נשלחה, 1 = תזכורת למעסיק נשלחה, 2 = גם הנער/ה עודכנ/ה           # מתי המשתמש אישר את תנאי השימוש ומדיניות הפרטיות       # הסוג שעליו שולם. ריק אצל מי ששילם = פטור מכל סוג (ותיק / כניסה חינם)
 # משלים ערכים רק בשורות ישנות שבהן העמודה החדשה עוד ריקה. לא דורס שום מידע קיים
 EMP_BACKFILL = ["UPDATE employers SET account_type=CASE WHEN LOWER(TRIM(COALESCE(reg_no,''))) IN ('פרטי','private') THEN 'private' ELSE 'business' END WHERE account_type IS NULL",
                 "UPDATE employers SET business_size='small' WHERE account_type='business' AND business_size IS NULL",
@@ -344,12 +353,16 @@ def q(sql, a=(), one=False):
     r = _run(sql, a).fetchall()
     return (r[0] if r else None) if one else r
 
+def ex_n(sql, a=()):
+    """כמו ex, אבל מחזיר כמה שורות השתנו (לעדכונים שחייבים לקרות פעם אחת בלבד)."""
+    c = _run(sql, a); db().commit(); return c.rowcount
+
 def ex(sql, a=()):
     if PG and sql.lstrip().startswith("INSERT INTO") and sql.split()[2].split("(")[0] in ("users", "jobs", "apps", "reports"):
         c = _run(sql + " RETURNING id", a); i = c.fetchone()["id"]; db().commit(); return i
     c = _run(sql, a); db().commit(); return None if PG else c.lastrowid
 
-JOB_SQL = """SELECT j.*, e.business, e.verified, e.ai_ok, e.account_type, br.name bname,
+JOB_SQL = """SELECT j.*, e.business, e.verified, e.ai_ok, e.account_type, e.pro_until, br.name bname,
  (SELECT AVG(stars) FROM ratings WHERE job_id=j.id) avg,
  (SELECT COUNT(*) FROM ratings WHERE job_id=j.id) cnt
  FROM jobs j JOIN employers e ON e.user_id=j.employer_id LEFT JOIN branches br ON br.id=j.branch_id AND br.employer_id=j.employer_id WHERE j.active=1 AND j.approved=1 """
@@ -715,6 +728,12 @@ def phone_f(p): return fmt_phone(p)
 @app.template_filter("tel")
 def tel_f(p): return norm_phone(p) or re.sub(r"[^\d+]", "", p or "")
 
+@app.template_filter("dmy")
+def dmy_f(ts):
+    """שניות -> 25/12/2026 (שעון ישראל בקירוב)."""
+    try: return time.strftime("%d/%m/%Y", time.gmtime(int(ts) + 3 * 3600))
+    except (TypeError, ValueError): return ""
+
 @app.template_filter("days")
 def days_f(s):
     """'א, ג' → "א', ג'" בעברית או "Sun, Tue" באנגלית. טקסט ישן שאינו רשימת ימים מוצג כמו שהוא."""
@@ -996,7 +1015,7 @@ def security_txt():
 def sitemap():
     """מפת אתר לגוגל: דפים קבועים, דפי עיר ותחום שיש בהם משרות, וכל משרה פעילה."""
     live = "FROM jobs WHERE active=1 AND approved=1"
-    urls = [("/", ""), ("/jobs", ""), ("/map", ""), ("/employers", ""), ("/biz", ""), ("/post", ""), ("/faq", ""), ("/guides", "")] + [("/guides/" + s, "2026-11-28") for s in GUIDES]
+    urls = [("/", ""), ("/jobs", ""), ("/map", ""), ("/employers", ""), ("/biz", ""), ("/post", ""), ("/faq", ""), ("/guides", ""), ("/pricing", "")] + [("/guides/" + s, "2026-11-28") for s in GUIDES]
     urls += [("/terms", ""), ("/privacy", ""), ("/support", ""), ("/accessibility", "")]
     urls += [(CITY_URL[r["city"]], "") for r in q("SELECT DISTINCT city " + live) if r["city"] in CITY_URL]
     urls += [(TYPE_URL[r["jtype"]], "") for r in q("SELECT DISTINCT jtype " + live) if r["jtype"] in TYPE_URL]
@@ -1267,12 +1286,14 @@ def search_jobs(a):
     if a.get("dpw", "").isdigit() and len(a["dpw"]) <= 1: sql += "AND j.days_per_week<=? "; p.append(int(a["dpw"]))
     if a.get("no_exp"): sql += "AND j.no_exp=1 "
     if a.get("weekend"): sql += "AND j.weekend=1 "
-    order, op = "j.id DESC", []
+    now = int(time.time())
+    promo = "(CASE WHEN COALESCE(j.boost_until,0)>? OR COALESCE(e.pro_until,0)>? THEN 0 ELSE 1 END), "      # משרות מקודמות (מסומנות "מקודמת") קודם
+    order, op = promo + "j.id DESC", [now, now]
     u = q("SELECT city, age, experience FROM users WHERE id=?", (session["uid"],), True) if session.get("uid") else None
     if a.get("sort") == "pay":
         order = "(CASE WHEN j.wage_period='month' THEN j.wage/NULLIF((j.end_h-j.start_h)*(CASE WHEN j.days_per_week>0 THEN j.days_per_week*4.33e0 WHEN j.days_per_week=-2 THEN 2 ELSE 1 END),0) WHEN j.wage_period='job' THEN j.wage/NULLIF(j.end_h-j.start_h,0) ELSE j.wage END) DESC, j.id DESC"
     elif a.get("sort") in ("near", "rel") and u and u["city"]:
-        order, op = "(CASE WHEN j.city=? THEN 0 ELSE 1 END), j.id DESC", [u["city"]]
+        order, op = promo + "(CASE WHEN j.city=? THEN 0 ELSE 1 END), j.id DESC", [now, now, u["city"]]
     res = q(sql + "ORDER BY " + order, p + op)
     if a.get("sort") == "rel" and u and u["age"]:      # "הכי מתאימות לי": לפי ציון ההתאמה (המיון היציב שומר על החדשות קודם בתיקו)
         res = sorted(res, key=lambda j: -(fit_score(u, j) or 0))
@@ -1438,6 +1459,8 @@ def count_view(r):
     if request.method != "GET" or r.status_code != 200 or r.mimetype != "text/html": return
     if request.path.startswith(("/admin", "/static", "/health")) or _BOT.search(request.headers.get("User-Agent", "")): return
     stat("views")
+    m = re.fullmatch(r"/job/(\d{1,9})", request.path)
+    if m: stat("jv:" + m.group(1))      # צפיות לכל משרה (בשביל הנתונים שהמעסיק רואה)
     ref = request.referrer or ""; host = urllib.parse.urlparse(ref).netloc.lower()
     src = (request.args.get("utm_source") or "").strip().lower()[:30]
     if host and host == request.host.lower() and not src: return       # מעבר בין דפים באתר – לא ביקור חדש
@@ -2063,7 +2086,7 @@ def amount_due(e):
     if e["paid"]:
         pt = e["paid_tier"]
         if not pt or TIER_RANK.get(pt, 2) >= TIER_RANK[t]: return zero      # שילם על הסוג הזה או יותר, או פטור (ותיק / כניסה חינם)
-        got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED'", (e["user_id"],))), zero)
+        got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED' AND purpose IS NULL", (e["user_id"],))), zero)
         return max(zero, price_now(t) - got)          # עבר לסוג יקר יותר: משלמים רק את ההפרש
     return price_now(t)
 
@@ -2194,6 +2217,18 @@ def nudge_apps(now=None):
                    "גם תשובה קצרה עוזרת: אפשר לשנות סטטוס (למשל \"זימון לראיון\" או \"לא התקדמנו\") או לכתוב בצ'אט. "
                    "בני נוער שמקבלים תשובה חוזרים לאתר, וזה מביא לכם יותר מועמדים.")
 
+def pro_reminders(now=None):
+    """3 ימים לפני שמנוי פרו נגמר: מייל תזכורת אחד (אין חידוש אוטומטי, אז לא מחייבים אף אחד בהפתעה)."""
+    now = int(now or time.time())
+    for e in q("SELECT e.user_id, e.pro_until, u.email FROM employers e JOIN users u ON u.id=e.user_id WHERE e.pro_until>? AND e.pro_until<=?",
+               (now, now + 3 * DAY)):
+        k = "proremind:%d:%d" % (e["user_id"], e["pro_until"])
+        if get_setting(k): continue
+        put_setting(k, "1")
+        mail_async(e["email"], f"{BRAND} – מנוי הפרו שלכם מסתיים בעוד כמה ימים",
+                   f"שלום,\nמנוי הפרו שלכם מסתיים ב-{dmy_f(e['pro_until'])}. אחרי זה המשרות יחזרו להופיע לפי הסדר הרגיל.\n"
+                   f"המנוי לא מתחדש לבד. רוצים להמשיך? {site()}/employer/pro")
+
 def jobs_tick():
     """נקרא מ-/health: פעם ב-6 שעות בודק משרות ישנות ומועמדויות בלי תשובה, ברקע. רק באתר החי."""
     if not PROD: return
@@ -2202,7 +2237,7 @@ def jobs_tick():
         put_setting("jobtick_last", str(time.time()))
         def go():
             with app.test_request_context(base_url=_SITE["url"] or "http://localhost/"):
-                for fn in (stale_jobs, nudge_apps, purge_drafts, purge_stats):
+                for fn in (stale_jobs, nudge_apps, purge_drafts, purge_stats, pro_reminders):
                     try: fn()
                     except Exception as err: print("⚠", fn.__name__, err)
         threading.Thread(target=go, daemon=True).start()
@@ -2217,10 +2252,57 @@ def agent_tick():
     except Exception as err: print("⚠ הפעלת הסוכן נכשלה:", err)
 
 def biz_paid(uid):
-    """האם המעסיק רשאי לפרסם: שילם, או שהתשלום כבוי, או שהפרסום חינם לכולם, או שהוא מנהל."""
+    """האם המעסיק רשאי לפרסם: שילם, או שהתשלום כבוי, או שהפרסום חינם לכולם, או שהוא מנהל, או שיש לו מנוי פרו בתוקף."""
     if not pay_required() or is_admin(): return True
     e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
-    return bool(e) and amount_due(e) <= 0
+    return bool(e) and (amount_due(e) <= 0 or (e["pro_until"] or 0) > time.time())
+
+def first_free(uid):
+    """המשרה הראשונה בחינם: מעסיק שעוד לא פרסם אף משרה יכול לפרסם אחת בלי לשלם."""
+    return FIRST_JOB_FREE and not q("SELECT 1 FROM jobs WHERE employer_id=?", (uid,), True)
+
+def promoted(j):
+    """משרה מקודמת: שולמה עליה הקפצה, או שלעסק יש מנוי פרו בתוקף."""
+    now = time.time()
+    try: return (j["boost_until"] or 0) > now or (j["pro_until"] or 0) > now
+    except (KeyError, IndexError): return False
+app.jinja_env.globals["promoted"] = promoted
+
+def purpose_price(uid, purpose):
+    """המחיר והתיאור של תשלום נוסף (הקפצה / פרו). הסכום נקבע כאן בשרת בלבד. מחזיר (סכום, תיאור) או (None, שגיאה)."""
+    if purpose == "pro":
+        e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+        if not e or emp_kind(e) == "private": return None, "מנוי פרו מיועד לעסקים."
+        return PRICE_PRO, f"{BRAND} – מנוי פרו ל-{PRO_DAYS} יום"
+    m = re.fullmatch(r"boost:(\d{1,9})", purpose or "")
+    if m:
+        j = q("SELECT id, title FROM jobs WHERE id=? AND employer_id=? AND approved=1 AND active=1", (int(m.group(1)), uid), True)
+        if not j: return None, "אפשר להקפיץ רק משרה פעילה שפורסמה באתר."
+        return PRICE_BOOST, f"{BRAND} – הקפצת משרה ל-{BOOST_DAYS} ימים"
+    return None, "סוג תשלום לא מוכר."
+
+def _apply_purpose(row, cap_id, payer):
+    """מפעיל את מה ששולם (פעם אחת בלבד, גם אם הבדיקה מול PayPal רצה פעמיים)."""
+    pur = row["purpose"] or ""
+    if pur.endswith(":done"): return
+    if ex_n("UPDATE payments SET purpose=? WHERE order_id=? AND purpose=?", (pur + ":done", row["order_id"], pur)) != 1: return
+    now = int(time.time()); u = q("SELECT email FROM users WHERE id=?", (row["user_id"],), True)
+    if pur == "pro":
+        cur = (q("SELECT pro_until FROM employers WHERE user_id=?", (row["user_id"],), True) or {"pro_until": 0})["pro_until"] or 0
+        until = max(int(cur), now) + PRO_DAYS * DAY
+        ex("UPDATE employers SET pro_until=? WHERE user_id=?", (until, row["user_id"]))
+        what = f"מנוי פרו עד {time.strftime('%d/%m/%Y', time.gmtime(until + 3 * 3600))}: כל המשרות שלכם מקודמות בראש הרשימה"
+    else:
+        jid = int(pur.split(":")[1]); j = q("SELECT boost_until, title FROM jobs WHERE id=?", (jid,), True)
+        if not j: return
+        until = max(int(j["boost_until"] or 0), now) + BOOST_DAYS * DAY
+        ex("UPDATE jobs SET boost_until=? WHERE id=?", (until, jid))
+        what = f"הקפצת המשרה \"{j['title']}\" עד {time.strftime('%d/%m/%Y', time.gmtime(until + 3 * 3600))}"
+    if u:
+        mail_async(u["email"], f"{BRAND} – התשלום התקבל, תודה!",
+                   f"שלום,\nקיבלנו את התשלום: {row['amount']} ₪.\n{what}.\nמספר אישור PayPal: {cap_id}\nלאזור העסק: {site()}/employer")
+    mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום חדש ({row['amount']} ₪): {'פרו' if pur == 'pro' else 'הקפצה'}",
+               f"{what}\nאימייל: {u['email'] if u else '?'}\nמשלם ב-PayPal: {payer or '?'}\nמספר הזמנה: {row['order_id']}\nלניהול: {site()}/admin#pays")
 
 def _money(v):
     try: return Decimal(str(v)).quantize(Decimal("0.01"))
@@ -2255,10 +2337,11 @@ def _finish_payment(row, status, cap_id, payer):
     """מעדכן את התשלום והעסק. בטוח לקרוא כמה פעמים לאותה הזמנה."""
     ex("UPDATE payments SET status=?, capture_id=?, payer=? WHERE order_id=?", (status, cap_id, payer, row["order_id"]))
     if status != "COMPLETED": return
+    if row["purpose"]: _apply_purpose(row, cap_id, payer); return      # הקפצה / מנוי פרו
     e = q("SELECT * FROM employers WHERE user_id=?", (row["user_id"],), True)
     if not e: return
     # הסוג הגבוה ביותר שהסכום ששולם עד עכשיו מכסה
-    got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED'", (row["user_id"],))), Decimal("0.00"))
+    got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED' AND purpose IS NULL", (row["user_id"],))), Decimal("0.00"))
     cover = [t for t in TIERS if price_now(t) <= got]
     best = max(cover + ([e["paid_tier"]] if e["paid"] and e["paid_tier"] in TIER_RANK else []), key=TIER_RANK.get, default=emp_tier(e))
     first = not e["paid"] or bool(e["paid_tier"] and e["paid_tier"] != best)      # מייל רק כשהתשלום באמת פתח משהו חדש
@@ -2291,6 +2374,47 @@ def pay_page():
     return render_template("pay", emp=emp, price=due, list_price=TIER_PRICES[t][1], launch=launch_on(t) and not upgrade, until=LAUNCH_UNTIL,
                            tier=t, upgrade=upgrade, client_id=PAYPAL_CLIENT_ID, pend=pend, title="תשלום על פרסום העסק")
 
+def _extra_pay(emp, purpose, price, head, sticker, perks, done):
+    pend = q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING')", (session["uid"],), True)
+    return render_template("pay", emp=emp, price=price, list_price=price, launch=False, until=LAUNCH_UNTIL, tier=None, upgrade=False,
+                           client_id=PAYPAL_CLIENT_ID if PAY_ON else "", pend=pend, purpose=purpose, head=head, sticker=sticker,
+                           perks=perks, done=done, title=head, noindex=True)
+
+@app.route("/employer/job/<int:jid>/boost", methods=["GET", "POST"])
+@need("employer")
+def boost_page(jid):
+    """הקפצת משרה: 7 ימים בראש רשימת המשרות, עם התווית "מקודמת"."""
+    uid = session["uid"]
+    j = q("SELECT * FROM jobs WHERE id=? AND employer_id=?", (jid, uid), True) or abort(404)
+    if not (j["approved"] == 1 and j["active"]):
+        flash("אפשר להקפיץ רק משרה פעילה שכבר פורסמה באתר."); return redirect("/employer")
+    if request.method == "POST":      # מנהל: הקפצה בחינם (למבצעים ולבדיקות)
+        if not is_admin(): abort(403)
+        ex("UPDATE jobs SET boost_until=? WHERE id=?", (max(int(j["boost_until"] or 0), int(time.time())) + BOOST_DAYS * DAY, jid))
+        flash(f"המשרה מקודמת ל-{BOOST_DAYS} ימים."); return redirect("/employer")
+    emp = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+    return _extra_pay(emp, f"boost:{jid}", PRICE_BOOST, f"הקפצת המשרה \"{j['title']}\"", f"הקפצה ל-{BOOST_DAYS} ימים",
+                      [f"המשרה מופיעה בראש רשימת המשרות למשך {BOOST_DAYS} ימים", "תווית \"מקודמת\" שמושכת את העין",
+                       "יותר צפיות ויותר מועמדים, ואת התוצאה רואים באזור העסק", "תשלום חד-פעמי, בלי מנוי"], "/employer?boosted=1")
+
+@app.route("/employer/pro")
+@need("employer")
+def pro_page():
+    """מנוי פרו לחודש (לרשתות ולעסקים שמגייסים הרבה): כל המשרות מקודמות, ופרסום ללא הגבלה."""
+    emp = q("SELECT * FROM employers WHERE user_id=?", (session["uid"],), True)
+    if not emp: flash("קודם יוצרים פרופיל עסקי."); return redirect("/employer")
+    if emp_kind(emp) == "private": flash("מנוי פרו מיועד לעסקים."); return redirect("/employer")
+    return _extra_pay(emp, "pro", PRICE_PRO, f"מנוי פרו ל-{PRO_DAYS} יום", "מנוי פרו",
+                      [f"כל המשרות של העסק מקודמות בראש הרשימה למשך {PRO_DAYS} יום", "פרסום משרות ללא הגבלה, בכל הסניפים",
+                       "צפיות ומועמדים לכל משרה באזור העסק", "בלי חידוש אוטומטי: נזכיר לכם במייל לפני שהמנוי נגמר"], "/employer?pro=1")
+
+@app.route("/pricing")
+@page_cache
+def pricing():
+    return render_template("pricing", TP=tier_prices(), free_now=not pay_required(), title="מחירים למעסיקים", pay_on=PAY_ON,
+                           PRICE_BOOST=PRICE_BOOST, PRICE_PRO=PRICE_PRO, BOOST_DAYS=BOOST_DAYS, PRO_DAYS=PRO_DAYS, FIRST_JOB_FREE=FIRST_JOB_FREE,
+                           desc="כמה עולה לפרסם משרות לבני נוער ב-TeenJobs: המשרה הראשונה בחינם, תשלום חד-פעמי לפרסום העסק, הקפצת משרה ומנוי פרו לרשתות.")
+
 @app.route("/admin/pay-preview")
 @need_admin
 def pay_preview():
@@ -2304,6 +2428,13 @@ def pay_create():
     uid = session["uid"]
     if not PAY_ON: return {"error": tr("התשלום לא מוגדר כרגע.")}, 503
     if not q("SELECT 1 FROM employers WHERE user_id=?", (uid,), True): return {"error": tr("קודם יוצרים פרופיל עסקי.")}, 400
+    purpose = request.form.get("for", "").strip()[:30]
+    if purpose:      # הקפצה / מנוי פרו: הסכום נקבע בשרת לפי הסוג, לא לפי מה שהדפדפן שלח
+        amt, why = purpose_price(uid, purpose)
+        if amt is None: return {"error": tr(why)}, 400
+        if q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING')", (uid,), True):
+            return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה מול PayPal. אל תשלמו שוב. נעדכן במייל ברגע שיאושר.")}, 409
+        return _create_order(uid, amount=amt, purpose=purpose, desc=why)
     if biz_paid(uid): return {"error": tr("כבר שילמת. אין צורך לשלם שוב."), "done": True}, 409
     if q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING')", (uid,), True):      # תשלום קודם עוד בבדיקה: לא פותחים חיוב שני
         return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה מול PayPal. אל תשלמו שוב. נעדכן במייל ברגע שיאושר.")}, 409
@@ -2341,11 +2472,11 @@ def _pp_fail_notice(stage, err):
     except Exception as e2:
         print("⚠", e2)
 
-def _create_order(uid, test=False, amount=None):
+def _create_order(uid, test=False, amount=None, purpose=None, desc=None):
     amount = amount or price_now()
     body = {"intent": "CAPTURE",
             "purchase_units": [{"reference_id": f"biz-{uid}", "custom_id": str(uid), "invoice_id": f"tj-{uid}-{secrets.token_hex(6)}",
-                                "description": f"{BRAND} – פרסום עסק (תשלום חד-פעמי)"[:127],
+                                "description": (desc or f"{BRAND} – פרסום עסק (תשלום חד-פעמי)")[:127],
                                 "amount": {"currency_code": CURRENCY, "value": f"{amount:.2f}"}}],
             "application_context": {"brand_name": BRAND[:127], "shipping_preference": "NO_SHIPPING", "user_action": "PAY_NOW"}}
     try:
@@ -2354,7 +2485,7 @@ def _create_order(uid, test=False, amount=None):
         _pp_fail_notice("יצירת הזמנה", err)
         if is_admin(): return {"error": "✖ " + pp_explain(err)}, 502      # רק המנהל רואה את הסיבה המלאה
         return {"error": tr("לא הצלחנו להתחבר ל-PayPal. נסו שוב בעוד רגע. לא חויבתם.")}, 502
-    ex("INSERT INTO payments(user_id,order_id,amount,currency,status) VALUES(?,?,?,?,?)", (uid, o["id"], f"{amount:.2f}", CURRENCY, "TEST" if test else "CREATED"))
+    ex("INSERT INTO payments(user_id,order_id,amount,currency,status,purpose) VALUES(?,?,?,?,?,?)", (uid, o["id"], f"{amount:.2f}", CURRENCY, "TEST" if test else "CREATED", purpose))
     return {"id": o["id"]}
 
 @app.route("/pay/capture", methods=["POST"])
@@ -2364,7 +2495,7 @@ def pay_capture():
     row = q("SELECT * FROM payments WHERE order_id=?", (oid,), True)
     if not row or row["user_id"] != uid: return {"error": tr("ההזמנה לא נמצאה.")}, 404
     if row["status"] == "COMPLETED": return {"ok": True}
-    if biz_paid(uid):      # כבר שולם בהזמנה אחרת (למשל בלשונית נוספת) – לא גובים פעמיים
+    if not row["purpose"] and biz_paid(uid):      # כבר שולם בהזמנה אחרת (למשל בלשונית נוספת) – לא גובים פעמיים
         ex("UPDATE payments SET status=? WHERE order_id=?", ("SKIPPED", oid)); return {"ok": True}
     if q("SELECT 1 FROM payments WHERE user_id=? AND order_id<>? AND status IN ('PENDING','CAPTURING')", (uid, oid), True):
         return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה מול PayPal. לא חייבנו אותך שוב.")}, 409
@@ -2466,7 +2597,7 @@ def recompute_paid(uid):
     """אחרי החזר כספי: מעדכן מה העסק עדיין רשאי לפרסם, לפי מה ששולם ולא הוחזר."""
     e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     if not e or (e["paid"] and not e["paid_tier"]): return      # פטור (ותיק / כניסה חינם): לא נוגעים
-    got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED'", (uid,))), Decimal("0.00"))
+    got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED' AND purpose IS NULL", (uid,))), Decimal("0.00"))
     cover = [t for t in TIERS if price_now(t) > 0 and price_now(t) <= got]
     if got <= 0 or not cover: ex("UPDATE employers SET paid=0, paid_tier=NULL WHERE user_id=?", (uid,))
     else: ex("UPDATE employers SET paid=1, paid_tier=? WHERE user_id=?", (max(cover, key=TIER_RANK.get), uid))
@@ -2563,6 +2694,15 @@ def employer():
                     (SELECT COUNT(*) FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.branch_id=b.id AND j.employer_id=b.employer_id AND a.status=?) nnew
                     FROM branches b WHERE b.employer_id=? ORDER BY b.active DESC, b.id""", (STATUSES[0], uid)) if emp and kind == "business" else []
     st["branches"] = sum(1 for b in branches if b["active"])
+    mine = {j["id"] for j in js}; views = {}
+    if mine:      # צפיות ב-30 הימים האחרונים לכל משרה (מהמונים הקיימים, בלי מידע אישי על הצופים)
+        for r in q("SELECT k, SUM(n) n FROM stats WHERE d>=? AND k LIKE ? GROUP BY k", (il_day(time.time() - 29 * DAY), "jv:%")):
+            try: i = int(r["k"][3:])
+            except ValueError: continue
+            if i in mine: views[i] = int(r["n"] or 0)
+    st["views"] = sum(views.values())
+    if request.args.get("boosted") == "1": flash(f"התשלום התקבל! המשרה מקודמת ל-{BOOST_DAYS} ימים.")
+    if request.args.get("pro") == "1": flash("התשלום התקבל! מנוי הפרו פעיל, וכל המשרות שלכם מקודמות.")
     st["rate"] = round(100 * st["hired"] / st["apps"]) if st["apps"] else 0
     bsel = request.args.get("branch", type=int)
     if size == "enterprise" and branches:      # רשת: המשרות מסודרות לפי סניף, ואפשר לסנן סניף אחד
@@ -2574,7 +2714,10 @@ def employer():
     else: groups = [("", js)]
     need_info = bool(emp) and kind == "business" and not (emp["branch_count"] and emp["category"])
     t = emp_tier(emp) if emp else ("private" if kind == "private" else "small")
-    return render_template("emp", emp=emp, js=js, st=st, paid=(not emp) or biz_paid(uid), price=amount_due(emp) if emp else price_now(t),
+    free1 = bool(emp) and not biz_paid(uid) and first_free(uid)
+    return render_template("emp", emp=emp, js=js, st=st, paid=(not emp) or biz_paid(uid) or free1, free1=free1, views=views, pay_on=PAY_ON,
+                           pro_until=(emp["pro_until"] or 0) if emp else 0, now_ts=time.time(), PRICE_BOOST=PRICE_BOOST, PRICE_PRO=PRICE_PRO,
+                           price=amount_due(emp) if emp else price_now(t),
                            list_price=TIER_PRICES[t][1], launch=launch_on(t) and not (emp and emp["paid"]), upgrade=bool(emp and emp["paid"]), tier=t,
                            just_paid=request.args.get("paid") == "1" and emp and biz_paid(uid), kind=kind, size=size, vs=vstatus(emp),
                            branches=branches, bmax=branch_max(emp), groups=groups, bsel=bsel, need_info=need_info, PRIVATE_TPL=PRIVATE_TPL)
@@ -2684,8 +2827,9 @@ def job_form(jid):
     if not emp:
         flash("קודם יוצרים פרופיל עסקי."); return redirect("/employer")
     kind = emp_kind(emp)
-    if not biz_paid(uid):
-        flash("כדי לפרסם משרות צריך קודם להשלים את התשלום על פרסום העסק."); return redirect("/employer/pay")
+    if not jid and not biz_paid(uid) and not first_free(uid):
+        flash("המשרה הראשונה הייתה עלינו. כדי לפרסם עוד משרות צריך להשלים את התשלום על פרסום העסק." if FIRST_JOB_FREE
+              else "כדי לפרסם משרות צריך קודם להשלים את התשלום על פרסום העסק."); return redirect("/employer/pay")
     if PAY_ON and is_admin() and request.method == "GET" and not jid:
         flash("שים לב: אתה מחובר כמנהל, ולכן לא התבקשת לשלם. כדי לראות את התשלום כמו לקוח, התחבר עם חשבון שאינו מנהל.")
     j = q("SELECT * FROM jobs WHERE id=? AND employer_id=?", (jid, uid), True) if jid else None
@@ -3021,9 +3165,15 @@ def admin_action(f):
         r = q("SELECT order_id FROM payments WHERE id=?", (n,), True)
         flash("בדיקה מול PayPal: " + (recheck_payment(r["order_id"]) if r else "לא נמצא"))
     elif act == "refunded":                # המנהל החזיר את הכסף ב-PayPal, ומסמן כאן כדי שהעסק יחזור לשלם אם ירצה לפרסם
-        r = q("SELECT user_id, amount FROM payments WHERE id=? AND status='COMPLETED'", (n,), True)
+        r = q("SELECT user_id, amount, purpose FROM payments WHERE id=? AND status='COMPLETED'", (n,), True)
         if not r: flash("אפשר לסמן כהוחזר רק תשלום ששולם."); return True
-        ex("UPDATE payments SET status='REFUNDED' WHERE id=?", (n,)); recompute_paid(r["user_id"])
+        ex("UPDATE payments SET status='REFUNDED' WHERE id=?", (n,))
+        pur = r["purpose"] or ""
+        if pur.startswith("pro"): ex("UPDATE employers SET pro_until=NULL WHERE user_id=?", (r["user_id"],))      # הוחזר: המנוי מתבטל
+        elif pur.startswith("boost:"):
+            try: ex("UPDATE jobs SET boost_until=NULL WHERE id=? AND employer_id=?", (int(pur.split(":")[1]), r["user_id"]))
+            except ValueError: pass
+        else: recompute_paid(r["user_id"])
         flash(f"התשלום ({r['amount']} ₪) סומן כהוחזר. ודאו שההחזר בוצע גם ב-PayPal.")
     else: return False
     return True
@@ -4103,6 +4253,21 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 .qrep{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .relc{margin:-4px 0 16px}
 h2.h3{font-size:1.1rem;margin:18px 0 6px;font-weight:800;letter-spacing:normal}
+/* 11.9: מחירים, הקפצה, פרו */
+.tag.promo{background:var(--v);color:#fff;border-color:var(--v)}
+.btn.boostb{background:color-mix(in srgb,var(--n) 30%,var(--sf));color:var(--ink);border:1px solid var(--n)}
+.prh{text-align:center;max-width:760px;margin:30px auto 10px}.prh h1{font-size:clamp(2rem,4vw,3rem);margin:14px 0 10px}.prh .pnote{text-align:start}
+.prt{text-align:center;margin:40px 0 18px;font-size:1.4rem}
+.prg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.prg.two{grid-template-columns:repeat(2,minmax(0,1fr));max-width:820px;margin:0 auto}
+.prc{display:flex;flex-direction:column;gap:4px}.prc h3{margin:0;display:flex;align-items:center;gap:8px;font-size:1.2rem}.prc p{margin:0 0 8px}
+.prc.hot{border-color:var(--v);box-shadow:0 0 0 2px color-mix(in srgb,var(--v) 35%,transparent)}
+.prn{font-size:2.1rem;font-weight:900;line-height:1.1;margin-top:6px}.prn s{font-size:1.1rem;color:var(--mut);font-weight:600}
+.prc .perks{margin:14px 0 0;padding:0;list-style:none;display:grid;gap:8px}
+.prc .perks li{border:0;background:none;box-shadow:none;padding:0;margin:0;min-height:0;display:flex;gap:8px;align-items:flex-start;font-weight:600;font-size:.95rem;line-height:1.45}
+.prc .perks li .i{flex:none;color:var(--v);margin-top:3px}
+.prn b,.prn s{white-space:nowrap}
+.prf{max-width:820px;margin:34px auto 0}.prf p{margin:0 0 10px}
+@media(max-width:820px){.prg,.prg.two{grid-template-columns:1fr}}
 .errc .err-m{width:150px;height:auto;margin:0 auto 4px;display:block}.errc .jcta{justify-content:center;flex-wrap:wrap}
 """
 
@@ -4192,18 +4357,20 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 <div><label>עיר</label>{{ sel('city', CITIES, b.city or '') }}</div>
 <div><label>כתובת (לא חובה)</label><input name="address" maxlength="80" value="{{ b.address or '' }}" placeholder="רחוב ומספר"></div>
 <div><label>טלפון של הסניף (לא חובה)</label><input name="phone" type="tel" inputmode="numeric" maxlength="13" dir="ltr" value="{{ (b.phone|phone) if b.phone else '' }}" placeholder="050-123-4567"></div></div>{% endmacro %}
-{% macro jrow(j) %}<div class="card row" style="margin-bottom:10px"><span><b>{{j.title}}</b> {{'' if j.active else '(לא פעילה)'}}{% if j.bname and size != 'enterprise' %} <span class="tag">{{j.bname}}</span>{% endif %}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %} · {{j.napps}} מועמדים{% if j.nnew %} <span class="tag g">{{j.nnew}} חדשים</span>{% endif %}</span>
-<span><a class="btn sm blue" href="/employer/job/{{j.id}}/applicants">מועמדים</a> <a class="btn sm ghost" href="/employer/job/{{j.id}}">עריכה</a> <a class="btn sm ghost" href="/employer/job/{{j.id}}/copy" title="משרה חדשה עם אותם פרטים">שכפול</a> <form method="post" action="/employer/job/{{j.id}}/toggle" style="display:inline"><button class="btn sm ghost">{{'השהיה' if j.active else 'הפעלה'}}</button></form></span></div>{% endmacro %}
+{% macro jrow(j) %}<div class="card row" style="margin-bottom:10px"><span><b>{{j.title}}</b> {{'' if j.active else '(לא פעילה)'}}{% if j.bname and size != 'enterprise' %} <span class="tag">{{j.bname}}</span>{% endif %}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %} · {{j.napps}} מועמדים{% if j.nnew %} <span class="tag g">{{j.nnew}} חדשים</span>{% endif %} · <span class="mut sm"><svg class="i"><use href="#i-eye"/></svg> {{ views.get(j.id, 0) }} צפיות ב-30 יום</span>{% if (j.boost_until or 0) > now_ts or pro_until > now_ts %} <span class="tag promo">מקודמת{% if (j.boost_until or 0) > now_ts and pro_until <= now_ts %} עד {{ j.boost_until|dmy }}{% endif %}</span>{% endif %}</span>
+<span><a class="btn sm blue" href="/employer/job/{{j.id}}/applicants">מועמדים</a> <a class="btn sm ghost" href="/employer/job/{{j.id}}">עריכה</a> <a class="btn sm ghost" href="/employer/job/{{j.id}}/copy" title="משרה חדשה עם אותם פרטים">שכפול</a>{% if (pay_on or is_admin) and j.approved == 1 and j.active and pro_until <= now_ts %} <a class="btn sm boostb" href="/employer/job/{{j.id}}/boost"><svg class="i"><use href="#i-bolt"/></svg> הקפצה</a>{% endif %} <form method="post" action="/employer/job/{{j.id}}/toggle" style="display:inline"><button class="btn sm ghost">{{'השהיה' if j.active else 'הפעלה'}}</button></form></span></div>{% endmacro %}
 <section class="dh"><div><h1>{{ emp.business if emp else 'אזור מעסיקים' }}</h1>
 {% if emp %}<div class="klass"><span class="tag {{ 'v' if size == 'enterprise' else '' }}"><svg class="i"><use href="#i-{{ 'user' if priv else 'briefcase' }}"/></svg> {{ SIZE_LABEL[size] }}</span>{% if emp.branch_count %}<span class="tag">{{ 'סניף אחד' if emp.branch_count == '1' else emp.branch_count ~ ' סניפים' }}</span>{% endif %}<span class="tag {{ {'verified':'g','pending':'o','rejected':'p'}.get(vs,'') }}">{{ VLABEL[vs] }}</span><span class="tag">תוכנית: {{ PLAN_LABEL.get(emp.subscription_plan or 'free', 'חינם') }}</span></div>{% endif %}
 <p>{% if not emp %}בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה.{% elif vs == 'verified' %}{{ 'החשבון מאומת.' if priv else 'העסק מאומת.' }} משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% elif vs == 'rejected' %}האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה.{% else %}{{ 'החשבון' if priv else 'העסק' }} ממתין לאימות. המשרות יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
 {% if emp %}<a class="btn lg neon" href="{{ '/employer/job/0' if paid else '/employer/pay' }}">+ {{ 'בקשת עזרה חדשה' if priv else 'פרסום משרה חדשה' }}</a>{% endif %}</section>
 {% if just_paid %}<div class="ok-ov" data-rm><div class="ok-card"><svg class="ck" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 8 8 14-16"/></svg><h2 style="margin:12px 0 6px">התשלום התקבל, תודה!</h2><p class="mut">שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות.</p><a class="btn" href="/employer/job/0">לפרסום המשרה הראשונה</a></div></div>{% endif %}
-{% if emp and not paid %}<div class="paybar"><div><b>{{ 'עברתם ל' ~ TIER_LABEL[tier] ~ ': משלמים רק את ההפרש' if upgrade else 'עוד צעד אחד: תשלום על הפרסום' }}</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
+{% if free1 %}<div class="pnote"><b>המשרה הראשונה עלינו.</b> מפרסמים בחינם, ורואים כמה מועמדים מגיעים. <a href="/pricing"><u>המחירים</u></a></div>{% endif %}
+{% if emp and pro_until > now_ts %}<div class="pnote"><b>מנוי פרו פעיל עד {{ pro_until|dmy }}.</b> כל המשרות שלכם מקודמות בראש הרשימה.</div>{% elif emp and pay_on and not priv and js %}<div class="pnote"><b>מגייסים הרבה?</b> מנוי פרו: כל המשרות שלכם בראש הרשימה למשך חודש, ופרסום ללא הגבלה. {{ '%g'|format(PRICE_PRO) }} ₪. <a href="/employer/pro"><u>לפרטים</u></a></div>{% endif %}
+{% if emp and not paid %}<div class="paybar"><div><b>{{ 'עברתם ל' ~ TIER_LABEL[tier] ~ ': משלמים רק את ההפרש' if upgrade else ('המשרה הראשונה הייתה עלינו. להמשך: תשלום על הפרסום' if js else 'עוד צעד אחד: תשלום על הפרסום') }}</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
 {% if need_info %}<div class="pnote"><b>עדכון קטן:</b> ספרו לנו כמה סניפים יש לעסק ובאיזה תחום הוא, כדי שנתאים לכם את הכלים. <a href="#prof" data-open="prof"><u>להשלמת הפרטים</u></a></div>{% endif %}
 {% if emp and priv and paid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> במה צריך עזרה?</b>{% for k in PRIVATE_TPL %}<a class="qc" href="/employer/job/0?tpl={{k}}">{{ JOB_TPL[k].label|tr }}</a>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 {% if emp %}<div class="dgrid"><div class="st"><svg class="i"><use href="#i-briefcase"/></svg><small>{{ 'בקשות פעילות' if priv else 'משרות באוויר' }}</small><b>{{st.live}}</b></div><div class="st"><svg class="i"><use href="#i-users"/></svg><small>מועמדים בסך הכול</small><b>{{st.apps}}</b></div>
-<div class="st hl"><small>מועמדויות חדשות</small><b>{{st.new}}</b></div><div class="st"><svg class="i"><use href="#i-check"/></svg><small>גויסו דרך האתר</small><b>{{st.hired}}</b></div>{% if size == 'enterprise' %}<div class="st"><svg class="i"><use href="#i-pin"/></svg><small>סניפים פעילים</small><b>{{st.branches}}</b></div><div class="st"><small>שיעור גיוס</small><b>{{st.rate}}%</b></div>{% endif %}{% if st.pend %}<div class="st"><svg class="i"><use href="#i-clock"/></svg><small>ממתינות לאישור</small><b>{{st.pend}}</b></div>{% endif %}</div>{% endif %}
+<div class="st hl"><small>מועמדויות חדשות</small><b>{{st.new}}</b></div><div class="st"><svg class="i"><use href="#i-eye"/></svg><small>צפיות במשרות (30 יום)</small><b>{{st.views}}</b></div><div class="st"><svg class="i"><use href="#i-check"/></svg><small>גויסו דרך האתר</small><b>{{st.hired}}</b></div>{% if size == 'enterprise' %}<div class="st"><svg class="i"><use href="#i-pin"/></svg><small>סניפים פעילים</small><b>{{st.branches}}</b></div><div class="st"><small>שיעור גיוס</small><b>{{st.rate}}%</b></div>{% endif %}{% if st.pend %}<div class="st"><svg class="i"><use href="#i-clock"/></svg><small>ממתינות לאישור</small><b>{{st.pend}}</b></div>{% endif %}</div>{% endif %}
 <details class="edit" id="prof" {{ 'open' if not emp or need_info }}><summary><h2>{{ 'פרטי החשבון' if emp else 'בואו נכיר' }}</h2></summary>
 <form class="card f empf" method="post" data-k="{{ kind }}"><h3 style="margin:0">מי מגייס?</h3>
 <p class="mut sm" style="margin:-6px 0 0">הבחירה קובעת אילו שאלות נשאל ואילו כלים תקבלו. אפשר לשנות אחר כך.</p>
@@ -4372,7 +4539,7 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <button class="btn{{ ' white' if FREE_ALL else ' neon' }}" name="act" value="{{ 'free_all_off' if FREE_ALL else 'free_all_on' }}">{{ 'להחזיר את התשלום' if FREE_ALL else 'להפוך לחינם לכולם' }}</button></form>
 {% if not pay_on %}<div class="card"><b>התשלומים כבויים.</b> <span class="mut">כדי להפעיל, מוסיפים ב-Render את PAYPAL_CLIENT_ID ו-PAYPAL_SECRET (הסבר ב-README). עד אז עסקים יכולים לפרסם בחינם.</span></div>
 {% else %}<div class="card row" style="margin-bottom:12px"><a class="btn sm white" href="/admin/pay-preview">תצוגה מקדימה של דף התשלום</a><span>מצב: <span class="tag {{ 'g' if pay_live else 'o' }}">{{ 'כסף אמיתי (live)' if pay_live else 'מצב בדיקה (sandbox)' }}</span> · מחיר נוכחי: <b>{{ '%.2f'|format(price) }} ₪</b></span><span>הכנסות: <b>{{ '%.2f'|format(income) }} ₪</b></span></div>{% endif %}
-{% for p in pays %}<div class="card adm-row"><div class="grow"><b>{{p.business or '—'}}</b> · <span dir="ltr" class="mut">{{p.email}}</span> · {{p.amount}} {{p.currency}}
+{% for p in pays %}<div class="card adm-row"><div class="grow"><b>{{p.business or '—'}}</b> · <span dir="ltr" class="mut">{{p.email}}</span> · {{p.amount}} {{p.currency}}{% if p.purpose %} <span class="tag">{{ 'מנוי פרו' if p.purpose.startswith('pro') else 'הקפצת משרה' }}</span>{% endif %}
 <span class="tag {{ 'g' if p.status=='COMPLETED' else 'o' if p.status in ('PENDING','SKIPPED','CAPTURING','REFUNDED') else 'p' }}">{{ {'COMPLETED':'שולם','PENDING':'ממתין','CAPTURING':'בגבייה – נבדק אוטומטית','FAILED':'נכשל','MISMATCH':'לא תואם – לבדוק','SKIPPED':'בוטל (כבר שולם)','REFUNDED':'הוחזר'}.get(p.status, p.status) }}</span>
 <br><small class="mut" dir="ltr">order {{p.order_id}}{% if p.capture_id %} · capture {{p.capture_id}}{% endif %}{% if p.payer %} · {{p.payer}}{% endif %} · {{ (p.created|string)[:16] }}</small></div>
 {% if p.status in ('PENDING','CAPTURING','FAILED','MISMATCH') %}<form method="post" class="acts"><input type="hidden" name="id" value="{{p.id}}"><button class="btn sm white" name="act" value="recheck_pay">בדיקה מול PayPal</button></form>{% elif p.status == 'COMPLETED' %}<form method="post" class="acts"><input type="hidden" name="id" value="{{p.id}}"><button class="btn sm ghost" name="act" value="refunded" data-confirm="לסמן שהכסף הוחזר? קודם מחזירים ב-PayPal (Activity → Issue a refund). העסק יצטרך לשלם שוב כדי לפרסם.">סימון כהוחזר</button></form>{% endif %}</div>
@@ -4403,12 +4570,38 @@ T["admin_job"] = """{% extends 'base' %}{% block c %}<a class="mut" href="/admin
 {% else %}<div class="card empty">אין דיווחים על המשרה</div>{% endfor %}
 {% if reps %}<form method="post"><input type="hidden" name="id" value="{{j.id}}"><button class="btn ghost sm" name="act" value="dismiss">הדיווחים לא מוצדקים – ניקוי</button></form>{% endif %}{% endblock %}"""
 
+T["pricing"] = """{% extends 'base' %}{% block c %}{% macro money(v) %}{% if v <= 0 %}{{ 'חינם' }}{% elif v == v|int %}{{ v|int }} ₪{% else %}{{ '%.2f'|format(v) }} ₪{% endif %}{% endmacro %}
+<section class="prh"><span class="pill">למעסיקים</span><h1>מחירים פשוטים, בלי הפתעות</h1>
+<p class="lead">{% if FIRST_JOB_FREE %}המשרה הראשונה בחינם. {% endif %}משלמים פעם אחת על פרסום העסק, ומפרסמים משרות ללא הגבלה. בלי מנוי חובה ובלי חיובים חוזרים.</p>
+{% if free_now %}<div class="pnote"><b>כרגע הפרסום באתר בחינם לכולם.</b> המחירים למטה ייכנסו לתוקף בהמשך, ונודיע מראש.</div>{% endif %}</section>
+<h2 class="prt">פרסום העסק · תשלום חד-פעמי</h2>
+<div class="prg">{% for t, name, who, perks in [('private', 'אדם פרטי', 'בייביסיטר, דוג ווקר, שיעור פרטי או עזרה בבית', ['בקשות עזרה ללא הגבלה', 'צ׳אט עם המועמדים', 'כל משרה נבדקת לפי חוק עבודת הנוער']),
+ ('small', 'עסק קטן', 'מסעדה, חנות או עסק עם 1–3 סניפים', ['משרות ללא הגבלה', 'ניהול מועמדים ותשובות מוכנות', 'צפיות ומועמדים לכל משרה', 'תג "עסק מאומת"']),
+ ('enterprise', 'רשת', 'רשתות ועסקים עם 4 סניפים ומעלה', ['משרות ללא הגבלה בכל הסניפים', 'ניהול סניפים ונתונים לכל סניף', 'צפיות ומועמדים לכל משרה', 'תג "עסק מאומת"'])] %}
+<div class="card prc{{ ' hot' if t == 'small' }}"><h3>{{ name }}</h3><p class="mut sm">{{ who }}</p>
+<div class="prn">{% if TP[t].launch and not TP[t].free %}<s>{{ money(TP[t].list) }}</s> {% endif %}<b>{{ money(0) if TP[t].free else money(TP[t].now) }}</b></div><small class="mut">{{ 'תשלום חד-פעמי' if not TP[t].free else 'בלי תשלום' }}{% if TP[t].launch and not TP[t].free %} · מחיר השקה{% endif %}</small>
+<ul class="perks">{% for p in perks %}<li><svg class="i"><use href="#i-check"/></svg> {{ p }}</li>{% endfor %}</ul></div>{% endfor %}</div>
+<h2 class="prt">רוצים יותר מועמדים, מהר?</h2>
+<div class="prg two"><div class="card prc"><h3><svg class="i"><use href="#i-bolt"/></svg> הקפצת משרה</h3><p class="mut sm">למשרה אחת שצריך לאייש מהר</p>
+<div class="prn"><b>{{ money(PRICE_BOOST) }}</b></div><small class="mut">{{ 'ל-%d ימים · תשלום חד-פעמי'|format(BOOST_DAYS) }}</small>
+<ul class="perks"><li><svg class="i"><use href="#i-check"/></svg> המשרה בראש רשימת המשרות</li><li><svg class="i"><use href="#i-check"/></svg> תווית "מקודמת" שמושכת את העין</li><li><svg class="i"><use href="#i-check"/></svg> רואים את הצפיות והמועמדים באזור העסק</li></ul></div>
+<div class="card prc hot"><h3><svg class="i"><use href="#i-briefcase"/></svg> מנוי פרו</h3><p class="mut sm">לרשתות ולעסקים שמגייסים הרבה</p>
+<div class="prn"><b>{{ money(PRICE_PRO) }}</b></div><small class="mut">{{ 'ל-%d יום · בלי חידוש אוטומטי'|format(PRO_DAYS) }}</small>
+<ul class="perks"><li><svg class="i"><use href="#i-check"/></svg> כל המשרות של העסק בראש הרשימה</li><li><svg class="i"><use href="#i-check"/></svg> פרסום ללא הגבלה, כולל תשלום הפרסום</li><li><svg class="i"><use href="#i-check"/></svg> תזכורת במייל לפני שהמנוי נגמר</li></ul></div></div>
+{% if not pay_on %}<p class="mut sm" style="text-align:center">הקפצה ומנוי פרו יהיו זמינים לרכישה בקרוב.</p>{% endif %}
+<div class="card prf"><h2 style="margin-top:0">שאלות קצרות</h2>
+<p><b>איך משלמים?</b> ב-PayPal או בכרטיס אשראי, דרך PayPal. פרטי הכרטיס לא נשמרים אצלנו.</p>
+<p><b>יש חיוב חוזר?</b> {{ 'לא. כל התשלומים חד-פעמיים, גם מנוי הפרו. הוא פשוט נגמר אחרי %d יום אם לא מחדשים.'|format(PRO_DAYS) }}</p>
+<p><b>מה אם העסק לא מאושר?</b> אם הצוות לא מאשר את העסק לפרסום, מחזירים את התשלום במלואו.</p>
+<p><b>"מקודמת" זה פרסומת?</b> כן, ולכן זה כתוב על המשרה. משרה מקודמת עוברת את אותה בדיקה לפי חוק עבודת הנוער כמו כל משרה אחרת.</p></div>
+<div class="jcta" style="justify-content:center;margin:26px 0"><a class="btn lg" href="/post">{{ 'לפרסום משרה בחינם' if FIRST_JOB_FREE or free_now else 'לפרסום משרה' }}</a><a class="btn lg white" href="/employers">למה TeenJobs?</a></div>{% endblock %}"""
+
 T["pay"] = """{% extends 'base' %}{% block c %}<div class="payw">
-<div class="card pricec"><span class="sticker">{% if launch %}<svg class="i"><use href="#i-bolt"/></svg> מחיר השקה · {{ ((1 - price / list_price) * 100)|round|int }}% הנחה{% else %}<svg class="i"><use href="#i-briefcase"/></svg> פרסום עסק{% endif %}</span>
-<h1>פרסום העסק שלך ב-{{BRAND}}</h1><p class="mut">{{emp.business}}{% if tier %} · {{ TIER_LABEL[tier] }}{% endif %}</p>{% if upgrade %}<p class="sm"><b>שדרוג:</b> כבר שילמתם בעבר, ולכן משלמים עכשיו רק את ההפרש.</p>{% endif %}
+<div class="card pricec"><span class="sticker">{% if launch %}<svg class="i"><use href="#i-bolt"/></svg> מחיר השקה · {{ ((1 - price / list_price) * 100)|round|int }}% הנחה{% else %}<svg class="i"><use href="#i-{{ 'bolt' if purpose else 'briefcase' }}"/></svg> {{ (sticker or 'פרסום עסק')|tr }}{% endif %}</span>
+<h1>{% if head %}{{ head|tr }}{% else %}פרסום העסק שלך ב-{{BRAND}}{% endif %}</h1><p class="mut">{{emp.business}}{% if tier %} · {{ TIER_LABEL[tier] }}{% endif %}</p>{% if upgrade %}<p class="sm"><b>שדרוג:</b> כבר שילמתם בעבר, ולכן משלמים עכשיו רק את ההפרש.</p>{% endif %}
 <div class="pr-big">{% if launch %}<s class="was">{{ '%.2f'|format(list_price) }} ₪</s>{% endif %}<b>{{ '%.2f'|format(price) }} ₪</b></div>
 <p class="sm"><b>תשלום חד-פעמי.</b> בלי מנוי ובלי חיובים חוזרים.{% if launch %} מחיר ההשקה בתוקף עד {{ until.strftime('%d/%m/%Y') }}, ואחר כך המחיר יהיה {{ '%.2f'|format(list_price) }} ₪.{% endif %}</p>
-<ul class="perks"><li><svg class="i"><use href="#i-check"/></svg> פרסום משרות ללא הגבלה</li><li><svg class="i"><use href="#i-check"/></svg> קבלת מועמדים וניהול שלהם במקום אחד</li><li><svg class="i"><use href="#i-check"/></svg> בדיקת כל משרה לפי חוק עבודת הנוער</li><li><svg class="i"><use href="#i-shield"/></svg> תג "עסק מאומת" אחרי אישור הצוות</li></ul></div>
+{% if perks %}<ul class="perks">{% for p in perks %}<li><svg class="i"><use href="#i-check"/></svg> {{ p|tr }}</li>{% endfor %}</ul>{% else %}<ul class="perks"><li><svg class="i"><use href="#i-check"/></svg> פרסום משרות ללא הגבלה</li><li><svg class="i"><use href="#i-check"/></svg> קבלת מועמדים וניהול שלהם במקום אחד</li><li><svg class="i"><use href="#i-check"/></svg> בדיקת כל משרה לפי חוק עבודת הנוער</li><li><svg class="i"><use href="#i-shield"/></svg> תג "עסק מאומת" אחרי אישור הצוות</li></ul>{% endif %}</div>
 {% if preview %}<div class="paybar" style="grid-column:1/-1;margin:0"><div><b>תצוגה מקדימה למנהל.</b> ככה עסק חדש רואה את דף התשלום. {% if client_id %}התשלומים פעילים ({{ 'כסף אמיתי' if PAYPAL_LIVE else 'מצב בדיקה' }}).{% else %}<b>התשלומים עדיין כבויים:</b> חסרים PAYPAL_CLIENT_ID ו-PAYPAL_SECRET ב-Render, ולכן עסקים לא מתבקשים לשלם.{% endif %}</div><a class="btn white" href="/admin#pays">חזרה לניהול</a></div>{% endif %}
 <div class="card payc"><h2 style="margin-top:0">תשלום מאובטח</h2>
 {% if pend %}<div class="flash" style="width:auto;margin:0 0 14px">יש לך תשלום שממתין לאישור של PayPal. אין צורך לשלם שוב – נעדכן אותך במייל.</div>{% endif %}
@@ -4423,12 +4616,12 @@ function ppFail(){const l=document.getElementById('ppl');if(l)l.remove();pmsg('�
 <script>if(!window.paypal)ppFail();else{let busy=false;paypal.Buttons({style:{layout:'vertical',shape:'rect',label:'pay',height:48},
 onInit(){const l=document.getElementById('ppl');if(l)l.remove()},
 onClick(){pmsg('')},
-async createOrder(){pmsg('');const r=await fetch(PRE?'/pay/test/create':'/pay/create',{method:'POST',body:new URLSearchParams({_t:PT})});const d=await r.json().catch(()=>({error:'השרת לא החזיר תשובה תקינה. רעננו את הדף ונסו שוב.'}));
+async createOrder(){pmsg('');const r=await fetch(PRE?'/pay/test/create':'/pay/create',{method:'POST',body:new URLSearchParams({_t:PT,for:{{ (purpose or '')|tojson }}})});const d=await r.json().catch(()=>({error:'השרת לא החזיר תשובה תקינה. רעננו את הדף ונסו שוב.'}));
  if(!r.ok){if(d.done){location.href='/employer';}throw new Error(d.error||'שגיאה ביצירת התשלום. לא חויבתם.')}return d.id},
 async onApprove(data,actions){if(busy)return;busy=true;pmsg('מאמתים את התשלום, רק רגע...');
  try{const r=await fetch(PRE?'/pay/test/capture':'/pay/capture',{method:'POST',body:new URLSearchParams({_t:PT,orderID:data.orderID})});const d=await r.json().catch(()=>({}));
  if(d.restart){busy=false;pmsg(d.error);return actions.restart()}
- if(d.ok){if(PRE){pmsg('✓ תשלום הבדיקה הצליח! PayPal מחובר ועובד. אפשר להחזיר את הכסף מתוך חשבון ה-PayPal (Activity ← Refund).');busy=false;return}location.href='/employer?paid=1';return}if(d.pending){location.reload();return}
+ if(d.ok){if(PRE){pmsg('✓ תשלום הבדיקה הצליח! PayPal מחובר ועובד. אפשר להחזיר את הכסף מתוך חשבון ה-PayPal (Activity ← Refund).');busy=false;return}location.href={{ (done or '/employer?paid=1')|tojson }};return}if(d.pending){location.reload();return}
  pmsg(d.error||'לא הצלחנו לאמת את התשלום. אם חויבתם, הוא יאומת בקרוב. אל תשלמו שוב.')}catch(e){pmsg('לא הצלחנו לאמת את התשלום. אם חויבתם, הוא יאומת בקרוב. אל תשלמו שוב.')}busy=false},
 onCancel(){pmsg('התשלום בוטל. לא חויבתם.')},
 onError(e){pmsg((e&&e.message&&e.message.length<160&&/[\u0590-\u05FFa-z]/i.test(e.message))?e.message:'משהו השתבש מול PayPal. לא חויבתם. נסו שוב.')}
@@ -4473,8 +4666,8 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% if is_admin and request.path != '/admin' %}<div class="adminbar"><span>שלום {{ (me.name if me and me.name else 'אדמין') }}, מה שלומך? אתה מחובר כ<b>מנהל האתר</b>{% if ast.pend %} · <b>{{ast.pend}}</b> משרות מחכות לאישור שלך{% endif %}{% if ast.reps %} · <b>{{ast.reps}}</b> משרות עם דיווחים{% endif %}</span><a href="/admin">ללוח הניהול</a></div>{% endif %}
 {% for m in get_flashed_messages()|unique %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
-<footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 11.8 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+<footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/pricing">מחירים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
+{{BRAND}} © · גרסה 11.9 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4520,7 +4713,7 @@ T["card"] = """<article class="job"><a class="stretch" href="/job/{{j.id}}" aria
 <form method="post" action="/fav/{{j.id}}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה"><svg class="i"><use href="#i-heart"/></svg></button></form></div>
 <div class="wage">{{ '%g'|format(j.wage) }} <small>₪ {{ {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') }}</small>{% set fs = fit(j) %}{% if fs is not none %}<span class="fit {{ 'hi' if fs >= 75 else 'md' if fs >= 50 else 'lo' }}" title="לפי הגיל, העיר והניסיון בפרופיל שלך">{{fs}}% התאמה</span>{% endif %}</div>
 <div class="meta"><span><svg class="i"><use href="#i-pin"/></svg> {{j.city|tr}}</span><span><svg class="i"><use href="#i-clock"/></svg> {{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</span><span>{% if j.max_age %}{{ ('Ages %d to %d' if lang == 'en' else 'גילאי %d עד %d')|format(j.min_age, j.max_age) }}{% else %}מגיל {{j.min_age}}{% endif %}</span></div>
-<div><span class="tag">{{j.duration|tr}}</span>{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if j.weekend %}<span class="tag p">סופי שבוע</span>{% endif %}{% if me and me.city and me.city==j.city %}<span class="tag">קרוב אליך</span>{% endif %}{% if not j.verified %}{% if j.ai_ok %}<span class="tag">נבדק אוטומטית</span>{% else %}<span class="tag o">לא מאומת</span>{% endif %}{% endif %}</div>
+<div>{% if promoted(j) %}<span class="tag promo">מקודמת</span>{% endif %}<span class="tag">{{j.duration|tr}}</span>{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if j.weekend %}<span class="tag p">סופי שבוע</span>{% endif %}{% if me and me.city and me.city==j.city %}<span class="tag">קרוב אליך</span>{% endif %}{% if not j.verified %}{% if j.ai_ok %}<span class="tag">נבדק אוטומטית</span>{% else %}<span class="tag o">לא מאומת</span>{% endif %}{% endif %}</div>
 <div class="foot"><small class="mut">פורסם {{ j.created|ago }}{% if j.cnt %} · <span class="stars">★</span> {{ '%.1f'|format(j.avg) }}{% endif %}</small><button type="button" class="cmpb" data-cmp="{{j.id}}" aria-pressed="false" aria-label="הוספה להשוואה: {{j.title}}">+ השוואה</button><span class="go">לצפייה במשרה</span></div></article>"""
 
 T["jobs"] = """{% extends 'base' %}{% block c %}<h1 style="font-size:2rem">{{ h1 or 'חיפוש משרות' }}</h1>{% if intro %}<p class="lead" style="margin-bottom:18px">{{ intro }}</p>{% endif %}{% if rel %}<nav class="qchips relc" aria-label="אפשר לצמצם">{% for n, u in rel %}<a class="qc" href="{{u}}">{{n}}</a>{% endfor %}</nav>{% endif %}
@@ -5021,6 +5214,87 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 הרשמה חינם לבני נוער => Sign up free as a teen
 תפתיע אותי => Surprise me
 הכי מתאימות לי => Best match for me
+ל-%d ימים · תשלום חד-פעמי => For %d days · One-time payment
+ל-%d יום · בלי חידוש אוטומטי => For %d days · No auto-renewal
+לא. כל התשלומים חד-פעמיים, גם מנוי הפרו. הוא פשוט נגמר אחרי %d יום אם לא מחדשים. => No. All payments are one-time, including the Pro plan. It simply ends after %d days unless you renew.
+חינם => Free
+לפרסום משרה => Post a job
+מחירים => Pricing
+מחירים למעסיקים => Pricing for employers
+מחירים פשוטים, בלי הפתעות => Simple pricing, no surprises
+המשרה הראשונה בחינם. => Your first job is free.
+משלמים פעם אחת על פרסום העסק, ומפרסמים משרות ללא הגבלה. בלי מנוי חובה ובלי חיובים חוזרים. => Pay once to list your business, then post unlimited jobs. No required subscription and no recurring charges.
+כרגע הפרסום באתר בחינם לכולם. => Right now, posting on the site is free for everyone.
+המחירים למטה ייכנסו לתוקף בהמשך, ונודיע מראש. => The prices below will apply later, and we'll let you know in advance.
+פרסום העסק · תשלום חד-פעמי => Business listing · One-time payment
+בקשות עזרה ללא הגבלה => Unlimited help requests
+צ׳אט עם המועמדים => Chat with candidates
+כל משרה נבדקת לפי חוק עבודת הנוער => Every job is checked against youth labor law
+מסעדה, חנות או עסק עם 1–3 סניפים => A restaurant, shop or business with 1–3 branches
+משרות ללא הגבלה => Unlimited jobs
+ניהול מועמדים ותשובות מוכנות => Candidate management and ready replies
+צפיות ומועמדים לכל משרה => Views and candidates for every job
+תג "עסק מאומת" => "Verified business" badge
+רשתות ועסקים עם 4 סניפים ומעלה => Chains and businesses with 4 or more branches
+משרות ללא הגבלה בכל הסניפים => Unlimited jobs across all branches
+ניהול סניפים ונתונים לכל סניף => Branch management and data per branch
+בלי תשלום => No payment
+רוצים יותר מועמדים, מהר? => Want more candidates, fast?
+הקפצת משרה => Job boost
+למשרה אחת שצריך לאייש מהר => For one job you need to fill fast
+ל-7 ימים · תשלום חד-פעמי => For 7 days · One-time payment
+המשרה בראש רשימת המשרות => The job at the top of the job list
+תווית "מקודמת" שמושכת את העין => An eye-catching "Promoted" label
+רואים את הצפיות והמועמדים באזור העסק => See views and candidates in your business area
+מנוי פרו => Pro plan
+לרשתות ולעסקים שמגייסים הרבה => For chains and businesses that hire a lot
+ל-30 יום · בלי חידוש אוטומטי => For 30 days · No auto-renewal
+כל המשרות של העסק בראש הרשימה => All your business's jobs at the top of the list
+פרסום ללא הגבלה, כולל תשלום הפרסום => Unlimited posting, listing fee included
+תזכורת במייל לפני שהמנוי נגמר => An email reminder before the plan ends
+הקפצה ומנוי פרו יהיו זמינים לרכישה בקרוב. => Job boosts and the Pro plan will be available to buy soon.
+שאלות קצרות => Quick questions
+איך משלמים? => How do I pay?
+ב-PayPal או בכרטיס אשראי, דרך PayPal. פרטי הכרטיס לא נשמרים אצלנו. => With PayPal or a credit card, through PayPal. Card details are not stored with us.
+יש חיוב חוזר? => Is there a recurring charge?
+לא. כל התשלומים חד-פעמיים, גם מנוי הפרו. הוא פשוט נגמר אחרי 30 יום אם לא מחדשים. => No. All payments are one-time, including the Pro plan. It simply ends after 30 days unless you renew.
+מה אם העסק לא מאושר? => What if my business isn't approved?
+אם הצוות לא מאשר את העסק לפרסום, מחזירים את התשלום במלואו. => If the team doesn't approve your business for posting, we refund the payment in full.
+"מקודמת" זה פרסומת? => Is "Promoted" an ad?
+כן, ולכן זה כתוב על המשרה. משרה מקודמת עוברת את אותה בדיקה לפי חוק עבודת הנוער כמו כל משרה אחרת. => Yes, which is why it's labeled on the job. A promoted job goes through the same youth labor law check as any other job.
+לפרסום משרה בחינם => Post a job for free
+למה TeenJobs? => Why TeenJobs?
+מקודמת => Promoted
+הקפצה => Boost
+צפיות ב-30 יום => views in 30 days
+צפיות במשרות (30 יום) => Job views (30 days)
+המשרה הראשונה עלינו. => Your first job is on us.
+מפרסמים בחינם, ורואים כמה מועמדים מגיעים. => Post for free and see how many candidates come in.
+המחירים => Pricing
+מנוי פרו פעיל עד => Pro plan active until
+כל המשרות שלכם מקודמות בראש הרשימה. => All your jobs are promoted to the top of the list.
+מגייסים הרבה? => Hiring a lot?
+מנוי פרו: כל המשרות שלכם בראש הרשימה למשך חודש, ופרסום ללא הגבלה. => Pro plan: all your jobs at the top of the list for a month, and unlimited posting.
+לפרטים => Details
+המשרה הראשונה הייתה עלינו. להמשך: תשלום על הפרסום => Your first job was on us. To continue: pay for listing
+המשרה הראשונה הייתה עלינו. כדי לפרסם עוד משרות צריך להשלים את התשלום על פרסום העסק. => Your first job was on us. To post more jobs, complete the business listing payment.
+התשלום התקבל! המשרה מקודמת ל-7 ימים. => Payment received! The job is promoted for 7 days.
+התשלום התקבל! מנוי הפרו פעיל, וכל המשרות שלכם מקודמות. => Payment received! The Pro plan is active and all your jobs are promoted.
+המשרה מקודמת ל-7 ימים. => The job is promoted for 7 days.
+אפשר להקפיץ רק משרה פעילה שכבר פורסמה באתר. => You can only boost an active job that is already published.
+אפשר להקפיץ רק משרה פעילה שפורסמה באתר. => You can only boost an active job that is published.
+מנוי פרו מיועד לעסקים. => The Pro plan is for businesses.
+סוג תשלום לא מוכר. => Unknown payment type.
+הקפצת המשרה => Boost the job
+הקפצה ל-7 ימים => 7-day boost
+מנוי פרו ל-30 יום => 30-day Pro plan
+המשרה מופיעה בראש רשימת המשרות למשך 7 ימים => The job appears at the top of the job list for 7 days
+יותר צפיות ויותר מועמדים, ואת התוצאה רואים באזור העסק => More views and more candidates, and you see the results in your business area
+תשלום חד-פעמי, בלי מנוי => One-time payment, no subscription
+כל המשרות של העסק מקודמות בראש הרשימה למשך 30 יום => All your business's jobs are promoted to the top of the list for 30 days
+פרסום משרות ללא הגבלה, בכל הסניפים => Unlimited job posting, in all branches
+צפיות ומועמדים לכל משרה באזור העסק => Views and candidates for every job in your business area
+בלי חידוש אוטומטי: נזכיר לכם במייל לפני שהמנוי נגמר => No auto-renewal: we'll email you before the plan ends
 כמה ארוויח בחודש? => How much will I earn a month?
 משמרות בשבוע: => Shifts per week:
 בערך => About
