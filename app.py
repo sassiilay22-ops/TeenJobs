@@ -3994,7 +3994,7 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 .p3-vv .fly-c{opacity:1 !important;transform:none !important}
 /* מצב גלילה (נדלק בסקריפט) */
 .zoom3 .ph-pin{position:sticky;z-index:40;isolation:isolate}.zoom3 .ph,.zoom3 .ph *{overflow-anchor:none}
-.zoom3 .ph-pin::before{content:"";position:absolute;inset:-40px calc(50% - 50vw);z-index:-1;background:var(--bg)}
+.zoom3 .ph-pin::before{content:"";position:absolute;inset:-40px calc(50% - 50vw) -100vh;z-index:-1;background:var(--bg)}
 .zoom3 .ph-card{transform-origin:50% 40%;will-change:transform}
 .zoom3 .p3d{inset:auto;z-index:6;pointer-events:none}
 .zoom3 .p3-vv{display:block;z-index:2}
@@ -4389,7 +4389,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages()|unique %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 11.5 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 11.6 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);

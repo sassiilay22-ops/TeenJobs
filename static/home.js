@@ -45,9 +45,12 @@
     if (!zoom) { if (p3.parentNode !== slot) slot.appendChild(p3); return; }
     if (p3.parentNode !== pin) pin.appendChild(p3);
     const vw = R.clientWidth, nh = nv && /sticky|fixed/.test(getComputedStyle(nv).position) ? nv.offsetHeight : 0;
-    const P = Math.max(pin.offsetHeight, vh - nh), T = Math.min(nh, vh - P), D = Math.round(vh * 1.35);
+    const P = Math.max(pin.offsetHeight, vh - nh), T = Math.min(nh, vh - P), D = Math.round(vh * 1.5);
+    // X: עוד קצת גלילה שבה הכרטיס נשאר נעוץ אחרי שהטלפון כבר מלא, כדי שהאנימציה (שמתעכבת קצת אחרי הגלילה)
+    // תספיק להגיע לסוף לפני שהכרטיס זז למעלה. מיקום ההמשך של הדף לא משתנה.
+    const X = Math.round(vh * .3);
     pin.style.height = P + 'px'; pin.style.top = T + 'px';
-    ph.style.height = (P + D) + 'px'; ph.style.marginBottom = (nh - vh) + 'px';
+    ph.style.height = (P + D + X) + 'px'; ph.style.marginBottom = (nh - vh - X) + 'px';
     const pr = pin.getBoundingClientRect(), sr = slot.getBoundingClientRect();
     const start = ph.getBoundingClientRect().top + scrollY - T;   // לפי הקטע ולא לפי הכרטיס, שאולי כבר נעצר
     Z = { vw, nh, T, P, D, start, pl: pr.left, sx: sr.left - pr.left, sy: sr.top - pr.top, sw: sr.width, sh: sr.height };
@@ -83,7 +86,7 @@
     if (!zoom || !Z) return false;
     const dt = Math.min(64, lastT ? t - lastT : 16); lastT = t;
     const start = ph.getBoundingClientRect().top + scrollY - Z.T, end = start + Z.D, p = cl((scrollY - start) / Z.D);
-    const k = 1 - Math.exp(-dt / 110);
+    const k = 1 - Math.exp(-dt / 140);
     q = q === null ? p : q + (p - q) * k; if (Math.abs(p - q) < .0004) q = p;
     sx += (mx - sx) * (1 - Math.exp(-dt / 220)); sy += (my - sy) * (1 - Math.exp(-dt / 220));
     const done = q >= 1;
@@ -140,7 +143,7 @@
   // בטלפון שורת הכתובת משנה קצת את הגובה בזמן גלילה – לא מחשבים מחדש בגלל זה
   let lastW = innerWidth, lastH = innerHeight;
   addEventListener('resize', () => {
-    if (innerWidth === lastW && Math.abs(innerHeight - lastH) < 140) return;
+    if (innerWidth === lastW && (innerHeight === lastH || (!fine && Math.abs(innerHeight - lastH) < 140))) return;   // במחשב: כל שינוי גובה
     lastW = innerWidth; lastH = innerHeight;
     clearTimeout(measure.t); measure.t = setTimeout(measure, 120);
   }, { passive: true });
