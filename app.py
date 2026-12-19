@@ -4133,8 +4133,8 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 .ph-go{flex:none;min-height:50px;padding:0 26px;border:0;border-radius:999px;background:#fff;color:#120C08;font:inherit;font-weight:700;cursor:pointer;transition:transform .15s,box-shadow .15s}
 .ph-go:hover{transform:translateY(-1px);box-shadow:0 10px 30px -10px rgba(255,255,255,.6)}
 .ph-sb:focus-within{border-color:rgba(255,255,255,.4)}
-.ph-links{display:flex;flex-wrap:wrap;gap:8px 22px;margin:18px 6px 0;font-size:.95rem}
-.ph-links a{color:#fff;font-weight:600;text-decoration:underline;text-decoration-color:rgba(255,255,255,.35);text-underline-offset:4px}
+.ph-links{display:flex;flex-wrap:wrap;gap:0 22px;margin:8px 6px 0;font-size:.95rem}
+.ph-links a{display:inline-flex;align-items:center;min-height:44px;color:#fff;font-weight:600;text-decoration:underline;text-decoration-color:rgba(255,255,255,.35);text-underline-offset:4px}
 .ph-links a:hover{text-decoration-color:#fff}
 .ph-chk{display:flex;flex-wrap:wrap;gap:8px 18px;list-style:none;padding:0;margin:26px 6px 0;font-size:.88rem;color:rgba(255,240,228,.85)}
 .ph-chk li{display:flex;align-items:center;gap:6px}.ph-chk .i{width:16px;height:16px}
@@ -4269,6 +4269,15 @@ h2.h3{font-size:1.1rem;margin:18px 0 6px;font-weight:800;letter-spacing:normal}
 .prf{max-width:820px;margin:34px auto 0}.prf p{margin:0 0 10px}
 @media(max-width:820px){.prg,.prg.two{grid-template-columns:1fr}}
 .errc .err-m{width:150px;height:auto;margin:0 auto 4px;display:block}.errc .jcta{justify-content:center;flex-wrap:wrap}
+/* 11.10: שפה עיצובית אחת גם במצב בהיר. מ-8.0 המצב הכהה רך (קו דק וצל עמוק), ובבהיר נשארו מסגרת עבה וצל קשיח מוסט
+   מהגרסה הראשונה, כך שהחלק העליון (זכוכית טורקיז) והתחתון (שאלות, מדריכים, משרות) נראו כמו שני אתרים. הצבעים לא משתנים. */
+:root:not([data-theme=dark]){--bw:1px;--sh:0 1px 2px color-mix(in srgb,var(--line) 6%,transparent),0 18px 40px -26px color-mix(in srgb,var(--line) 40%,transparent);--sh2:0 2px 4px color-mix(in srgb,var(--line) 8%,transparent),0 26px 50px -26px color-mix(in srgb,var(--line) 50%,transparent)}
+:root:not([data-theme=dark]) :is(.card,.job,.st,.fx>*,.xb,.hc,details.q,.gcard,.empty,.xempty,.box,.panel){border-color:color-mix(in srgb,var(--line) 14%,transparent)}
+.gcard{box-shadow:var(--sh)}.gcard:hover{transform:translateY(-2px);box-shadow:var(--sh2)}
+[data-theme=dark] .gcard{border-color:rgba(255,236,220,.1)}
+:root:not([data-theme=dark]) .job:hover{transform:translateY(-2px);box-shadow:var(--sh2)}
+:root:not([data-theme=dark]) .btn{box-shadow:none}
+:root:not([data-theme=dark]) .btn:not(:disabled,[aria-disabled=true]):hover{transform:translateY(-1px);box-shadow:0 10px 24px -14px color-mix(in srgb,var(--line) 60%,transparent)}
 """
 
 # ===================== תבניות =====================

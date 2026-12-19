@@ -19,6 +19,8 @@
     vh = innerHeight;
     full = bigQ.matches && !calm;
     R.classList.toggle('x3d', full);
+    // יוצאים ממצב התלת-ממד (מסך שהוקטן, טאבלט שסובב): מנקים את מה שהגלילה כתבה inline, אחרת הכרטיסים נשארים שקופים
+    if (!full && fly) fly.querySelectorAll('.fly-c').forEach(c => { c.style.transform = ''; c.style.opacity = ''; });
     if (hcat && hcTrack) {
       hcTrack.style.transform = '';
       const extra = Math.max(0, hcTrack.scrollWidth - hcTrack.clientWidth);
