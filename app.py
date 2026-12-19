@@ -1817,8 +1817,14 @@ def fav(jid):
         ex("DELETE FROM favs WHERE user_id=? AND job_id=?", (uid, jid))
     elif q("SELECT 1 FROM jobs WHERE id=? AND approved=1 AND active=1", (jid,), True): ex("INSERT INTO favs VALUES(?,?)", (uid, jid))
     else: abort(404)
+    if request.headers.get("X-TJ") == "fav": return "", 204      # שמירה ברקע (הלב מתמלא בלי לטעון את הדף מחדש)
     ref = request.referrer or ""
     return redirect(ref if ref.startswith(request.host_url) else f"/job/{jid}")
+
+@app.route("/surprise")
+def surprise():          # "תפתיע אותי": משרה פתוחה אקראית
+    r = q("SELECT j.id FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.active=1 AND j.approved=1 ORDER BY RANDOM() LIMIT 1", one=True)
+    return redirect(f"/job/{r['id']}" if r else "/jobs")
 
 @app.route("/apply/<int:jid>", methods=["POST"])
 @need("teen")
@@ -4004,6 +4010,15 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 .rail .job{min-width:236px;flex-basis:236px}.rail{gap:12px}}
 /* 11.2: בטלפון צר (עד 400px) הכפתורים בכותרת נדחסו וכפתור התפריט נחתך בקצה המסך */
 @media(max-width:400px){.nav{gap:6px}.nav-r{gap:4px;flex:none}.nav-r .ib{width:40px;height:40px}.ubtn .av{width:32px;height:32px}.logo{min-width:0;flex:0 1 auto}.row.top .grow h1{font-size:1.45rem !important;line-height:1.2}}
+/* 11.5: תוספות משחקיות – לב שמתפוצץ בשמירה, קובייה "תפתיע אותי" */
+.heart{overflow:visible}.heart.beat{animation:hbeat .45s cubic-bezier(.3,1.6,.5,1)}@keyframes hbeat{40%{transform:scale(1.3)}}
+.heart .hb{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#ff5a6e;pointer-events:none;animation:hburst .65s ease-out forwards}
+.heart .hb:nth-child(odd){background:#F3B562}
+@keyframes hburst{from{transform:rotate(var(--a)) translateY(0) scale(1)}to{transform:rotate(var(--a)) translateY(-26px) scale(.2);opacity:0}}
+.ph-links .dice{display:inline-flex;align-items:center;gap:7px}.dice svg{width:1.15em;height:1.15em;fill:none;stroke:currentColor;stroke-width:1.8}.dice svg circle{fill:currentColor;stroke:none}
+.dice:hover svg{animation:roll .6s cubic-bezier(.3,1.4,.5,1)}@keyframes roll{to{transform:rotate(360deg)}}
+.pst.pmasc img{transition:transform .25s ease-out}
+@media(prefers-reduced-motion:reduce){.heart.beat,.dice:hover svg{animation:none}}
 """
 
 # ===================== תבניות =====================
@@ -4374,7 +4389,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages()|unique %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 11.4 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה 11.5 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -4396,6 +4411,9 @@ if('pwt' in d){const i=t.previousElementSibling,s=i.type=='password';i.type=s?'t
 if(d.addhidden&&t.form){const h=document.createElement('input');h.type='hidden';h.name=d.addhidden;h.value='1';t.form.appendChild(h)}
 if('menu' in d)t.setAttribute('aria-expanded',t.parentNode.classList.toggle('open'))});
 document.addEventListener('submit',e=>{const f=e.target,d=f.dataset;if('nosubmit' in d||('qconfirm' in d&&!confirm(d.q))){e.preventDefault();return}if('once' in d){if(d.s2){e.preventDefault();return}d.s2=1}},true);
+document.addEventListener('submit',e=>{const f=e.target,b=f.querySelector('button.heart');if(!b||!(f.getAttribute('action')||'').startsWith('/fav/')||!window.fetch)return;e.preventDefault();if(b.dataset.busy)return;b.dataset.busy=1;
+fetch(f.action,{method:'POST',body:new FormData(f),headers:{'X-TJ':'fav'},credentials:'same-origin'}).then(r=>{if(r.status!=204){location.href=r.url;return}const on=b.classList.toggle('on');b.setAttribute('aria-pressed',on);
+if(on&&!matchMedia('(prefers-reduced-motion: reduce)').matches){b.classList.remove('beat');void b.offsetWidth;b.classList.add('beat');for(let k=0;k<8;k++){const s=document.createElement('i');s.className='hb';s.style.setProperty('--a',(k*45)+'deg');b.appendChild(s);setTimeout(()=>s.remove(),700)}}}).catch(()=>f.submit()).finally(()=>delete b.dataset.busy)});
 document.addEventListener('change',e=>{if(e.target.matches('[data-autosubmit]'))e.target.form.submit()});
 document.addEventListener('input',e=>{const i=e.target;if(!i.matches('[data-otp]'))return;i.value=i.value.replace(/[^0-9]/g,'').slice(0,6);if(i.value.length==6&&!i.dataset.s){i.dataset.s=1;i.form.requestSubmit()}});
 document.querySelectorAll('select[data-other]').forEach(s=>{const i=s.nextElementSibling,f=u=>{const o=s.selectedOptions[0],on=!!(o&&o.dataset.o);i.hidden=!on;i.required=on;if(on&&u)i.focus()};s.addEventListener('change',()=>f(1));f(0)});
@@ -4567,7 +4585,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <form class="ph-sb" action="/jobs" role="search"><label class="ph-q"><svg class="i"><use href="#i-search"/></svg><input name="q" list="kw" placeholder="איזו עבודה מעניינת אותך?" aria-label="איזו עבודה מעניינת אותך?" autocomplete="off"></label>
 <label class="ph-city"><svg class="i"><use href="#i-pin"/></svg>{{ sel('city', CITIES, '', '', 'באיזה אזור?') }}</label><button class="ph-go">חיפוש משרות</button></form>
 {% if lang!='en' %}<datalist id="kw">{% for t in TYPES %}<option value="{{t}}">{% endfor %}<option value="דוג ווקר"><option value="בייביסיטר"><option value="מורה פרטי"></datalist>{% endif %}
-<div class="ph-links"><a href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה חינם לבני נוער</a><a href="#biz">אני מגייס/ת עובדים ←</a></div>
+<div class="ph-links"><a class="dice" href="/surprise" rel="nofollow"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="8.5" cy="8.5" r="1.6"/><circle cx="15.5" cy="15.5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="15.5" cy="8.5" r="1.6"/><circle cx="8.5" cy="15.5" r="1.6"/></svg>תפתיע אותי</a><a href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה חינם לבני נוער</a><a href="#biz">אני מגייס/ת עובדים ←</a></div>
 <ul class="ph-chk"><li><svg class="i"><use href="#i-shield"/></svg> כל משרה נבדקת לפני פרסום</li><li><svg class="i"><use href="#i-lock"/></svg> בלי לחשוף טלפון וכתובת</li><li><svg class="i"><use href="#i-heart"/></svg> בחינם לבני נוער</li></ul>
 </div>
 <div class="ph-vis"><div class="ph-slot" id="pslot"><div class="p3d" id="p3d" aria-hidden="true" inert>
@@ -4875,6 +4893,7 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 מועמדות חדשה => New application
 העסק שלך => Your business
 הרשמה חינם לבני נוער => Sign up free as a teen
+תפתיע אותי => Surprise me
 אני מגייס/ת עובדים ← => I'm hiring →
 העבודה הראשונה שלך מתחילה כאן. => Your first job starts here.
 העבודה הראשונה שלך כבר מחכה => Your first job is already waiting

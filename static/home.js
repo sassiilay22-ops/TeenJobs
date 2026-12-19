@@ -182,8 +182,34 @@
   if (m && bub) {
     const msgs = (bub.dataset.m || '').split('|'); let k = 0;
     const next = () => { k = (k + 1) % msgs.length; bub.classList.remove('pop'); void bub.offsetWidth; bub.textContent = msgs[k]; bub.classList.add('pop'); };
-    m.addEventListener('click', () => { m.classList.remove('hop'); void m.offsetWidth; m.classList.add('hop'); next(); });
-    if (!calm) setInterval(() => { if (!document.hidden) next(); }, 5200);
+    const en = document.documentElement.lang === 'en';
+    const say = t => { bub.classList.remove('pop'); void bub.offsetWidth; bub.textContent = t; bub.classList.add('pop'); };
+    const hop = () => { m.classList.remove('hop'); void m.offsetWidth; m.classList.add('hop'); };
+    let quiet = 0;   // אחרי תגובה אישית, ההחלפה האוטומטית מחכה קצת
+    m.addEventListener('click', () => { hop(); next(); quiet = Date.now(); });
+    if (!calm) setInterval(() => { if (!document.hidden && Date.now() - quiet > 9000) next(); }, 5200);
+    // הדמות מסתכלת לכיוון העכבר
+    const img = m.querySelector('img');
+    if (!calm && img && matchMedia('(hover: hover)').matches) {
+      let last = 0;   // עדכון לכל היותר כל 50ms; המעבר עצמו חלק בזכות transition ב-CSS
+      addEventListener('pointermove', e => {
+        const now = performance.now(); if (now - last < 50) return; last = now;
+        const r = img.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return;
+        const dx = cl((e.clientX - (r.left + r.width / 2)) / 500, -1, 1), dy = cl((e.clientY - (r.top + r.height / 2)) / 500, -1, 1);
+        img.style.transform = `translate(${dx * 8}px,${dy * 5}px) rotate(${dx * 7}deg)`;
+      }, { passive: true });
+    }
+    // מגיבה למה שמקלידים בחיפוש ולריחוף על התחומים
+    const qi = $('.ph-q input'); let tq = 0;
+    if (qi) qi.addEventListener('input', () => {
+      clearTimeout(tq); const v = qi.value.trim();
+      tq = setTimeout(() => { if (v.length > 1) { say(en ? `${v}? I have some ideas!` : `${v}? יש לי כמה רעיונות!`); hop(); quiet = Date.now(); } }, 500);
+    });
+    document.querySelectorAll('.hc').forEach(c => c.addEventListener('mouseenter', () => {
+      const b = c.querySelector('b'); if (b && Date.now() - quiet > 1200) { say(en ? `${b.textContent}, good pick!` : `${b.textContent}, בחירה טובה!`); quiet = Date.now(); }
+    }));
+    const dice = $('.dice');
+    if (dice) dice.addEventListener('click', () => { say(en ? "Let's see what comes up..." : 'בואו נראה מה יוצא...'); hop(); });
   }
 
   measure();
