@@ -77,6 +77,6 @@ def test_branch_manager_page(client, mod):
 @pytest.mark.skipif(not shutil.which("node"), reason="node לא מותקן")
 def test_guest_form_scripts_are_valid_js(client, tmp_path):
     page = client(ip="10.97.0.7").get("/post").get_data(as_text=True)
-    for i, js in enumerate(re.findall(r"<script>(.*?)</script>", page, re.S)):
+    for i, js in enumerate(re.findall(r"<script(?: nonce=\"[^\"]+\")?>(.*?)</script>", page, re.S)):
         f = tmp_path / f"s{i}.js"; f.write_text(js, encoding="utf-8")
         assert subprocess.run(["node", "--check", str(f)], capture_output=True).returncode == 0

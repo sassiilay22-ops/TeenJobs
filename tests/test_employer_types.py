@@ -187,7 +187,7 @@ def test_inline_scripts_parse(client, make, mod, tmp_path):
     c, uid = _new_employer(make, mod, client, "10.60.0.9")
     c.post("/employer", _biz(branches="4-10")); c.post("/employer/branches", {"name": "סניף חיפה", "city": "חיפה"})
     for url in ("/employer", "/employer/job/0"):
-        for i, js in enumerate(re.findall(r"<script>(.*?)</script>", c.get(url).get_data(as_text=True), re.S)):
+        for i, js in enumerate(re.findall(r"<script(?: nonce=\"[^\"]+\")?>(.*?)</script>", c.get(url).get_data(as_text=True), re.S)):
             p = tmp_path / f"s{i}.js"; p.write_text(js, encoding="utf-8")
             r = subprocess.run([node, "--check", str(p)], capture_output=True, text=True)
             assert r.returncode == 0, (url, r.stderr[:300])
