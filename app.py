@@ -3759,10 +3759,6 @@ body{min-width:0}.xh>*{min-width:0}      /* html מוגדר כ-grid, ולכן ב
 .jk{align-self:flex-start;font-weight:800;font-size:.8rem;border-radius:999px;padding:4px 12px;background:var(--lv);color:var(--v)}.jc.b .jk{background:rgba(233,190,98,.16);color:var(--n)}[data-theme=dark] .jc.t .jk{background:rgba(240,183,196,.14);color:#F0B7C4}
 .jc h3{font-size:clamp(1.5rem,2.6vw,2rem);letter-spacing:-.02em;margin:16px 0 8px;font-weight:900}
 .jc>p{margin:0 0 18px;color:var(--mut);font-weight:500}.jc.b>p{color:#D9C6B2}
-.js{list-style:none;padding:0;margin:0 0 24px;display:grid}
-.js li{display:grid;grid-template-columns:34px 1fr;gap:12px;align-items:start;padding:13px 0;border-top:1px solid var(--soft)}.jc.b .js li{border-color:rgba(251,245,236,.12)}
-.js li>b{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-weight:900;background:var(--n);color:var(--on)}.jc.t .js li:nth-child(2)>b{background:var(--peach)}.jc.t .js li:nth-child(3)>b{background:var(--mint)}
-.js strong{display:block;font-weight:800}.js small{display:block;color:var(--mut);font-weight:500;font-size:.9rem}.jc.b .js small{color:#C9B39F}
 .jcta{display:flex;flex-wrap:wrap;gap:10px;margin-top:auto}
 .jc.b .btn.white{background:transparent;color:#FBF5EC;border-color:rgba(251,245,236,.5);box-shadow:none}.jc.b .btn.white:hover{background:rgba(251,245,236,.08)}
 
@@ -4721,6 +4717,46 @@ a.jr-t:hover{text-decoration:underline;text-decoration-color:var(--k-hair2);text
 :root .earnc .big{font-family:var(--f-mono);font-weight:600;letter-spacing:-.04em;color:var(--k-acc)}
 :root .eled .st b .cur{display:inline;margin-inline-start:4px;font-family:var(--f-sans);font-size:1rem;font-weight:500;color:var(--mut)}
 :root .eb i{height:6px;border:0;border-radius:3px;background:var(--k-acc)}
+/* ===== 13.4 תשלום, צ'אט ומדריכים ===== */
+:root .pricec{position:relative;overflow:hidden;background:var(--sf);color:var(--ink);border:1px solid color-mix(in srgb,var(--k-acc) 55%,transparent);border-radius:var(--r-l);box-shadow:none}
+:root .pricec::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--k-acc)}
+:root .pricec .mut{color:var(--mut)}
+:root .pricec h1{font-size:clamp(1.6rem,3.2vw,2.1rem);letter-spacing:-.03em;line-height:1.12;margin:16px 0 4px}
+:root .pricec .sticker{padding:3px 10px;background:transparent;color:var(--k-acc);border:1px solid color-mix(in srgb,var(--k-acc) 45%,transparent);border-radius:var(--r-s);box-shadow:none;font-size:.75rem;font-weight:600}
+:root .pricec .sticker .i{color:var(--k-acc)}
+:root .pricec .pr-big{margin:22px 0 6px}
+:root .pricec .pr-big b{font-family:var(--f-mono);font-size:clamp(2.6rem,6vw,3.5rem);font-weight:600;letter-spacing:-.04em;color:var(--k-acc)}
+:root .pricec .was{font-family:var(--f-mono);font-size:1.125rem;font-weight:500;color:var(--mut);opacity:1;text-decoration-thickness:1px}
+:root .pricec .perks{gap:9px;margin:18px 0 0;padding-top:16px;border-top:1px solid var(--k-hair)}
+:root .pricec .perks li{display:flex;align-items:flex-start;gap:10px;padding:0;background:none;border:0;border-radius:0;font-size:.9rem;font-weight:400;line-height:1.45}
+:root .pricec .perks .i{flex:none;margin-top:2px;color:var(--k-acc)}
+:root .payc{border:1px solid var(--k-hair);border-radius:var(--r-l);box-shadow:none}
+:root .pmsg.on{background:transparent;color:var(--ink);border:1px solid var(--k-hair);border-inline-start:3px solid var(--k-acc);border-radius:var(--r-m);font-weight:500}
+:root .chath h1{font-size:1.375rem;letter-spacing:-.02em}
+:root .chatn{border:1px solid var(--k-hair);border-inline-start:3px solid var(--k-acc);border-radius:var(--r-m);background:transparent}
+:root .chatn .i{color:var(--k-acc);vertical-align:-3px}
+:root .chatl{gap:10px;padding:18px;background:transparent;border:1px solid var(--k-hair);border-radius:var(--r-l)}
+:root .msg{max-width:min(78%,520px);padding:10px 14px;border-radius:var(--r-l);line-height:1.5}
+:root .msg small{font-family:var(--f-mono);font-size:.6875rem;opacity:.7}
+:root .msg.me{background:var(--k-acc);color:var(--k-on);border:0;border-bottom-left-radius:4px}
+:root .msg.them{background:var(--sf);color:var(--ink);border:1px solid var(--k-hair);border-bottom-right-radius:4px}
+[dir=ltr] .msg.me{border-radius:var(--r-l);border-bottom-right-radius:4px}[dir=ltr] .msg.them{border-radius:var(--r-l);border-bottom-left-radius:4px}
+:root .chatf textarea{border-radius:var(--r-l)}
+:root .gcard{border:1px solid var(--k-hair);border-radius:var(--r-l);box-shadow:none;transition:border-color .16s var(--ease),transform .16s var(--ease)}
+:root .gcard:hover{border-color:var(--k-acc);transform:translateY(-2px);box-shadow:none}
+:root .gcard b{font-weight:600}:root .gcard small{font-weight:400}
+:root .gdoc h1{letter-spacing:-.035em}
+:root .gdoc h2{font-size:1.25rem;letter-spacing:-.02em}
+:root .gdoc ul li::marker{color:var(--k-acc)}
+:root .gt{border:1px solid var(--k-hair);border-radius:var(--r-l);background:transparent}
+:root .gt th{background:color-mix(in srgb,var(--ink) 4%,transparent);color:var(--mut);font-size:.75rem;font-weight:600}
+:root .gt th,:root .gt td{border-bottom:1px solid var(--k-hair)}
+:root .gt td:not(:first-child){font-family:var(--f-mono);font-weight:500}
+:root .gt td:nth-child(2){color:var(--k-acc);font-weight:600}
+:root .gcta{border:1px solid #2C7E76;border-radius:var(--r-l);box-shadow:none;color:#F1FBFA;background:radial-gradient(110% 150% at 100% 0%,#2F9086,transparent 60%),linear-gradient(170deg,#1D625B,#14443F)}
+:root .gcta b{color:#fff;font-weight:600}
+:root .gcta .btn{background:#F4FBFA;color:#0E2F2C}
+:root .gsrc a{border-bottom:1px solid var(--k-hair2);font-weight:500}
 @media(max-width:640px){.jf-sec{padding:18px 16px 20px}.jf-ft{padding:16px}.jf-ft .btn{width:100%;justify-content:center}.ap{padding:16px}.ap-dl{grid-template-columns:minmax(0,1fr)}.ap-act{width:100%}}
 """
 
@@ -5067,7 +5103,7 @@ T["pricing"] = """{% extends 'base' %}{% block c %}{% macro money(v) %}{% if v <
 
 T["pay"] = """{% extends 'base' %}{% block c %}<div class="payw">
 <div class="card pricec"><span class="sticker">{% if launch %}<svg class="i"><use href="#i-bolt"/></svg> מחיר השקה · {{ ((1 - price / list_price) * 100)|round|int }}% הנחה{% else %}<svg class="i"><use href="#i-{{ 'bolt' if purpose else 'briefcase' }}"/></svg> {{ (sticker or 'פרסום עסק')|tr }}{% endif %}</span>
-<h1>{% if head %}{{ head|tr }}{% else %}פרסום העסק שלך ב-{{BRAND}}{% endif %}</h1><p class="mut">{{emp.business}}{% if tier %} · {{ TIER_LABEL[tier] }}{% endif %}</p>{% if upgrade %}<p class="sm"><b>שדרוג:</b> כבר שילמתם בעבר, ולכן משלמים עכשיו רק את ההפרש.</p>{% endif %}
+<h1>{% if head %}{{ head|tr }}{% else %}פרסום העסק שלך ב-{{BRAND}}{% endif %}</h1><p class="mut">{{emp.business}}{% if tier %} · {{ TIER_LABEL[tier]|tr }}{% endif %}</p>{% if upgrade %}<p class="sm"><b>שדרוג:</b> כבר שילמתם בעבר, ולכן משלמים עכשיו רק את ההפרש.</p>{% endif %}
 <div class="pr-big">{% if launch %}<s class="was">{{ '%.2f'|format(list_price) }} ₪</s>{% endif %}<b>{{ '%.2f'|format(price) }} ₪</b></div>
 <p class="sm"><b>תשלום חד-פעמי.</b> בלי מנוי ובלי חיובים חוזרים.{% if launch %} מחיר ההשקה בתוקף עד {{ until.strftime('%d/%m/%Y') }}, ואחר כך המחיר יהיה {{ '%.2f'|format(list_price) }} ₪.{% endif %}</p>
 {% if perks %}<ul class="perks">{% for p in perks %}<li><svg class="i"><use href="#i-check"/></svg> {{ p|tr }}</li>{% endfor %}</ul>{% else %}<ul class="perks"><li><svg class="i"><use href="#i-check"/></svg> פרסום משרות ללא הגבלה</li><li><svg class="i"><use href="#i-check"/></svg> קבלת מועמדים וניהול שלהם במקום אחד</li><li><svg class="i"><use href="#i-check"/></svg> בדיקת כל משרה לפי חוק עבודת הנוער</li><li><svg class="i"><use href="#i-shield"/></svg> תג "עסק מאומת" אחרי אישור הצוות</li></ul>{% endif %}</div>
@@ -5602,6 +5638,11 @@ EN = dict(l.split(" => ") for l in """
 להקפצת משרה => Boost a job
 למנוי פרו => Get Pro
 לבטל את המועמדות למשרה הזו? => Withdraw your application for this job?
+שדרוג: => Upgrade:
+כבר שילמתם בעבר, ולכן משלמים עכשיו רק את ההפרש. => You paid before, so now you only pay the difference.
+טוען את כפתורי PayPal... => Loading the PayPal buttons...
+בלחיצה על אחד מכפתורי התשלום אני מאשר/ת את => By clicking one of the payment buttons I accept the
+דווחו לנו => Report it to us
 פרטי המשרה => Job details
 שכר ויצירת קשר => Pay and contact
 מתי ולמי => When and who
