@@ -117,7 +117,8 @@
 
   // ---------- התקדמות של אזור לפי הגלילה (0 כשנכנס מלמטה, 1 כשהגיע לשליש העליון) ----------
   const prog = (el, start = 1, end = .3) => { const r = el.getBoundingClientRect(); return cl((vh * start - r.top) / (vh * (start - end))); };
-  const FLY = [[-420, 120, -14], [0, 260, 8], [420, 140, 12], [-380, -60, 10], [0, 300, -10], [380, -40, -12]];
+  // 12.0: עלייה קצרה ומדורגת במקום סיבוב ותנועה גדולה לצדדים (פחות "אפקט", יותר מוצר)
+  const FLY = [[0, 36, 0], [0, 52, 0], [0, 68, 0], [0, 36, 0], [0, 52, 0], [0, 68, 0]];
 
   function sectionsFrame() {
     if (jr) jr.style.setProperty('--q', prog(jr, .9, .25).toFixed(3));
@@ -125,7 +126,7 @@
       const q = prog(fly, 1, .15);
       fly.querySelectorAll('.fly-c').forEach((c, i) => {
         const t = sm(q, i * .06, .62 + i * .06), d = FLY[i % FLY.length];
-        c.style.transform = t >= 1 ? '' : `translate3d(${(d[0] * (1 - t)).toFixed(1)}px, ${(d[1] * (1 - t)).toFixed(1)}px, 0) rotate(${(d[2] * (1 - t)).toFixed(2)}deg) scale(${lerp(.8, 1, t).toFixed(3)})`;
+        c.style.transform = t >= 1 ? '' : `translate3d(${(d[0] * (1 - t)).toFixed(1)}px, ${(d[1] * (1 - t)).toFixed(1)}px, 0) rotate(${(d[2] * (1 - t)).toFixed(2)}deg) scale(${lerp(.97, 1, t).toFixed(3)})`;
         c.style.opacity = t.toFixed(3);
       });
     }

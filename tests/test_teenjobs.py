@@ -42,8 +42,12 @@ def test_english_has_no_leftover_hebrew_on_guides(client):
 def test_home_experience(client, make, mod):
     _, uid = make.employer(); make.job(uid, title="מלצרות בבית קפה")
     c = client(); b = c.get("/").get_data(as_text=True)
-    for part in ('class="ph-card"', 'id="p3d"', 'id="p3vv"', 'class="ph-pin"', 'data-scene="1"', 'class="ph-stats"', 'id="masc"','class="jr-track"', 'id="hcat"', 'class="bz-stage"', 'class="fin', 'src="/static/home.js?v=', 'href="/jobs"', 'action="/jobs"'):
+    for part in ('class="ph-card"', 'id="p3d"', 'id="p3vv"', 'class="ph-pin"', 'data-scene="1"', 'id="rec"', 'class="fly k-jobs"', 'id="trust"', 'class="k-wage"',
+                 'class="k-index"', 'id="how"', 'id="biz"', 'id="faq"', 'class="k-end"', 'src="/static/home.js?v=', 'href="/jobs"', 'action="/jobs"'):
         assert part in b, part
+    assert "%.2f" % mod.YOUTH_HOURLY[16] in b                                     # טבלת שכר המינימום בדף הבית נלקחת מהקוד שבודק את המשרות
+    for gone in ('class="ph-stats"', 'class="tape"', 'class="fin-p"', '👋', '🎉'):  # 12.0: בלי פסי סטטיסטיקה, סרט רץ, חלקיקים ואימוג'י
+        assert gone not in b, gone
     js = c.get("/static/home.js"); assert js.status_code == 200 and "requestAnimationFrame" in js.get_data(as_text=True)
     main = re.search(r'<main id="mn">(.*?)</main>', client().lang("en").get("/").get_data(as_text=True), re.S).group(1)
     text = re.sub(r"<(script|style)[\s\S]*?</\1>|<[^>]+>", " ", main)

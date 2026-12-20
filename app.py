@@ -1244,7 +1244,7 @@ def home():
     cats = {r["jtype"]: r["c"] for r in q("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
     ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": BRAND, "alternateName": ["Teen Jobs", "טין ג'ובס"], "url": site() + "/", "inLanguage": "he"},
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/", "logo": site() + "/static/icon-512.png"}]
-    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, guides=guide_items())
+    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, guides=guide_items(), YOUTH=YOUTH_HOURLY)
 
 @app.route("/assistant", methods=["GET", "POST"])
 def career_assistant():
@@ -4278,6 +4278,111 @@ h2.h3{font-size:1.1rem;margin:18px 0 6px;font-weight:800;letter-spacing:normal}
 :root:not([data-theme=dark]) .job:hover{transform:translateY(-2px);box-shadow:var(--sh2)}
 :root:not([data-theme=dark]) .btn{box-shadow:none}
 :root:not([data-theme=dark]) .btn:not(:disabled,[aria-disabled=true]):hover{transform:translateY(-1px);box-shadow:0 10px 24px -14px color-mix(in srgb,var(--line) 60%,transparent)}
+
+/* ===== 12.0: דף בית בסגנון עריכה ומוצר =====
+   עקרונות: היררכיה טיפוגרפית אחת, כותרות מיושרות להתחלה ולא למרכז, קווים דקים במקום קופסה סביב כל דבר,
+   טורקיז אחד לכל ההדגשות, תוכן ספציפי (מספרים אמיתיים מהקוד) במקום אייקונים כלליים. בלי תגיות "חדש", אימוג'י או חלקיקים. */
+:root{--k-hair:color-mix(in srgb,var(--ink) 11%,transparent);--k-hair2:color-mix(in srgb,var(--ink) 22%,transparent);--k-acc:var(--v)}
+[data-theme=dark]{--k-acc:var(--b)}
+.ph .ph-kick.k-kick{background:none;border:0;box-shadow:none;padding:0;font-size:.875rem;font-weight:500;letter-spacing:.01em;color:rgba(255,255,255,.78)}
+.k-sec{margin-top:clamp(72px,10vw,136px)}
+.k-head{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) auto;gap:12px 40px;align-items:end;padding-bottom:22px;margin-bottom:clamp(24px,3vw,36px);border-bottom:1px solid var(--k-hair)}
+.k-head h2,.k-aud h2,.k-side h2,.k-cities h2,.k-end h2{margin:0;font-weight:700;letter-spacing:-.03em;line-height:1.04;text-wrap:balance}
+.k-head h2,.k-side h2{font-size:clamp(1.9rem,3.6vw,3rem)}
+.k-head p{margin:0;color:var(--mut);max-width:38ch;line-height:1.55}
+.k-more{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:600;color:var(--ink);text-decoration:none;white-space:nowrap;transition:color .2s}
+.k-more:hover{color:var(--k-acc)}
+.k-sec .btn:not(.white){border-color:transparent}
+.fly.k-jobs{margin:0}
+/* מה בודקים: משרה לדוגמה עם סימונים שמתאימים לכללים */
+.k-check-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(28px,5vw,72px);align-items:start}
+.k-spec{order:2;position:sticky;top:110px;margin:0;padding:24px;background:var(--sf);border:1px solid var(--k-hair);border-radius:20px;box-shadow:0 30px 60px -40px rgba(0,0,0,.55)}
+.k-spec-top{display:flex;gap:14px;align-items:center;padding-bottom:18px;border-bottom:1px dashed var(--k-hair2)}
+.k-spec-ic{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--k-acc) 16%,transparent);color:var(--k-acc)}
+.k-spec-top b{display:block;font-size:1.1rem;font-weight:600}.k-spec-top small{color:var(--mut);font-size:.875rem}
+.k-spec-rows{margin:6px 0 0}
+.k-spec-rows>div{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--k-hair)}
+.k-spec-rows dt{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:.9375rem}
+.k-spec-rows dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.k-spec-rows dt i,.k-rules>li::before{font-style:normal;flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:.75rem;font-weight:600;border:1px solid var(--k-acc);color:var(--k-acc);font-variant-numeric:tabular-nums}
+.k-spec-rows .k-hid{color:var(--mut);font-weight:500}
+.k-stamp{display:inline-flex;align-items:center;gap:8px;margin-top:20px;padding:8px 14px;border:1.5px solid var(--k-acc);border-radius:10px;color:var(--k-acc);font-size:.875rem;font-weight:700;transform:rotate(-3deg)}
+/* ".js li" (רשימת הצעדים הישנה) תופס כל li בדף, כי js היא גם המחלקה של <html>. מאפסים ברשימות החדשות. */
+.k-rules>li,.k-steps>li,.k-index>li{border-top:0;row-gap:0;align-items:start}
+.k-index>li{display:block;padding:0}
+.k-steps li>b{width:auto;height:auto;display:block;border-radius:0;background:none;color:inherit;place-items:normal;font-weight:600}
+.k-rules{list-style:none;margin:0;padding:0;counter-reset:k}
+.k-rules>li{counter-increment:k;display:grid;grid-template-columns:42px minmax(0,1fr);column-gap:14px;padding:24px 0;border-bottom:1px solid var(--k-hair)}
+.k-rules>li:first-child{padding-top:4px}
+.k-rules>li::before{content:counter(k);grid-row:span 3}
+.k-rules h3{margin:1px 0 6px;font-size:1.1875rem;font-weight:600;letter-spacing:-.01em}
+.k-rules p{margin:0;color:var(--mut);line-height:1.6;max-width:52ch}
+.k-wage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:16px 0 0;border:1px solid var(--k-hair);border-radius:14px;overflow:hidden}
+.k-wage>div{padding:12px 14px}.k-wage>div+div{border-inline-start:1px solid var(--k-hair)}
+.k-wage dt{font-size:.8125rem;color:var(--mut)}.k-wage dd{margin:2px 0 0;font-size:1.25rem;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+/* תחומים: אינדקס במקום כרטיסים צבעוניים */
+.k-index{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(24px,4vw,56px)}
+.k-index a{display:grid;grid-template-columns:34px minmax(0,1fr) auto 20px;gap:12px;align-items:center;min-height:64px;padding:10px 0;border-bottom:1px solid var(--k-hair);color:var(--ink);text-decoration:none;transition:color .2s}
+.k-n{font-size:.8125rem;color:var(--mut);font-variant-numeric:tabular-nums}
+.k-index b{font-size:1.0625rem;font-weight:600}
+.k-index small{color:var(--mut);font-size:.8125rem;white-space:nowrap}
+.k-index .arr{opacity:.35;transition:opacity .2s,translate .2s}
+.k-index a:hover{color:var(--k-acc)}.k-index a:hover .arr{opacity:1;translate:-4px 0}[dir=ltr] .k-index a:hover .arr{translate:4px 0}
+/* שני קהלים, זה לצד זה */
+.k-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-block:1px solid var(--k-hair)}
+.k-aud{display:flex;flex-direction:column;gap:14px;padding-block:clamp(28px,4vw,48px)}
+.k-aud:first-child{padding-inline-end:clamp(24px,4vw,56px)}
+.k-aud+.k-aud{padding-inline-start:clamp(24px,4vw,56px);border-inline-start:1px solid var(--k-hair)}
+.k-lbl{font-size:.8125rem;font-weight:600;letter-spacing:.02em;color:var(--k-acc)}
+.k-aud h2{font-size:clamp(1.6rem,2.6vw,2.2rem)}
+.k-aud>p{margin:0;color:var(--mut);max-width:44ch}
+.k-steps{list-style:none;margin:8px 0 0;padding:0;counter-reset:s}
+.k-steps li{counter-increment:s;display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:10px;padding:14px 0;border-top:1px solid var(--k-hair)}
+.k-steps li::before{content:counter(s);grid-row:span 2;font-weight:700;color:var(--k-acc);font-variant-numeric:tabular-nums}
+.k-steps b{font-weight:600}.k-steps span{color:var(--mut);font-size:.9375rem}
+.k-cta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px;margin-top:auto;padding-top:12px}
+/* שאלות: כותרת נעוצה בצד, רשימה עם קווים */
+.k-faq{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr);gap:clamp(24px,5vw,72px);align-items:start}
+.k-side{position:sticky;top:110px;display:grid;gap:10px;justify-items:start}
+.k-qs details.q{margin:0;padding:0;border:0;border-bottom:1px solid var(--k-hair);border-radius:0;background:none;box-shadow:none}
+.k-qs details.q:first-child{border-top:1px solid var(--k-hair)}
+:root:not([data-theme=dark]) .k-qs details.q,[data-theme=dark] .k-qs details.q{border-color:var(--k-hair)!important;box-shadow:none!important;background:none}
+.k-qs summary{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 0;font-size:1.0625rem;font-weight:600;list-style:none;cursor:pointer}
+.k-qs summary::-webkit-details-marker{display:none}
+.k-qs summary::after{content:"+";flex:none;font-size:1.5rem;font-weight:300;line-height:1;color:var(--k-acc);transition:rotate .2s}
+.k-qs details[open] summary::after{rotate:45deg}
+.k-qs details p{margin:0;padding:0 0 20px;max-width:62ch;color:var(--mut);line-height:1.65}
+.gsec .ggrid{margin:0}
+.gart g[style*="drop-shadow"]{filter:none!important}
+/* ערים: שורת קישורים שקטה */
+.k-cities h2{font-size:1.25rem;margin-bottom:12px}
+.k-city{display:flex;flex-wrap:wrap;align-items:center}
+.k-city a{display:inline-flex;align-items:center;min-height:44px;color:var(--mut);text-decoration:none;transition:color .2s}
+.k-city a:not(:last-child)::after{content:"·";margin-inline:12px;color:var(--k-hair2)}
+.k-city a:hover{color:var(--ink)}
+/* סגירה: אותו טורקיז של כרטיס הפתיחה, כמו כריכה אחורית */
+.k-end{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:24px;margin-top:clamp(72px,10vw,136px);padding:clamp(36px,6vw,72px);border-radius:28px;color:#fff;
+background:radial-gradient(60% 80% at 85% 0%,rgba(123,185,190,.5),transparent 60%),linear-gradient(155deg,#327670 0%,#215D57 35%,#1F4544 65%,#0F2A2B 100%)}
+.k-end h2{font-size:clamp(2.2rem,5vw,4rem);color:#fff}
+.k-end p{margin:14px 0 0;max-width:40ch;color:rgba(255,255,255,.8)}
+.k-end .k-cta{margin-top:28px}
+.k-end .btn.k-on{background:#fff;color:#0A1313!important;border-color:transparent}
+.k-end .btn.k-ghost{background:transparent;color:#fff!important;border:1px solid rgba(255,255,255,.45)}
+.k-end .btn.k-ghost:hover{background:rgba(255,255,255,.1)}
+.k-masc{width:clamp(120px,16vw,200px);height:auto;margin-bottom:calc(-1 * clamp(36px,6vw,72px));filter:drop-shadow(0 20px 30px rgba(0,0,0,.35))}
+@media(max-width:860px){
+.k-head{grid-template-columns:minmax(0,1fr)}
+.k-check-grid,.k-two,.k-faq,.k-index{grid-template-columns:minmax(0,1fr)}
+.k-spec{order:0;position:static}
+.k-aud:first-child{padding-inline-end:0}
+.k-aud+.k-aud{padding-inline-start:0;border-inline-start:0;border-top:1px solid var(--k-hair)}
+.k-side{position:static}
+.k-end{grid-template-columns:minmax(0,1fr)}
+.k-masc{position:absolute;inset-inline-end:18px;bottom:0;width:104px;margin:0}
+.k-end-tx{padding-bottom:0}}
+@media(max-width:520px){.k-masc{display:none}
+.k-wage{grid-template-columns:minmax(0,1fr)}.k-wage>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.k-wage>div+div{border-inline-start:0;border-top:1px solid var(--k-hair)}.k-wage dd{margin:0;font-size:1.05rem;white-space:nowrap}.k-index a{grid-template-columns:30px minmax(0,1fr) auto}.k-index .arr{display:none}}
 """
 
 # ===================== תבניות =====================
@@ -4877,7 +4982,7 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 T["home"] = """{% extends 'base' %}{% block c %}
 {% macro scene(n, big=False) %}{% if n == 1 %}<div class="sc s1" data-scene="1">
-<div class="sc-h"><small>היי{{ ' ' ~ me.name if me and me.name else '' }} 👋</small><b>גלו משרות ליד הבית</b></div>
+<div class="sc-h"><small>היי{{ ' ' ~ me.name if me and me.name else '' }}</small><b>גלו משרות ליד הבית</b></div>
 <div class="sc-sp"><svg class="i"><use href="#i-search"/></svg> בייביסיטר, מלצרות, חנויות...</div>
 <div class="sc-ch"><span class="on">ליד הבית</span><span>למתחילים</span><span>אחה"צ</span><span>סופ"ש</span></div>
 {% set ph = hero[:3] %}{% if ph %}{% for j in ph %}<div class="sc-job c{{ loop.index }}"><span class="sc-ic"><svg class="i"><use href="#i-{{ TICON.get(j.jtype, 'briefcase') }}"/></svg></span><span class="sc-jt"><b>{{ j.title }}</b><small>{{ j.city|tr }} · מגיל {{ j.min_age }}</small></span><span class="sc-w">{{ '%g'|format(j.wage) }} ₪</span></div>{% endfor %}
@@ -4906,9 +5011,9 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <section class="ph" id="top">
 <div class="ph-pin"><div class="ph-card">
 <div class="ph-tx">
-<span class="ph-kick">{% if me %}<b>היי {{ me.name or me.email.split('@')[0] }}</b> טוב לראות אותך שוב{% else %}<b>חדש</b> הפלטפורמה לעבודה ראשונה בישראל{% endif %}</span>
-<h1>העבודה הראשונה שלך מתחילה כאן.</h1>
-<p class="ph-lead">משרות לבני נוער בגילאי 14–21, ליד הבית. כל משרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה, והשכר והשעות כתובים מראש.</p>
+<span class="ph-kick k-kick">{% if me %}היי {{ me.name or me.email.split('@')[0] }}, טוב לראות אותך שוב{% else %}לגילאי 14–21 · בכל הארץ · חינם לבני נוער{% endif %}</span>
+<h1>עבודה ראשונה, בלי הפתעות.</h1>
+<p class="ph-lead">משרות ליד הבית לגילאי 14–21. כל משרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה, כך שהשכר, השעות והגיל כתובים מראש.</p>
 <form class="ph-sb" action="/jobs" role="search"><label class="ph-q"><svg class="i"><use href="#i-search"/></svg><input name="q" list="kw" placeholder="איזו עבודה מעניינת אותך?" aria-label="איזו עבודה מעניינת אותך?" autocomplete="off"></label>
 <label class="ph-city"><svg class="i"><use href="#i-pin"/></svg>{{ sel('city', CITIES, '', '', 'באיזה אזור?') }}</label><button class="ph-go">חיפוש משרות</button></form>
 {% if lang!='en' %}<datalist id="kw">{% for t in TYPES %}<option value="{{t}}">{% endfor %}<option value="דוג ווקר"><option value="בייביסיטר"><option value="מורה פרטי"></datalist>{% endif %}
@@ -4924,79 +5029,75 @@ T["home"] = """{% extends 'base' %}{% block c %}
 </div>
 </div>
 </section>
-<div class="ph-stats">
-<div class="pst"><b dir="ltr"><span class="cnt" data-n="{{ TYPES|length - 1 }}">{{ TYPES|length - 1 }}</span>+</b><span>תחומי עבודה, מבייביסיטר ועד מלצרות</span></div>
-<div class="pst"><b>100%</b><span>מהמשרות נבדקות מול חוק עבודת הנוער לפני פרסום</span></div>
-<div class="pst"><b>0 ₪</b><span>לבני נוער: הרשמה, חיפוש והגשת מועמדות</span></div>
-<div class="pst pmasc" id="masc"><img src="/static/mascot.webp?v=2" alt="" width="560" height="489" loading="lazy"><span class="pbub" id="mbub" data-m="יש לי משרה בשבילך!|כל משרה נבדקת לפני פרסום|השכר כתוב מראש, בלי הפתעות|מגיל 14 בחופש, מגיל 15 כל השנה">יש לי משרה בשבילך!</span></div>
-</div>
-
-<nav class="tape" aria-label="סוגי עבודה"><div class="tk">{% for k in range(2) %}{% for t in TYPES %}{% if t != OTHER %}<span{% if k %} aria-hidden="true"{% endif %}><a href="{{ TYPE_URL[t] }}"{% if k %} tabindex="-1"{% endif %}>{{t|tr}}</a></span>{% endif %}{% endfor %}{% endfor %}</div></nav>
-
-<section class="xs jr" id="how"><div class="xs-h"><span class="xkick"><b>איך זה עובד</b> 4 צעדים</span><h2 class="rvw">מגילוי ועד עבודה ראשונה</h2></div>
-<div class="jr-track"><div class="jr-line"><i></i><span class="jr-dot"></span></div>
-{% for ic, h, p in [('search','מגלים','מחפשים משרות לפי עיר, גיל ותחום.'),('heart','מתאימים','שומרים משרות ומקבלים התראה כשעולה משרה מתאימה.'),('send','מגישים','שולחים מועמדות בלחיצה, עם הודעה קצרה.'),('smile','מתקבלים','המעסיק מזמין לראיון, ואתם מתחילים לעבוד.')] %}
-<div class="jr-s" data-i="{{ loop.index0 }}"><span class="jr-n"><svg class="i"><use href="#i-{{ic}}"/></svg><b>{{ loop.index }}</b></span><h3>{{h}}</h3><p>{{p}}</p></div>{% endfor %}</div></section>
-
 {% set alljobs = (hero|list) + (rest|list) %}
-<section class="xs disc" id="rec"><div class="xs-h"><span class="xkick"><b>עכשיו באתר</b> משרות פתוחות</span><h2 class="rvw">משרות שכדאי לראות</h2></div>
-{% if alljobs %}<div class="fly">{% for j in alljobs[:6] %}<div class="fly-c tilt" data-i="{{ loop.index0 }}">{% include 'card' %}</div>{% endfor %}</div><div class="xc"><a class="btn white mag" href="/jobs">לכל המשרות</a></div>
+<section class="k-sec" id="rec">
+<header class="k-head"><h2>משרות פתוחות עכשיו</h2><p>משרות אמיתיות מעסקים ומאנשים פרטיים, שעברו את הבדיקה ועלו לאתר.</p>{% if alljobs %}<a class="k-more" href="/jobs">לכל המשרות <svg class="i arr"><use href="#i-arrow"/></svg></a>{% endif %}</header>
+{% if alljobs %}<div class="fly k-jobs">{% for j in alljobs[:6] %}<div class="fly-c" data-i="{{ loop.index0 }}">{% include 'card' %}</div>{% endfor %}</div>
 {% else %}<div class="xempty">{{ art('empty', 'art nart') }}<b>המשרות הראשונות בדרך</b><p>כל משרה עוברת בדיקה לפני שהיא עולה לאתר. מעסיקים: פרסמו את המשרה הראשונה. בני נוער: הירשמו עכשיו, ותהיו מוכנים להגיש מועמדות.</p>
-<div class="jcta"><a class="btn neon" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}</section>
+<div class="jcta"><a class="btn" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}
+</section>
 
-<section class="hcat" id="cats"><div class="hcat-st"><div class="xs-h"><span class="xkick"><b>{{ TYPES|length - 1 }} תחומים</b> לכל אחד יש משהו</span><h2 class="rvw">מה מעניין אותך?</h2></div>
-<div class="hcat-tr" id="hcat">{% for t in TYPES %}{% if t != OTHER %}<a class="hc tilt c{{ loop.index % 5 }}" href="{{ TYPE_URL[t] }}"><span class="hc-ic"><svg class="i"><use href="#i-{{ TICON.get(t,'briefcase') }}"/></svg></span><b>{{t|tr}}</b><small>{% if cats.get(t) == 1 %}משרה פתוחה אחת{% elif cats.get(t) %}{{cats[t]}} משרות פתוחות{% else %}לכל המשרות בתחום{% endif %}</small><span class="hc-go"><svg class="i"><use href="#i-chev"/></svg></span></a>{% endif %}{% endfor %}</div></div></section>
+<section class="k-sec k-check" id="trust">
+<header class="k-head"><h2>מה בודקים בכל משרה, לפני שהיא עולה</h2><p>הבדיקה רצה על כל משרה שמעסיק מפרסם. משרה שלא עומדת בחוק עבודת הנוער לא עולה לאתר.</p></header>
+<div class="k-check-grid">
+<figure class="k-spec" aria-hidden="true">
+<div class="k-spec-top"><span class="k-spec-ic"><svg class="i"><use href="#i-utensils"/></svg></span><span><b>מלצרות במשמרת ערב</b><small>בית קפה שכונתי · חיפה</small></span></div>
+<dl class="k-spec-rows">
+<div><dt><i>1</i>גיל מינימלי</dt><dd>15</dd></div>
+<div><dt><i>2</i>שכר לשעה</dt><dd>32 ₪</dd></div>
+<div><dt><i>3</i>שעות</dt><dd dir="ltr">16:00–20:00</dd></div>
+<div><dt><i>4</i>טלפון וכתובת</dt><dd class="k-hid">מוסתרים</dd></div>
+</dl>
+<span class="k-stamp"><svg class="i"><use href="#i-check"/></svg> עבר בדיקה</span>
+</figure>
+<ol class="k-rules">
+<li><h3>גיל לפי סוג העבודה</h3><p>מגיל 14 בלבד. בעבודות כמו מטבח ושליחויות, רק מגיל 16.</p></li>
+<li><h3>שכר מינימום לנוער</h3><p>שכר לשעה, לחודש או לעבודה נבדק מול השעות שהוגדרו.</p>
+<dl class="k-wage"><div><dt>מתחת לגיל 16</dt><dd>{{ '%.2f'|format(YOUTH[15]) }} ₪</dd></div><div><dt>גיל 16</dt><dd>{{ '%.2f'|format(YOUTH[16]) }} ₪</dd></div><div><dt>גיל 17</dt><dd>{{ '%.2f'|format(YOUTH[17]) }} ₪</dd></div></dl></li>
+<li><h3>שעות מותרות</h3><p>משמרת קצרה, ורק בשעות שמותרות לגיל.</p>
+<dl class="k-wage"><div><dt>מתחת לגיל 16</dt><dd dir="ltr">08:00–20:00</dd></div><div><dt>עד גיל 18</dt><dd dir="ltr">06:00–22:00</dd></div><div><dt>אורך משמרת</dt><dd>עד 8 שעות</dd></div></dl></li>
+<li><h3>מעסיק אמיתי, פרטים מוגנים</h3><p>אצל עסקים, מספר העוסק נבדק מול רשם החברות. הטלפון והכתובת שלכם לא מוצגים באתר.</p></li>
+</ol>
+</div>
+</section>
 
-<section class="xs spot" id="trust"><div class="xs-h"><span class="xkick"><b>למה {{BRAND}}</b> גם להורים</span><h2 class="rvw">עובדים בראש שקט</h2><p class="lead">בנינו את הפלטפורמה סביב הבטיחות של בני נוער, ולא רק סביב המשרות.</p></div>
-<div class="fx">
-{% for ic, h, p in [('shield','נבדק לפי חוק עבודת הנוער','גיל מינימלי, שעות ושכר מינימום נבדקים בכל משרה לפני שהיא עולה לאתר.'),('briefcase','מעסיקים מאומתים','עסקים עוברים אימות מול רשם החברות, ומקבלים תג "מעסיק מאומת".'),('clock','שכר ושעות ברורים מראש','בכל משרה כתובים השכר, השעות, הימים והגיל. בלי הפתעות.'),('lock','הפרטיות שלכם מוגנת','הטלפון והכתובת לא מוצגים באתר. מעסיק רואה פרופיל רק אחרי הגשה.'),('pin','עבודה ליד הבית','חיפוש לפי עיר, גיל, שעות וימים, ומשרות שמתאימות דווקא לכם.'),('send','מגישים בלחיצה','שולחים מועמדות עם הודעה קצרה, ועוקבים אחרי הסטטוס באזור האישי.'),('book','מדריכים וזכויות','שכר מינימום לנוער, שעות וגיל עבודה, בשפה פשוטה וברורה.'),('heart','בחינם לבני נוער','הרשמה, חיפוש והגשת מועמדות, בלי לשלם שקל.')] %}
-<div class="fxc"><i class="bar"></i><span class="fxi"><svg class="i"><use href="#i-{{ic}}"/></svg></span><h3>{{h}}</h3><p>{{p}}</p></div>{% endfor %}
-</div></section>
+<section class="k-sec" id="cats">
+<header class="k-head"><h2>לפי תחום</h2><p>מבייביסיטר ושיעורים פרטיים ועד מלצרות ואירועים.</p></header>
+<ul class="k-index">{% for t in TYPES if t != OTHER %}<li><a href="{{ TYPE_URL[t] }}"><span class="k-n">{{ '%02d'|format(loop.index) }}</span><b>{{t|tr}}</b><small>{% if cats.get(t) == 1 %}משרה פתוחה אחת{% elif cats.get(t) %}{{cats[t]}} משרות פתוחות{% endif %}</small><svg class="i arr"><use href="#i-arrow"/></svg></a></li>{% endfor %}</ul>
+</section>
 
-{% if st.jobs or st.biz or st.users %}<section class="proof rv" aria-label="המספרים שלנו, בלי ניפוח"><div class="pf">{% if st.jobs %}<div><b class="cnt" data-n="{{st.jobs}}">{{st.jobs}}</b><span>{{ 'משרה פתוחה באתר' if st.jobs == 1 else 'משרות פתוחות באתר' }}</span></div>{% endif %}{% if st.biz %}<div><b class="cnt" data-n="{{st.biz}}">{{st.biz}}</b><span>{{ 'עסק הצטרף' if st.biz == 1 else 'עסקים שהצטרפו' }}</span></div>{% endif %}{% if st.users %}<div><b class="cnt" data-n="{{st.users}}">{{st.users}}</b><span>נרשמו לאתר</span></div>{% endif %}{% if st.filled %}<div><b class="cnt" data-n="{{st.filled}}">{{st.filled}}</b><span>משרות שאוישו</span></div>{% endif %}</div><p class="pf-note">נתונים אמיתיים מהאתר, שמתעדכנים לבד.</p></section>{% endif %}
+{% if st.jobs >= 25 %}<section class="proof" aria-label="המספרים שלנו, בלי ניפוח"><div class="pf">{% if st.jobs %}<div><b class="cnt" data-n="{{st.jobs}}">{{st.jobs}}</b><span>{{ 'משרה פתוחה באתר' if st.jobs == 1 else 'משרות פתוחות באתר' }}</span></div>{% endif %}{% if st.biz %}<div><b class="cnt" data-n="{{st.biz}}">{{st.biz}}</b><span>{{ 'עסק הצטרף' if st.biz == 1 else 'עסקים שהצטרפו' }}</span></div>{% endif %}{% if st.users %}<div><b class="cnt" data-n="{{st.users}}">{{st.users}}</b><span>נרשמו לאתר</span></div>{% endif %}{% if st.filled %}<div><b class="cnt" data-n="{{st.filled}}">{{st.filled}}</b><span>משרות שאוישו</span></div>{% endif %}</div><p class="pf-note">נתונים אמיתיים מהאתר, שמתעדכנים לבד.</p></section>{% endif %}
 
-<section class="xs bz" id="biz"><div class="xs-h"><span class="xkick"><b>לעסקים</b> הצד השני של האפליקציה</span><h2 class="rvw">ומהצד של המעסיק</h2><p class="lead">כל מועמדות שנשלחת מהטלפון מגיעה ישר ללוח הניהול של העסק.</p></div>
-<div class="bz-stage" aria-hidden="true">
-<div class="bz-ph"><div class="bz-phs"><div class="sc-done on"><svg class="i"><use href="#i-check"/></svg> המועמדות נשלחה!</div><small>מועמדות חדשה</small></div></div>
-<svg class="bz-arc" viewBox="0 0 200 80" preserveAspectRatio="none"><path d="M5 70 C 60 -10, 140 -10, 195 70" pathLength="1"/></svg>
-<div class="xb bz-db"><div class="bar"><i class="dt"></i><i class="dt"></i><i class="dt"></i><span class="url">TeenJobs · אזור העסק</span></div>
-<div class="bc"><div class="bh"><div><small>אזור העסק</small><b>העסק שלך</b></div><span class="bbtn">+ משרה חדשה</span></div>
-<div class="kp"><div><small>משרות באוויר</small><b>3</b></div><div class="on"><small>מועמדויות חדשות</small><b>12</b></div><div><small>ראיונות השבוע</small><b>4</b></div></div>
-<div class="tb"><div class="xhd"><span>מועמד/ת</span><span>משרה</span><span>סטטוס</span></div>
-<div class="xr new"><span><i class="av"></i><i class="skl w70"></i></span><span><i class="skl w45"></i></span><span class="xst s1">חדש</span></div>
-<div class="xr"><span><i class="av a2"></i><i class="skl w70"></i></span><span><i class="skl w45"></i></span><span class="xst s2">זומן לראיון</span></div>
-<div class="xr"><span><i class="av a3"></i><i class="skl w70"></i></span><span><i class="skl w45"></i></span><span class="xst s3">בבדיקה</span></div>
-<div class="xr"><span><i class="av a4"></i><i class="skl w70"></i></span><span><i class="skl w45"></i></span><span class="xst s4">התקבל</span></div></div></div></div></div>
-<div class="xj">
-<article class="jc t tilt"><span class="jk">לבני נוער · 14–21</span><h3>מוצאים עבודה ראשונה</h3><p>משרות ליד הבית, עם שכר ושעות שכתובים מראש ומתאימים לגיל שלכם.</p>
-<ol class="js"><li><b>1</b><span><strong>נרשמים בדקה</strong><small>שם, אימייל וסיסמה. בלי טלפון ובלי כתובת.</small></span></li>
-<li><b>2</b><span><strong>מוצאים משרה שמתאימה</strong><small>מסננים לפי עיר, גיל, שעות וימים.</small></span></li>
-<li><b>3</b><span><strong>מגישים מועמדות בלחיצה</strong><small>ועוקבים אחרי הסטטוס באזור האישי.</small></span></li></ol>
-<div class="jcta"><a class="btn mag" href="{{ '/switch/teen' if me else '/jobs' }}">מתחילים לחפש</a>{% if not me %}<a class="btn white" href="/register?role=teen">הרשמה לבני נוער</a>{% endif %}</div></article>
-<article class="jc b tilt"><span class="jk">לעסקים ולמעסיקים פרטיים</span><h3>מגייסים עובדים צעירים</h3><p>{{BRAND}} מחברת את העסק שלכם לדור הבא של העובדים, עם בדיקה לפי החוק ומועמדים שמגיעים ישר למייל.</p>
-<ol class="js"><li><b>1</b><span><strong>פרטי העסק</strong><small>שם העסק, עיר ומספר עוסק או "פרטי".</small></span></li>
-{% if pay_on %}<li><b>2</b><span><strong>תשלום חד-פעמי</strong><small>{% for t in TIERS %}{{ TIER_LABEL[t] }}: {{ 'חינם' if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if not loop.last }}{% endfor %}. ב-PayPal או בכרטיס אשראי, בלי מנוי.</small></span></li>{% endif %}
-<li><b>{{ 3 if pay_on else 2 }}</b><span><strong>פרטי המשרה</strong><small>שכר, שעות, גיל מינימלי ותיאור קצר.</small></span></li>
-<li><b>{{ 4 if pay_on else 3 }}</b><span><strong>בדיקה ופרסום</strong><small>המשרה עולה אחרי בדיקה, ומקבלים מייל על כל מועמדות.</small></span></li></ol>
-<div class="jcta"><a class="btn neon mag" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="btn white" href="/employers">איך זה עובד למעסיקים</a></div></article>
-</div></section>
+<section class="k-sec k-two" id="how">
+<article class="k-aud"><span class="k-lbl">לבני נוער · 14–21</span><h2>מוצאים עבודה ראשונה</h2><p>משרות ליד הבית, עם שכר ושעות שכתובים מראש ומתאימים לגיל שלכם.</p>
+<ol class="k-steps"><li><b>נרשמים בדקה</b><span>שם, אימייל וסיסמה. בלי טלפון ובלי כתובת.</span></li>
+<li><b>מוצאים משרה שמתאימה</b><span>מסננים לפי עיר, גיל, שעות וימים.</span></li>
+<li><b>מגישים מועמדות בלחיצה</b><span>ועוקבים אחרי הסטטוס באזור האישי.</span></li></ol>
+<div class="k-cta"><a class="btn" href="{{ '/switch/teen' if me else '/jobs' }}">מתחילים לחפש</a>{% if not me %}<a class="k-more" href="/register?role=teen">הרשמה לבני נוער</a>{% endif %}</div></article>
+<article class="k-aud" id="biz"><span class="k-lbl">לעסקים ולמעסיקים פרטיים</span><h2>מגייסים עובדים צעירים</h2><p>{{BRAND}} מחברת את העסק שלכם לדור הבא של העובדים, עם בדיקה לפי החוק ומועמדים שמגיעים ישר למייל.</p>
+<ol class="k-steps"><li><b>פרטי העסק</b><span>שם העסק, עיר ומספר עוסק או "פרטי".</span></li>
+{% if pay_on %}<li><b>תשלום חד-פעמי</b><span>{% for t in TIERS %}{{ TIER_LABEL[t] }}: {{ 'חינם' if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if not loop.last }}{% endfor %}. ב-PayPal או בכרטיס אשראי, בלי מנוי.</span></li>{% endif %}
+<li><b>פרטי המשרה</b><span>שכר, שעות, גיל מינימלי ותיאור קצר.</span></li>
+<li><b>בדיקה ופרסום</b><span>המשרה עולה אחרי בדיקה, ומקבלים מייל על כל מועמדות.</span></li></ol>
+<div class="k-cta"><a class="btn" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="k-more" href="/employers">איך זה עובד למעסיקים</a></div></article>
+</section>
 
-<section class="fin spot"><div class="fin-p" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-<span class="xkick"><b>מוכנים?</b> זה לוקח דקה</span>
-<h2 class="rvw">העבודה הראשונה שלך כבר מחכה.</h2>
-<p>הרשמה בחינם, בלי טלפון ובלי כתובת. מגישים מועמדות עוד היום.</p>
-<div class="fin-cta"><a class="btn lg fin-b mag" href="{{ '/switch/teen' if me else '/register?role=teen' }}"><span>מתחילים עכשיו</span></a><a class="btn lg white mag" href="{{ '/switch/employer' if me else '/post' }}">אני מעסיק/ה</a></div></section>
-
-<section class="rv" id="faq"><h2>שאלות שכדאי לשאול</h2><div class="faqh">
+<section class="k-sec k-faq" id="faq"><header class="k-side"><h2>שאלות שכדאי לשאול</h2><a class="k-more" href="/faq">לכל השאלות <svg class="i arr"><use href="#i-arrow"/></svg></a></header><div class="k-qs">
 <details class="q"><summary>מאיזה גיל אפשר לעבוד?</summary><p>בחופשות הרשמיות של בית הספר מותר לעבוד מגיל 14, בעבודה קלה בלבד. בשנת הלימודים מותר מגיל 15, בתנאים שהחוק קובע. מתחת לגיל 18 חלות מגבלות על שעות, עבודת לילה וסוגי עבודה, והאחריות לעמוד בהן היא על המעסיק. באתר לא ניתן לפרסם משרות שלא מתאימות לגיל. <a href="/guides/working-age">למדריך המלא</a></p></details>
 <details class="q"><summary>האם השירות בחינם?</summary><p>{{ 'לבני נוער כן: ההרשמה וההגשה למשרות בחינם. עסקים משלמים תשלום חד-פעמי על פרסום העסק.' if pay_on else 'כן, ההרשמה וההגשה למשרות חינמיות לבני נוער.' }}</p></details>
 <details class="q"><summary>איך מגישים מועמדות?</summary><p>נרשמים, ממלאים פרופיל קצר, פותחים משרה ולוחצים על "שליחת מועמדות". אפשר להוסיף הודעה קצרה למעסיק ולעקוב אחרי הסטטוס באזור האישי.</p></details>
 <details class="q"><summary>איך יודעים שהמשרה אמינה?</summary><p>מעסיקים שעברו אימות מסומנים בתג "מאומת". כל משרה נבדקת לפני פרסום, ועדיין חשוב לא למסור פרטים אישיים רגישים ולעדכן הורה לפני פגישה.</p></details>
 <details class="q"><summary>איך מפרסמים משרה?</summary><p>נרשמים ובוחרים "אני מעסיק", ממלאים את פרטי העסק ואת פרטי המשרה. המשרה עולה לאתר אחרי בדיקה.</p></details>
 <details class="q"><summary>האם צריך אישור הורים?</summary><p>לפי תנאי השימוש, בני נוער מתחת לגיל 18 משתמשים באתר בידיעת ההורים. לפני שמתחילים לעבוד, כדאי לברר עם המעסיק אילו מסמכים נדרשים לפי חוק עבודת הנוער.</p></details>
-</div><a class="btn white" href="/faq">לכל השאלות</a></section>
-<section class="rv gsec"><h2>מדריכים: מה החוק אומר</h2><div class="ggrid">{% for s, x in guides %}<a class="gcard" href="/guides/{{s}}">{{ art(s, 'art gart') }}<b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div></section>
-<h2 class="rv">עבודות לפי עיר</h2><div class="chips rv">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<a href="{{ CITY_URL[c] }}">{{ c|tr }}</a>{% endif %}{% endfor %}</div>
+</div></section>
+
+<section class="k-sec gsec"><header class="k-head"><h2>מדריכים: מה החוק אומר</h2><p>שכר, גיל ושעות עבודה לנוער, בשפה פשוטה.</p></header><div class="ggrid">{% for s, x in guides %}<a class="gcard" href="/guides/{{s}}">{{ art(s, 'art gart') }}<b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div></section>
+
+<section class="k-sec k-cities"><h2>עבודות לפי עיר</h2><div class="k-city">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<a href="{{ CITY_URL[c] }}">{{ c|tr }}</a>{% endif %}{% endfor %}</div></section>
+
+<section class="k-end"><div class="k-end-tx"><h2>מתחילים מחיפוש אחד.</h2><p>הרשמה בחינם, בלי טלפון ובלי כתובת. מגישים מועמדות עוד היום.</p>
+<div class="k-cta"><a class="btn k-on" href="{{ '/switch/teen' if me else '/register?role=teen' }}">מתחילים עכשיו</a><a class="btn k-ghost" href="{{ '/switch/employer' if me else '/post' }}">אני מעסיק/ה</a></div></div>
+<img class="k-masc" src="/static/mascot.webp?v=2" alt="" width="560" height="489" loading="lazy"></section>
 <script src="/static/home.js?v={{ JS_V }}" defer></script>
 {% endblock %}"""
 
@@ -5098,6 +5199,35 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+לגילאי 14–21 · בכל הארץ · חינם לבני נוער => Ages 14–21 · Across Israel · Free for teens
+עבודה ראשונה, בלי הפתעות. => A first job, without surprises.
+משרות ליד הבית לגילאי 14–21. כל משרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה, כך שהשכר, השעות והגיל כתובים מראש. => Jobs near home for ages 14–21. Every job is checked against the Youth Employment Law before it goes live, so the pay, hours and age are written up front.
+משרות פתוחות עכשיו => Open jobs right now
+משרות אמיתיות מעסקים ומאנשים פרטיים, שעברו את הבדיקה ועלו לאתר. => Real jobs from businesses and private employers that passed the check and went live.
+מה בודקים בכל משרה, לפני שהיא עולה => What we check in every job before it goes live
+הבדיקה רצה על כל משרה שמעסיק מפרסם. משרה שלא עומדת בחוק עבודת הנוער לא עולה לאתר. => The check runs on every job an employer posts. A job that doesn't meet the Youth Employment Law doesn't go live.
+מלצרות במשמרת ערב => Evening shift, waiting tables
+בית קפה שכונתי => Neighborhood café
+טלפון וכתובת => Phone and address
+מוסתרים => Hidden
+עבר בדיקה => Passed the check
+גיל לפי סוג העבודה => Age by type of work
+מגיל 14 בלבד. בעבודות כמו מטבח ושליחויות, רק מגיל 16. => From age 14 only. For work like kitchens and deliveries, only from 16.
+שכר לשעה, לחודש או לעבודה נבדק מול השעות שהוגדרו. => Hourly, monthly or per-job pay is checked against the hours that were set.
+מתחת לגיל 16 => Under 16
+גיל 16 => Age 16
+גיל 17 => Age 17
+שעות מותרות => Permitted hours
+משמרת קצרה, ורק בשעות שמותרות לגיל. => Short shifts, and only during the hours allowed for each age.
+עד גיל 18 => Under 18
+אורך משמרת => Shift length
+עד 8 שעות => Up to 8 hours
+מעסיק אמיתי, פרטים מוגנים => Real employers, protected details
+אצל עסקים, מספר העוסק נבדק מול רשם החברות. הטלפון והכתובת שלכם לא מוצגים באתר. => For businesses, the business number is checked against the Companies Registrar. Your phone and address are never shown on the site.
+לפי תחום => By field
+מבייביסיטר ושיעורים פרטיים ועד מלצרות ואירועים. => From babysitting and private tutoring to waiting tables and events.
+שכר, גיל ושעות עבודה לנוער, בשפה פשוטה. => Pay, age and working hours for teens, in plain language.
+מתחילים מחיפוש אחד. => It starts with one search.
 מחירים לפי סוג המעסיק => Prices by employer type
 להפוך לחינם => Make it free
 להחזיר תשלום => Bring back payment
