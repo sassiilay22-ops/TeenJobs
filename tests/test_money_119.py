@@ -104,7 +104,8 @@ def test_job_views_counted_for_employer(client, make, mod):
     client().get(f"/job/{jid}", headers={"User-Agent": "Googlebot"})                       # בוט לא נספר
     mod.stat_flush(force=True)
     page = client().login(biz, "employer").get("/employer").get_data(as_text=True)
-    assert "3 צפיות ב-30 יום" in page and "צפיות במשרות (30 יום)" in page
+    # 13.1: המספר בשורת המשרה מוצג כ-<b> בגופן מונו, ולכן בודקים את התגית
+    assert "<b>3</b> צפיות ב-30 יום" in page and "צפיות במשרות (30 יום)" in page
 
 
 def test_promoted_label_on_card(client, make, mod):

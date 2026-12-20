@@ -4498,6 +4498,140 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{border-radius:var(-
 @keyframes k-press{0%{opacity:0;transform:rotate(-9deg) scale(1.5)}70%{opacity:1;transform:rotate(-2deg) scale(.96)}100%{opacity:1;transform:rotate(-3deg) scale(1)}}}}
 @media(max-width:860px){.k-steps-lg{grid-template-columns:minmax(0,1fr)}.k-steps-lg>li,.k-steps-lg>li+li{padding:16px 0;padding-inline:0;border-inline-start:0;border-top:1px solid var(--k-hair)}}
 @media(max-width:760px){.job{padding:14px 16px 0}.job .foot{margin-inline:-16px;padding-inline:16px}.j-num{font-size:1.625rem}.job .wage{margin:12px 0 10px}.j-tags{padding:10px 0 12px}}
+/* ===== 13.1 אזור המעסיק, מחירים ושפת כפתורים =====
+   כפתור מרגיש כמו חפץ: הדגשה פנימית דקה במנוחה, יורד פיקסל בלחיצה. בלי צללים מרחפים. */
+:root .btn:not(.ghost):not(.white):not(.blue):not(.glass):not(.danger):not(.k-ghost):not(.boostb){box-shadow:inset 0 1px 0 rgba(255,255,255,.3),inset 0 -1px 0 rgba(0,0,0,.16)}
+:root .btn:active{transform:translateY(1px) scale(.985)}
+:root .btn:not(.ghost):not(.white):not(.blue):not(.glass):not(.danger):not(.k-ghost):not(.boostb):active{box-shadow:inset 0 2px 3px rgba(0,0,0,.2)}
+:root .btn.sm{box-shadow:none}
+:root .btn.glass{background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--ink);border:1px solid var(--k-hair2);-webkit-backdrop-filter:blur(10px) saturate(1.4);backdrop-filter:blur(10px) saturate(1.4);box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 14%,transparent)}
+/* קבוצת כפתורים: גלולת זכוכית אחת עם מפרידים, במקום ארבעה כפתורים נפרדים */
+.bgrp{display:inline-flex;align-items:stretch;border:1px solid var(--k-hair2);border-radius:var(--r-m);background:color-mix(in srgb,var(--ink) 4%,transparent);box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 8%,transparent);overflow:hidden}
+.bgrp>*+*{border-inline-start:1px solid var(--k-hair)}
+.bgrp form{display:flex;margin:0}
+:root .bgrp>a,:root .bgrp button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;margin:0;font:inherit;font-size:.8125rem;font-weight:500;color:var(--ink);background:none;border:0;border-radius:0;box-shadow:none;text-decoration:none;cursor:pointer;transition:background-color .16s var(--ease)}
+:root .bgrp>a:hover,:root .bgrp button:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}
+:root .bgrp>a:active,:root .bgrp button:active{background:color-mix(in srgb,var(--ink) 13%,transparent)}
+:root .bgrp .boostb{color:var(--k-acc)}.bgrp .i{width:1em;height:1em}
+/* כפתור העתקה: הקוד על נייר מנוקב, והכפתור מתמלא בטורקיז כשהקישור הועתק */
+.copyb{display:inline-flex;align-items:stretch;min-height:34px;padding:0;border:1px dashed var(--k-hair2);border-radius:var(--r-m);background:transparent;color:var(--ink);font:inherit;cursor:pointer;overflow:hidden;transition:border-color .16s var(--ease)}
+.copyb:hover{border-color:var(--k-acc)}
+.copyb-code{display:flex;align-items:center;padding:0 10px;font-family:var(--f-mono);font-size:.75rem;letter-spacing:.03em;color:var(--mut);background:color-mix(in srgb,var(--ink) 4%,transparent);transition:color .16s var(--ease)}
+.copyb:hover .copyb-code{color:var(--ink)}
+.copyb-btn{position:relative;display:grid;place-items:center;min-width:78px;padding:0 12px;font-size:.8125rem;font-weight:600;border-inline-start:1px dashed var(--k-hair2)}
+.copyb-btn::before{content:"";position:absolute;inset:3px;border-radius:5px;background:var(--k-acc);opacity:0;transform:scale(.55);transition:transform .32s var(--ease),opacity .16s var(--ease)}
+.copyb-a,.copyb-ok{position:relative;grid-area:1/1;white-space:nowrap;transition:opacity .16s var(--ease),transform .32s var(--ease)}
+.copyb-ok{opacity:0;transform:translateY(7px);color:var(--k-on)}
+.copyb.done{border-color:var(--k-acc)}
+.copyb.done .copyb-btn::before{opacity:1;transform:none}
+.copyb.done .copyb-a{opacity:0;transform:translateY(-7px)}
+.copyb.done .copyb-ok{opacity:1;transform:none}
+:root,[data-theme=dark]{--k-on:#0E2F2C}
+:root:not([data-theme=dark]){--k-on:#fff}
+/* אזור המעסיק: כותרת טורקיז אחת, מלאה, עם רשת נקודות דקה */
+:root .dh.eh{position:relative;overflow:hidden;align-items:flex-end;gap:20px 32px;padding:32px 36px;border-radius:var(--r-l);border:1px solid #2C7E76;box-shadow:none;color:#F1FBFA;background:radial-gradient(110% 150% at 100% 0%,#2F9086 0%,rgba(47,144,134,0) 60%),linear-gradient(170deg,#1D625B,#14443F)}
+:root .dh.eh::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(255,255,255,.17) 1px,transparent 1.3px);background-size:14px 14px;-webkit-mask-image:linear-gradient(to left,#000,transparent 75%);mask-image:linear-gradient(to left,#000,transparent 75%)}
+[dir=ltr] .dh.eh::before{-webkit-mask-image:linear-gradient(to right,#000,transparent 75%);mask-image:linear-gradient(to right,#000,transparent 75%)}
+.dh.eh>*{position:relative}
+.eh-id{min-width:0;flex:1 1 420px}
+.eh-kick{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:.75rem;font-weight:500;color:rgba(241,251,250,.72)}
+.eh-kick .j-no{opacity:1}
+:root .dh.eh h1{color:#fff;font-size:clamp(1.75rem,3.4vw,2.5rem);letter-spacing:-.03em;line-height:1.1;margin:0 0 12px}
+:root .eh .klass{gap:6px;margin:0 0 14px}
+:root .eh .tag{color:#E3F5F3;border-color:rgba(255,255,255,.26);background:rgba(255,255,255,.06);display:inline-flex;align-items:center;gap:5px}
+:root .eh .tag .i{width:.95em;height:.95em}
+:root .eh .tag.g{color:#0E2F2C;background:#BFEDE8;border-color:transparent}
+:root .eh .tag.o{border-style:dashed}
+:root .dh.eh p{margin:0;opacity:1;font-weight:400;color:rgba(241,251,250,.84);max-width:62ch}
+:root .dh .btn.eh-new{display:inline-flex;align-items:center;gap:10px;padding:10px 20px;padding-inline-start:10px;border:0;border-radius:var(--r-m);background:#F4FBFA;color:#0E2F2C;font-weight:600;box-shadow:0 1px 0 rgba(0,0,0,.28),inset 0 0 0 1px rgba(255,255,255,.7),inset 0 -2px 0 rgba(14,47,44,.08)}
+:root .dh .btn.eh-new:hover{background:#fff}
+:root .dh .btn.eh-new:active{box-shadow:inset 0 2px 3px rgba(14,47,44,.18)}
+.eh-plus{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#1D625B;color:#fff;font-size:1.125rem;font-weight:500;line-height:1;box-shadow:inset 0 0 0 2px rgba(255,255,255,.2),inset 0 1px 0 rgba(255,255,255,.35);transition:transform .32s var(--ease)}
+.eh-new:hover .eh-plus{transform:rotate(90deg)}
+/* מספרים: פנקס אחד עם קווים, לא חמש קופסאות */
+:root .dgrid.eled{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;margin-top:16px;background:var(--k-hair);border:1px solid var(--k-hair);border-radius:var(--r-l);overflow:hidden}
+:root .eled .st,:root .eled .st.hl{background:var(--bg);color:var(--ink);border:0;border-radius:0;box-shadow:none !important;padding:16px 18px 18px}
+:root .eled .st small,:root .eled .st.hl small{display:flex;align-items:center;gap:6px;font-size:.75rem;font-weight:500;color:var(--mut)}
+:root .eled .st b{display:block;margin-top:12px;font-family:var(--f-mono);font-size:2rem;font-weight:600;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+:root .eled .st.hl.on b{color:var(--k-acc)}
+.eled .st.hl.on small::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--k-acc)}
+/* הודעות ותשלום: קו דק במקום מסגרת צהובה */
+:root .pnote{background:transparent;border:1px solid var(--k-hair);border-radius:var(--r-l);box-shadow:none;padding:12px 16px}
+:root .pnote b{color:var(--k-acc)}
+:root .paybar{background:transparent;color:var(--ink);border:1px solid color-mix(in srgb,var(--k-acc) 45%,transparent);border-radius:var(--r-l);box-shadow:none}
+:root .paybar span{color:var(--mut)}:root .paybar span b{font-family:var(--f-mono);color:var(--ink)}
+/* "פרטי החשבון": עיגול זכוכית עם חץ שמסתובב, במקום ריבוע עיפרון */
+:root details.edit>summary h2::after{content:"";width:32px;height:32px;border-radius:50%;border:1px solid var(--k-hair2);box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 10%,transparent);background:color-mix(in srgb,var(--ink) 5%,transparent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%2389A9AA' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat;transition:transform .32s var(--ease)}
+:root details.edit[open]>summary h2::after{transform:rotate(180deg)}
+/* "מי מגייס?" ומספר סניפים: בחירה מסומנת בקו טורקיז ונקודת רדיו, לא בבלוק צבע */
+:root .kc span{position:relative;padding:18px 20px;border:1px solid var(--k-hair2);border-radius:var(--r-l);background:transparent;color:var(--ink);box-shadow:none;transition:border-color .16s var(--ease),background-color .16s var(--ease)}
+:root .kc span::after{content:"";position:absolute;top:18px;inset-inline-end:18px;width:18px;height:18px;border-radius:50%;border:1px solid var(--k-hair2);transition:border-width .16s var(--ease),border-color .16s var(--ease)}
+:root .kc:hover span{transform:none;box-shadow:none;border-color:var(--mut)}
+:root .kc input:checked+span{background:color-mix(in srgb,var(--k-acc) 8%,transparent);color:var(--ink);border-color:var(--k-acc);box-shadow:inset 0 0 0 1px var(--k-acc)}
+:root .kc input:checked+span::after{border:5px solid var(--k-acc)}
+:root .kc input:checked+span small{color:var(--mut)}:root .kc .i,:root .kc input:checked+span .i{color:var(--k-acc);width:1.4em;height:1.4em}
+:root .kc small{font-weight:400}
+:root .seg span{height:40px;border:1px solid var(--k-hair2);border-radius:var(--r-m);background:transparent;font-family:var(--f-mono);font-weight:500;box-shadow:none}
+:root .seg input:checked+span{background:var(--k-acc);color:var(--k-on);border-color:var(--k-acc)}
+/* רשימת המשרות של העסק: טבלה אחת, שורה לכל משרה */
+.jrs{margin:8px 0 24px;border:1px solid var(--k-hair);border-radius:var(--r-l)}
+.jr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px 24px;padding:16px 20px}
+.jr+.jr{border-top:1px solid var(--k-hair)}
+.jr-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.jr-t{font-size:1rem;font-weight:600;color:var(--ink);text-decoration:none;margin-inline-end:4px}
+a.jr-t:hover{text-decoration:underline;text-decoration-color:var(--k-hair2);text-underline-offset:3px}
+.jr.off .jr-t{color:var(--mut)}
+.jr-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin-top:6px;font-size:.8125rem;color:var(--mut)}
+.jr-meta b{font-family:var(--f-mono);font-weight:500;color:var(--ink);margin-inline-end:3px}
+.jr-meta .jr-new,.jr-meta .jr-new b{color:var(--k-acc)}
+.jr-meta .j-no{opacity:.7}.jr-meta .j-no::before{display:none}
+.jr-act{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+:root .jr-act .badge{min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-s);background:var(--k-acc);color:var(--k-on);font-family:var(--f-mono);font-size:.6875rem;font-weight:600}
+/* מחירים: כל תוכנית היא תלוש, עם המחיר במונו ושורת כפתור מנוקבת */
+:root .prh.pz-h{text-align:start;max-width:none;margin:36px 0 0}
+:root .pz-h h1{font-size:clamp(2rem,4.4vw,3.25rem);letter-spacing:-.035em;line-height:1.06;max-width:16ch;text-wrap:balance;margin:0 0 14px}
+.pz-h .lead{max-width:58ch;margin:0;color:var(--mut)}
+.pz-h .pnote{max-width:640px;margin-top:20px}
+.pz-t{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;margin:44px 0 16px;padding-bottom:12px;border-bottom:1px solid var(--k-hair);font-size:1.125rem}
+.pz-t span{font-size:.8125rem;font-weight:500;letter-spacing:0;color:var(--mut)}
+.pz-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.pz-row.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pz{position:relative;display:flex;flex-direction:column;padding:22px 22px 0;background:var(--sf);border:1px solid var(--k-hair);border-radius:var(--r-l);overflow:hidden}
+.pz.hot{border-color:color-mix(in srgb,var(--k-acc) 55%,transparent)}
+.pz.hot::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--k-acc)}
+.pz-hd{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pz-hd h3{display:flex;align-items:center;gap:8px;margin:0;font-size:1.0625rem;font-weight:600}
+.pz-hd h3 .i{width:1.05em;height:1.05em;color:var(--k-acc)}
+.pz-flag{flex:none;padding:2px 8px;border:1px solid color-mix(in srgb,var(--k-acc) 45%,transparent);border-radius:var(--r-s);font-size:.6875rem;font-weight:600;color:var(--k-acc);white-space:nowrap}
+.pz-who{margin:6px 0 0;min-height:2.9em;font-size:.875rem;line-height:1.45;color:var(--mut)}
+.pz-price{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin:20px 0 4px}
+.pz-price .j-num{font-size:2.75rem}
+:root .pz-price .j-num{color:var(--ink);background:none;padding:0}:root .pz.hot .pz-price .j-num{color:var(--k-acc)}
+.pz-price .pz-free{font-family:var(--f-sans);letter-spacing:-.03em}
+.pz-price small{font-size:1rem;font-weight:500;color:var(--mut)}
+.pz-price s{margin-inline-start:4px;font-family:var(--f-mono);font-size:.875rem;color:var(--mut)}
+.pz-term{margin:0;font-size:.8125rem;color:var(--mut)}
+.pz-perks{display:grid;gap:9px;list-style:none;margin:18px 0 22px;padding:16px 0 0;border-top:1px solid var(--k-hair)}
+:root .pz-perks li{display:block;position:relative;padding:0;padding-inline-start:22px;border:0;font-size:.875rem;line-height:1.45;color:var(--ink)}
+:root .pz-perks li::before{content:"✓";position:absolute;inset-inline-start:0;top:0;font-weight:600;color:var(--k-acc)}
+.pz-ft{position:relative;margin:auto -22px 0;padding:14px 22px 18px;border-top:1px dashed var(--k-hair2)}
+.pz-ft::before,.pz-ft::after{content:"";position:absolute;top:-8px;width:14px;height:14px;border-radius:50%;background:var(--bg);border:1px solid var(--k-hair)}
+.pz-ft::before{inset-inline-start:-8px}.pz-ft::after{inset-inline-end:-8px}
+.pz-ft .btn{display:flex;width:100%;justify-content:center}
+.pz-soon{display:block;padding:9px 0;text-align:center;font-size:.8125rem;color:var(--mut)}
+.pz-note{text-align:center;margin:14px 0 0}
+.pz-faq{max-width:760px;margin:56px 0 0}
+.pz-faq h2{margin:0 0 4px;font-size:1.125rem}
+.pz-faq details{border-bottom:1px solid var(--k-hair)}
+.pz-faq summary{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 0;font-weight:600;list-style:none;cursor:pointer}
+.pz-faq summary::-webkit-details-marker{display:none}
+.pz-faq summary::after{content:"+";flex:none;font-family:var(--f-mono);font-size:1.25rem;font-weight:400;line-height:1;color:var(--mut);transition:transform .32s var(--ease)}
+.pz-faq details[open] summary::after{transform:rotate(45deg)}
+.pz-faq details p{max-width:62ch;margin:0 0 16px;color:var(--mut)}
+.pz-faq+.k-end{margin-top:56px}
+@media(max-width:860px){.pz-row,.pz-row.two{grid-template-columns:minmax(0,1fr)}.pz-who{min-height:0}.jr{grid-template-columns:minmax(0,1fr)}.jr-act{justify-content:flex-start}}
+@media(max-width:640px){:root .dh.eh{padding:24px 20px}:root .dh .btn.eh-new{width:100%;justify-content:center}:root .dgrid.eled{grid-template-columns:repeat(2,minmax(0,1fr))}.eled .st:last-child:nth-child(odd){grid-column:span 2}.jr{padding:14px 16px}}
+@media(prefers-reduced-motion:reduce){.copyb-btn::before,.copyb-a,.copyb-ok,.eh-plus,.pz-faq summary::after{transition:none}}
 """
 
 # ===================== תבניות =====================
@@ -4586,20 +4720,23 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 <div><label>עיר</label>{{ sel('city', CITIES, b.city or '') }}</div>
 <div><label>כתובת (לא חובה)</label><input name="address" maxlength="80" value="{{ b.address or '' }}" placeholder="רחוב ומספר"></div>
 <div><label>טלפון של הסניף (לא חובה)</label><input name="phone" type="tel" inputmode="numeric" maxlength="13" dir="ltr" value="{{ (b.phone|phone) if b.phone else '' }}" placeholder="050-123-4567"></div></div>{% endmacro %}
-{% macro jrow(j) %}<div class="card row" style="margin-bottom:10px"><span><b>{{j.title}}</b> {{'' if j.active else '(לא פעילה)'}}{% if j.bname and size != 'enterprise' %} <span class="tag">{{j.bname}}</span>{% endif %}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %} · {{j.napps}} מועמדים{% if j.nnew %} <span class="tag g">{{j.nnew}} חדשים</span>{% endif %} · <span class="mut sm"><svg class="i"><use href="#i-eye"/></svg> {{ views.get(j.id, 0) }} צפיות ב-30 יום</span>{% if (j.boost_until or 0) > now_ts or pro_until > now_ts %} <span class="tag promo">מקודמת{% if (j.boost_until or 0) > now_ts and pro_until <= now_ts %} עד {{ j.boost_until|dmy }}{% endif %}</span>{% endif %}</span>
-<span><a class="btn sm blue" href="/employer/job/{{j.id}}/applicants">מועמדים</a> <a class="btn sm ghost" href="/employer/job/{{j.id}}">עריכה</a> <a class="btn sm ghost" href="/employer/job/{{j.id}}/copy" title="משרה חדשה עם אותם פרטים">שכפול</a>{% if (pay_on or is_admin) and j.approved == 1 and j.active and pro_until <= now_ts %} <a class="btn sm boostb" href="/employer/job/{{j.id}}/boost"><svg class="i"><use href="#i-bolt"/></svg> הקפצה</a>{% endif %} <form method="post" action="/employer/job/{{j.id}}/toggle" style="display:inline"><button class="btn sm ghost">{{'השהיה' if j.active else 'הפעלה'}}</button></form></span></div>{% endmacro %}
-<section class="dh"><div><h1>{{ emp.business if emp else 'אזור מעסיקים' }}</h1>
+{% macro jrow(j) %}{% set live = j.approved == 1 and j.active %}<div class="jr{{ '' if j.active else ' off' }}"><div class="jr-main"><div class="jr-top">{% if live %}<a class="jr-t" href="/job/{{j.id}}">{{j.title}}</a>{% else %}<b class="jr-t">{{j.title}}</b>{% endif %}{% if not j.active %} <span class="tag">לא פעילה</span>{% endif %}{% if j.bname and size != 'enterprise' %} <span class="tag">{{j.bname}}</span>{% endif %}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %}{% if (j.boost_until or 0) > now_ts or pro_until > now_ts %} <span class="tag promo">מקודמת{% if (j.boost_until or 0) > now_ts and pro_until <= now_ts %} עד {{ j.boost_until|dmy }}{% endif %}</span>{% endif %}</div>
+<div class="jr-meta"><span><b>{{j.napps}}</b> מועמדים</span>{% if j.nnew %}<span class="jr-new"><b>{{j.nnew}}</b> חדשים</span>{% endif %}<span><b>{{ views.get(j.id, 0) }}</b> צפיות ב-30 יום</span><span class="j-no" dir="ltr">№{{ '%04d'|format(j.id) }}</span></div></div>
+<div class="jr-act">{% if live %}<button type="button" class="copyb" data-copy="/job/{{j.id}}" aria-label="העתקת הקישור למשרה"><span class="copyb-code" dir="ltr">/job/{{j.id}}</span><span class="copyb-btn"><span class="copyb-a">העתקה</span><span class="copyb-ok" aria-hidden="true">✓ הועתק</span></span></button>{% endif %}
+<a class="btn sm" href="/employer/job/{{j.id}}/applicants">מועמדים{% if j.nnew %} <span class="badge">{{j.nnew}}</span>{% endif %}</a>
+<div class="bgrp" role="group" aria-label="פעולות על המשרה"><a href="/employer/job/{{j.id}}">עריכה</a><a href="/employer/job/{{j.id}}/copy" title="משרה חדשה עם אותם פרטים">שכפול</a>{% if (pay_on or is_admin) and j.approved == 1 and j.active and pro_until <= now_ts %}<a class="boostb" href="/employer/job/{{j.id}}/boost"><svg class="i"><use href="#i-bolt"/></svg> הקפצה</a>{% endif %}<form method="post" action="/employer/job/{{j.id}}/toggle"><button>{{'השהיה' if j.active else 'הפעלה'}}</button></form></div></div></div>{% endmacro %}
+<section class="dh eh"><div class="eh-id">{% if emp %}<span class="eh-kick">אזור העסק <span class="j-no" dir="ltr">№{{ '%04d'|format(emp.user_id) }}</span></span>{% endif %}<h1>{{ emp.business if emp else 'אזור מעסיקים' }}</h1>
 {% if emp %}<div class="klass"><span class="tag {{ 'v' if size == 'enterprise' else '' }}"><svg class="i"><use href="#i-{{ 'user' if priv else 'briefcase' }}"/></svg> {{ SIZE_LABEL[size] }}</span>{% if emp.branch_count %}<span class="tag">{{ 'סניף אחד' if emp.branch_count == '1' else emp.branch_count ~ ' סניפים' }}</span>{% endif %}<span class="tag {{ {'verified':'g','pending':'o','rejected':'p'}.get(vs,'') }}">{{ VLABEL[vs] }}</span><span class="tag">תוכנית: {{ PLAN_LABEL.get(emp.subscription_plan or 'free', 'חינם') }}</span></div>{% endif %}
 <p>{% if not emp %}בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה.{% elif vs == 'verified' %}{{ 'החשבון מאומת.' if priv else 'העסק מאומת.' }} משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% elif vs == 'rejected' %}האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה.{% else %}{{ 'החשבון' if priv else 'העסק' }} ממתין לאימות. המשרות יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
-{% if emp %}<a class="btn lg neon" href="{{ '/employer/job/0' if paid else '/employer/pay' }}">+ {{ 'בקשת עזרה חדשה' if priv else 'פרסום משרה חדשה' }}</a>{% endif %}</section>
+{% if emp %}<a class="btn lg eh-new" href="{{ '/employer/job/0' if paid else '/employer/pay' }}"><span class="eh-plus" aria-hidden="true">+</span>{{ 'בקשת עזרה חדשה' if priv else 'פרסום משרה חדשה' }}</a>{% endif %}</section>
 {% if just_paid %}<div class="ok-ov" data-rm><div class="ok-card"><svg class="ck" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 8 8 14-16"/></svg><h2 style="margin:12px 0 6px">התשלום התקבל, תודה!</h2><p class="mut">שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות.</p><a class="btn" href="/employer/job/0">לפרסום המשרה הראשונה</a></div></div>{% endif %}
 {% if free1 %}<div class="pnote"><b>המשרה הראשונה עלינו.</b> מפרסמים בחינם, ורואים כמה מועמדים מגיעים. <a href="/pricing"><u>המחירים</u></a></div>{% endif %}
 {% if emp and pro_until > now_ts %}<div class="pnote"><b>מנוי פרו פעיל עד {{ pro_until|dmy }}.</b> כל המשרות שלכם מקודמות בראש הרשימה.</div>{% elif emp and pay_on and not priv and js %}<div class="pnote"><b>מגייסים הרבה?</b> מנוי פרו: כל המשרות שלכם בראש הרשימה למשך חודש, ופרסום ללא הגבלה. {{ '%g'|format(PRICE_PRO) }} ₪. <a href="/employer/pro"><u>לפרטים</u></a></div>{% endif %}
 {% if emp and not paid %}<div class="paybar"><div><b>{{ 'עברתם ל' ~ TIER_LABEL[tier] ~ ': משלמים רק את ההפרש' if upgrade else ('המשרה הראשונה הייתה עלינו. להמשך: תשלום על הפרסום' if js else 'עוד צעד אחד: תשלום על הפרסום') }}</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
 {% if need_info %}<div class="pnote"><b>עדכון קטן:</b> ספרו לנו כמה סניפים יש לעסק ובאיזה תחום הוא, כדי שנתאים לכם את הכלים. <a href="#prof" data-open="prof"><u>להשלמת הפרטים</u></a></div>{% endif %}
 {% if emp and priv and paid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> במה צריך עזרה?</b>{% for k in PRIVATE_TPL %}<a class="qc" href="/employer/job/0?tpl={{k}}">{{ JOB_TPL[k].label|tr }}</a>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
-{% if emp %}<div class="dgrid"><div class="st"><svg class="i"><use href="#i-briefcase"/></svg><small>{{ 'בקשות פעילות' if priv else 'משרות באוויר' }}</small><b>{{st.live}}</b></div><div class="st"><svg class="i"><use href="#i-users"/></svg><small>מועמדים בסך הכול</small><b>{{st.apps}}</b></div>
-<div class="st hl"><small>מועמדויות חדשות</small><b>{{st.new}}</b></div><div class="st"><svg class="i"><use href="#i-eye"/></svg><small>צפיות במשרות (30 יום)</small><b>{{st.views}}</b></div><div class="st"><svg class="i"><use href="#i-check"/></svg><small>גויסו דרך האתר</small><b>{{st.hired}}</b></div>{% if size == 'enterprise' %}<div class="st"><svg class="i"><use href="#i-pin"/></svg><small>סניפים פעילים</small><b>{{st.branches}}</b></div><div class="st"><small>שיעור גיוס</small><b>{{st.rate}}%</b></div>{% endif %}{% if st.pend %}<div class="st"><svg class="i"><use href="#i-clock"/></svg><small>ממתינות לאישור</small><b>{{st.pend}}</b></div>{% endif %}</div>{% endif %}
+{% if emp %}<div class="dgrid eled"><div class="st"><small>{{ 'בקשות פעילות' if priv else 'משרות באוויר' }}</small><b>{{st.live}}</b></div><div class="st"><small>מועמדים בסך הכול</small><b>{{st.apps}}</b></div>
+<div class="st hl{{ ' on' if st.new }}"><small>מועמדויות חדשות</small><b>{{st.new}}</b></div><div class="st"><small>צפיות במשרות (30 יום)</small><b>{{st.views}}</b></div><div class="st"><small>גויסו דרך האתר</small><b>{{st.hired}}</b></div>{% if size == 'enterprise' %}<div class="st"><small>סניפים פעילים</small><b>{{st.branches}}</b></div><div class="st"><small>שיעור גיוס</small><b>{{st.rate}}%</b></div>{% endif %}{% if st.pend %}<div class="st"><small>ממתינות לאישור</small><b>{{st.pend}}</b></div>{% endif %}</div>{% endif %}
 <details class="edit" id="prof" {{ 'open' if not emp or need_info }}><summary><h2>{{ 'פרטי החשבון' if emp else 'בואו נכיר' }}</h2></summary>
 <form class="card f empf" method="post" data-k="{{ kind }}"><h3 style="margin:0">מי מגייס?</h3>
 <p class="mut sm" style="margin:-6px 0 0">הבחירה קובעת אילו שאלות נשאל ואילו כלים תקבלו. אפשר לשנות אחר כך.</p>
@@ -4611,10 +4748,14 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 <div class="bo"><label for="reg">מספר עוסק / ח"פ (לא חובה)</label><input id="reg" name="reg_no" maxlength="20" inputmode="numeric" dir="ltr" value="{{ emp.reg_no if emp and emp.reg_no and emp.reg_no != 'פרטי' }}"><small class="mut">מזרז את האימות. אנחנו בודקים אותו מול רשם החברות.</small></div></div>
 <div class="bo"><label>כמה סניפים יש לעסק?</label><div class="seg" role="radiogroup" aria-label="מספר סניפים">{% for b in BRANCH_BUCKETS %}<label><input type="radio" name="branches" value="{{b}}" {{ 'checked' if ((emp.branch_count if emp else '') or '1') == b }}><span dir="ltr">{{ b|replace('-', '–') }}</span></label>{% endfor %}</div>
 <small class="mut">1 עד 3 סניפים: עסק קטן. 4 ומעלה: רשת, עם ניהול סניפים ונתונים לכל סניף.</small></div>
-<div><label for="abt"><span class="kb">על העסק</span><span class="kp">על העבודה (לא חובה)</span></label><textarea id="abt" name="about">{{emp.about if emp}}</textarea></div>
+<div><label for="abt"><span class="kb">על העסק</span><span class="kp">על העבודה (לא חובה)</span></label><textarea id="abt" name="about">{{ (emp.about or '') if emp }}</textarea></div>
 <small class="mut kp"><svg class="i"><use href="#i-lock"/></svg> לא צריך מספר זהות. את הכתובת מוסיפים רק במשרה עצמה, ורק משתמשים מחוברים רואים אותה.</small>
 <button class="btn" style="justify-self:start">{{ 'שמירה' if emp else 'יצירת החשבון' }}</button></form></details>
-<script>(()=>{const f=document.querySelector('.empf');if(f)f.querySelectorAll('[name=account_type]').forEach(r=>r.addEventListener('change',()=>{f.dataset.k=r.value}))})()</script>
+<script>(()=>{const f=document.querySelector('.empf');if(f)f.querySelectorAll('[name=account_type]').forEach(r=>r.addEventListener('change',()=>{f.dataset.k=r.value}))
+const say=t=>{let l=document.getElementById('cpl');if(!l){l=document.createElement('span');l.id='cpl';l.className='sr-only';l.setAttribute('role','status');document.body.appendChild(l)}l.textContent=t};
+document.addEventListener('click',async e=>{const b=e.target.closest('.copyb');if(!b)return;const u=location.origin+b.dataset.copy;
+ try{await navigator.clipboard.writeText(u)}catch(_){const t=document.createElement('textarea');t.value=u;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(_){}t.remove()}
+ b.classList.add('done');say('הקישור הועתק');clearTimeout(b._t);b._t=setTimeout(()=>{b.classList.remove('done');say('')},1800)})})()</script>
 {% if emp and not priv %}<h2 id="branches">{{ 'סניפים' if bmax > 1 else 'המיקום של העסק' }} <span class="mut sm">· {{ st.branches }} מתוך {{ bmax }} פעילים</span></h2>
 <div class="brs">{% for b in branches %}<div class="card br{{ '' if b.active else ' off' }}"><div class="row"><b>{{b.name}}</b>{% if not b.active %}<span class="tag">לא פעיל</span>{% endif %}</div>
 <div class="mut sm">{{ b.city|tr }}{% if b.address %} · {{b.address}}{% endif %}{% if b.phone %} · <bdi dir="ltr">{{b.phone|phone}}</bdi>{% endif %}</div>
@@ -4628,7 +4769,7 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 {% else %}<div class="card br add mut sm">הגעתם למספר הסניפים שבחרתם. יש לכם יותר? עדכנו את מספר הסניפים בפרטי החשבון.</div>{% endif %}</div>{% endif %}
 {% if emp %}<h2 id="jobs">{{ 'הבקשות שלי' if priv else 'המשרות שלי' }}</h2>
 {% if size == 'enterprise' and branches %}<div class="qchips"><a class="qc{{ '' if bsel else ' on' }}" href="/employer#jobs">כל הסניפים</a>{% for b in branches %}<a class="qc{{ ' on' if bsel == b.id }}" href="/employer?branch={{b.id}}#jobs">{{b.name}}</a>{% endfor %}</div>{% endif %}
-{% for gname, gjobs in groups %}{% if gname %}<h3 class="grp">{{ gname }} <span class="mut sm">· {{ gjobs|length }} משרות</span></h3>{% endif %}{% for j in gjobs %}{{ jrow(j) }}{% endfor %}{% endfor %}
+{% for gname, gjobs in groups %}{% if gname %}<h3 class="grp">{{ gname }} <span class="mut sm">· {{ gjobs|length }} משרות</span></h3>{% endif %}<div class="jrs">{% for j in gjobs %}{{ jrow(j) }}{% endfor %}</div>{% endfor %}
 {% if not js %}<div class="card empty">{{ 'עוד לא ביקשתם עזרה. בוחרים למעלה במה צריך עזרה.' if priv else 'עוד לא פרסמתם משרות' }}</div>{% elif not groups %}<div class="card empty">אין משרות בסניף הזה.</div>{% endif %}{% endif %}{% endblock %}"""
 
 T["biz"] = """{% extends 'base' %}{% block c %}<div class="bizp">
@@ -4800,30 +4941,36 @@ T["admin_job"] = """{% extends 'base' %}{% block c %}<a class="mut" href="/admin
 {% if reps %}<form method="post"><input type="hidden" name="id" value="{{j.id}}"><button class="btn ghost sm" name="act" value="dismiss">הדיווחים לא מוצדקים – ניקוי</button></form>{% endif %}{% endblock %}"""
 
 T["pricing"] = """{% extends 'base' %}{% block c %}{% macro money(v) %}{% if v <= 0 %}{{ 'חינם' }}{% elif v == v|int %}{{ v|int }} ₪{% else %}{{ '%.2f'|format(v) }} ₪{% endif %}{% endmacro %}
-<section class="prh"><span class="pill">למעסיקים</span><h1>מחירים פשוטים, בלי הפתעות</h1>
+{% macro amt(v) %}{% if v <= 0 %}<b class="j-num pz-free">חינם</b>{% else %}<b class="j-num">{{ v|int if v == v|int else '%.2f'|format(v) }}</b><small>₪</small>{% endif %}{% endmacro %}
+<section class="prh pz-h"><span class="k-eyebrow">מחירים · למעסיקים</span><h1>משלמים פעם אחת, מפרסמים כמה שרוצים.</h1>
 <p class="lead">{% if FIRST_JOB_FREE %}המשרה הראשונה בחינם. {% endif %}משלמים פעם אחת על פרסום העסק, ומפרסמים משרות ללא הגבלה. בלי מנוי חובה ובלי חיובים חוזרים.</p>
 {% if free_now %}<div class="pnote"><b>כרגע הפרסום באתר בחינם לכולם.</b> המחירים למטה ייכנסו לתוקף בהמשך, ונודיע מראש.</div>{% endif %}</section>
-<h2 class="prt">פרסום העסק · תשלום חד-פעמי</h2>
-<div class="prg">{% for t, name, who, perks in [('private', 'אדם פרטי', 'בייביסיטר, דוג ווקר, שיעור פרטי או עזרה בבית', ['בקשות עזרה ללא הגבלה', 'צ׳אט עם המועמדים', 'כל משרה נבדקת לפי חוק עבודת הנוער']),
+<h2 class="pz-t">פרסום העסק <span>תשלום חד-פעמי</span></h2>
+<div class="pz-row">{% for t, name, who, perks in [('private', 'אדם פרטי', 'בייביסיטר, דוג ווקר, שיעור פרטי או עזרה בבית', ['בקשות עזרה ללא הגבלה', 'צ׳אט עם המועמדים', 'כל משרה נבדקת לפי חוק עבודת הנוער']),
  ('small', 'עסק קטן', 'מסעדה, חנות או עסק עם 1–3 סניפים', ['משרות ללא הגבלה', 'ניהול מועמדים ותשובות מוכנות', 'צפיות ומועמדים לכל משרה', 'תג "עסק מאומת"']),
  ('enterprise', 'רשת', 'רשתות ועסקים עם 4 סניפים ומעלה', ['משרות ללא הגבלה בכל הסניפים', 'ניהול סניפים ונתונים לכל סניף', 'צפיות ומועמדים לכל משרה', 'תג "עסק מאומת"'])] %}
-<div class="card prc{{ ' hot' if t == 'small' }}"><h3>{{ name }}</h3><p class="mut sm">{{ who }}</p>
-<div class="prn">{% if TP[t].launch and not TP[t].free %}<s>{{ money(TP[t].list) }}</s> {% endif %}<b>{{ money(0) if TP[t].free else money(TP[t].now) }}</b></div><small class="mut">{{ 'תשלום חד-פעמי' if not TP[t].free else 'בלי תשלום' }}{% if TP[t].launch and not TP[t].free %} · מחיר השקה{% endif %}</small>
-<ul class="perks">{% for p in perks %}<li><svg class="i"><use href="#i-check"/></svg> {{ p }}</li>{% endfor %}</ul></div>{% endfor %}</div>
-<h2 class="prt">רוצים יותר מועמדים, מהר?</h2>
-<div class="prg two"><div class="card prc"><h3><svg class="i"><use href="#i-bolt"/></svg> הקפצת משרה</h3><p class="mut sm">למשרה אחת שצריך לאייש מהר</p>
-<div class="prn"><b>{{ money(PRICE_BOOST) }}</b></div><small class="mut">{{ 'ל-%d ימים · תשלום חד-פעמי'|format(BOOST_DAYS) }}</small>
-<ul class="perks"><li><svg class="i"><use href="#i-check"/></svg> המשרה בראש רשימת המשרות</li><li><svg class="i"><use href="#i-check"/></svg> תווית "מקודמת" שמושכת את העין</li><li><svg class="i"><use href="#i-check"/></svg> רואים את הצפיות והמועמדים באזור העסק</li></ul></div>
-<div class="card prc hot"><h3><svg class="i"><use href="#i-briefcase"/></svg> מנוי פרו</h3><p class="mut sm">לרשתות ולעסקים שמגייסים הרבה</p>
-<div class="prn"><b>{{ money(PRICE_PRO) }}</b></div><small class="mut">{{ 'ל-%d יום · בלי חידוש אוטומטי'|format(PRO_DAYS) }}</small>
-<ul class="perks"><li><svg class="i"><use href="#i-check"/></svg> כל המשרות של העסק בראש הרשימה</li><li><svg class="i"><use href="#i-check"/></svg> פרסום ללא הגבלה, כולל תשלום הפרסום</li><li><svg class="i"><use href="#i-check"/></svg> תזכורת במייל לפני שהמנוי נגמר</li></ul></div></div>
-{% if not pay_on %}<p class="mut sm" style="text-align:center">הקפצה ומנוי פרו יהיו זמינים לרכישה בקרוב.</p>{% endif %}
-<div class="card prf"><h2 style="margin-top:0">שאלות קצרות</h2>
-<p><b>איך משלמים?</b> ב-PayPal או בכרטיס אשראי, דרך PayPal. פרטי הכרטיס לא נשמרים אצלנו.</p>
-<p><b>יש חיוב חוזר?</b> {{ 'לא. כל התשלומים חד-פעמיים, גם מנוי הפרו. הוא פשוט נגמר אחרי %d יום אם לא מחדשים.'|format(PRO_DAYS) }}</p>
-<p><b>מה אם העסק לא מאושר?</b> אם הצוות לא מאשר את העסק לפרסום, מחזירים את התשלום במלואו.</p>
-<p><b>"מקודמת" זה פרסומת?</b> כן, ולכן זה כתוב על המשרה. משרה מקודמת עוברת את אותה בדיקה לפי חוק עבודת הנוער כמו כל משרה אחרת.</p></div>
-<div class="jcta" style="justify-content:center;margin:26px 0"><a class="btn lg" href="/post">{{ 'לפרסום משרה בחינם' if FIRST_JOB_FREE or free_now else 'לפרסום משרה' }}</a><a class="btn lg white" href="/employers">למה TeenJobs?</a></div>{% endblock %}"""
+<article class="pz{{ ' hot' if t == 'small' }}"><header class="pz-hd"><h3>{{ name }}</h3>{% if t == 'small' %}<span class="pz-flag">מתאים לרוב העסקים</span>{% endif %}</header><p class="pz-who">{{ who }}</p>
+<div class="pz-price">{{ amt(0 if TP[t].free else TP[t].now) }}{% if TP[t].launch and not TP[t].free %}<s>{{ money(TP[t].list) }}</s>{% endif %}</div>
+<p class="pz-term">{{ 'תשלום חד-פעמי' if not TP[t].free else 'בלי תשלום' }}{% if TP[t].launch and not TP[t].free %} · מחיר השקה{% endif %}</p>
+<ul class="pz-perks">{% for p in perks %}<li>{{ p }}</li>{% endfor %}</ul>
+<div class="pz-ft"><a class="btn{{ '' if t == 'small' else ' ghost' }}" href="/post">{{ 'לפרסום משרה בחינם' if FIRST_JOB_FREE or free_now or TP[t].free else 'לפרסום משרה' }}</a></div></article>{% endfor %}</div>
+<h2 class="pz-t">רוצים יותר מועמדים, מהר?</h2>
+<div class="pz-row two"><article class="pz"><header class="pz-hd"><h3><svg class="i"><use href="#i-bolt"/></svg> הקפצת משרה</h3></header><p class="pz-who">למשרה אחת שצריך לאייש מהר</p>
+<div class="pz-price">{{ amt(PRICE_BOOST) }}</div><p class="pz-term">{{ 'ל-%d ימים · תשלום חד-פעמי'|format(BOOST_DAYS) }}</p>
+<ul class="pz-perks"><li>המשרה בראש רשימת המשרות</li><li>תווית "מקודמת" שמושכת את העין</li><li>רואים את הצפיות והמועמדים באזור העסק</li></ul>
+<div class="pz-ft">{% if pay_on %}<a class="btn ghost" href="/employer#jobs">להקפצת משרה</a>{% else %}<span class="pz-soon">בקרוב</span>{% endif %}</div></article>
+<article class="pz"><header class="pz-hd"><h3><svg class="i"><use href="#i-briefcase"/></svg> מנוי פרו</h3></header><p class="pz-who">לרשתות ולעסקים שמגייסים הרבה</p>
+<div class="pz-price">{{ amt(PRICE_PRO) }}</div><p class="pz-term">{{ 'ל-%d יום · בלי חידוש אוטומטי'|format(PRO_DAYS) }}</p>
+<ul class="pz-perks"><li>כל המשרות של העסק בראש הרשימה</li><li>פרסום ללא הגבלה, כולל תשלום הפרסום</li><li>תזכורת במייל לפני שהמנוי נגמר</li></ul>
+<div class="pz-ft">{% if pay_on %}<a class="btn ghost" href="/employer/pro">למנוי פרו</a>{% else %}<span class="pz-soon">בקרוב</span>{% endif %}</div></article></div>
+{% if not pay_on %}<p class="mut sm pz-note">הקפצה ומנוי פרו יהיו זמינים לרכישה בקרוב.</p>{% endif %}
+<section class="pz-faq"><h2>שאלות קצרות</h2>
+<details><summary>איך משלמים?</summary><p>ב-PayPal או בכרטיס אשראי, דרך PayPal. פרטי הכרטיס לא נשמרים אצלנו.</p></details>
+<details><summary>יש חיוב חוזר?</summary><p>{{ 'לא. כל התשלומים חד-פעמיים, גם מנוי הפרו. הוא פשוט נגמר אחרי %d יום אם לא מחדשים.'|format(PRO_DAYS) }}</p></details>
+<details><summary>מה אם העסק לא מאושר?</summary><p>אם הצוות לא מאשר את העסק לפרסום, מחזירים את התשלום במלואו.</p></details>
+<details><summary>"מקודמת" זה פרסומת?</summary><p>כן, ולכן זה כתוב על המשרה. משרה מקודמת עוברת את אותה בדיקה לפי חוק עבודת הנוער כמו כל משרה אחרת.</p></details></section>
+<section class="k-end"><div class="k-end-tx"><h2>המשרה הראשונה שלכם, היום.</h2><p>כותבים, הבדיקה רצה, והמשרה עולה לאוויר. מועמדים מגיעים ישר לאזור האישי.</p>
+<div class="k-cta"><a class="btn k-on" href="/post">{{ 'לפרסום משרה בחינם' if FIRST_JOB_FREE or free_now else 'לפרסום משרה' }}</a><a class="btn k-ghost" href="/employers">למה TeenJobs?</a></div></div></section>{% endblock %}"""
 
 T["pay"] = """{% extends 'base' %}{% block c %}<div class="payw">
 <div class="card pricec"><span class="sticker">{% if launch %}<svg class="i"><use href="#i-bolt"/></svg> מחיר השקה · {{ ((1 - price / list_price) * 100)|round|int }}% הנחה{% else %}<svg class="i"><use href="#i-{{ 'bolt' if purpose else 'briefcase' }}"/></svg> {{ (sticker or 'פרסום עסק')|tr }}{% endif %}</span>
@@ -5350,6 +5497,17 @@ EN = dict(l.split(" => ") for l in """
 אצל עסקים, מספר העוסק נבדק מול רשם החברות. הטלפון והכתובת שלכם לא מוצגים באתר. => For businesses, the business number is checked against the Companies Registrar. Your phone and address are never shown on the site.
 עסק מאומת => Verified business
 גיל => Age
+העתקת הקישור למשרה => Copy the job link
+פעולות על המשרה => Job actions
+הקישור הועתק => Link copied
+העתקה => Copy
+הועתק => Copied
+משלמים פעם אחת, מפרסמים כמה שרוצים. => Pay once, post as much as you like.
+מחירים · למעסיקים => Pricing · For employers
+מתאים לרוב העסקים => Fits most businesses
+פרסום העסק => Business listing
+להקפצת משרה => Boost a job
+למנוי פרו => Get Pro
 למעסיקים · עסקים ואנשים פרטיים => For employers · businesses and individuals
 עובד צעיר, בלי ללמוד את החוק בעל פה. => Hire young, without memorising the law.
 אתם כותבים את המשרה, והמערכת בודקת אותה מול חוק עבודת הנוער לפני שהיא עולה: גיל, שעות ושכר. אם משהו לא מסתדר, תקבלו הסבר מה לתקן. => You write the job; the system checks it against the Youth Employment Law before it goes live: age, hours and pay. If something is off, you get an explanation of what to fix.
