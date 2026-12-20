@@ -4678,6 +4678,49 @@ a.jr-t:hover{text-decoration:underline;text-decoration-color:var(--k-hair2);text
 .ap-dl .ap-msg{grid-column:1/-1}
 .ap-dl dt{margin-bottom:3px;font-size:.75rem;font-weight:600;color:var(--mut)}
 .ap-dl dd{margin:0;font-size:.9rem;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+/* ===== 13.3 התחברות, הרשמה ואזור אישי לנוער ===== */
+:root .role span{position:relative;padding:16px 18px;padding-inline-end:44px;border:1px solid var(--k-hair2);border-radius:var(--r-l);background:transparent;color:var(--ink);box-shadow:none;transition:border-color .16s var(--ease),background-color .16s var(--ease)}
+:root .role span::after{content:"";position:absolute;top:16px;inset-inline-end:16px;width:18px;height:18px;border-radius:50%;border:1px solid var(--k-hair2);transition:border-width .16s var(--ease),border-color .16s var(--ease)}
+:root .role:hover span{border-color:var(--mut)}
+:root .role input:checked+span{background:color-mix(in srgb,var(--k-acc) 8%,transparent);color:var(--ink);border-color:var(--k-acc);box-shadow:inset 0 0 0 1px var(--k-acc)}
+:root .role input:checked+span::after{border:5px solid var(--k-acc)}
+:root .role b{font-weight:600}:root .role small,:root .role input:checked+span small{font-weight:400;color:var(--mut)}
+:root .role span .i,:root .role input:checked+span .i{color:var(--k-acc)}
+:root .authw>.card{border:1px solid var(--k-hair);border-radius:var(--r-l);box-shadow:none}
+:root .authside,:root [data-theme=dark] .authside{border:1px solid #2C7E76;border-radius:var(--r-l);box-shadow:none;color:#F1FBFA;background:radial-gradient(110% 120% at 100% 0%,#2F9086,transparent 60%),linear-gradient(170deg,#1D625B,#14443F)}
+:root .authside::before{display:none}
+:root .authside b{color:#fff;font-weight:700}
+:root .authside li{background:transparent;border:0;border-top:1px solid rgba(255,255,255,.16);border-radius:0;padding:12px 0 0;color:rgba(241,251,250,.88);font-weight:500}
+:root .authside li:hover{background:transparent;transform:none}
+:root .authside .i{color:#BFEDE8}
+:root .authside .as-m{filter:drop-shadow(0 14px 18px rgba(4,24,22,.45))}
+:root .big .card,:root .big .card:nth-child(n){position:relative;display:flex;flex-direction:column;align-items:flex-start;text-align:start;padding:28px;background:var(--sf);color:var(--ink);border:1px solid var(--k-hair);border-radius:var(--r-l);box-shadow:none;transition:border-color .16s var(--ease),transform .16s var(--ease)}
+:root .big .card:hover{border-color:var(--k-acc);transform:translateY(-2px);box-shadow:none}
+:root .big .card::after{content:"←";position:absolute;top:28px;inset-inline-end:28px;font-family:var(--f-mono);font-size:1.25rem;line-height:1;color:var(--mut);transition:transform .16s var(--ease),color .16s var(--ease)}
+[dir=ltr] .big .card::after{content:"→"}
+:root .big .card:hover::after{color:var(--k-acc);transform:translateX(-4px)}
+[dir=ltr] .big .card:hover::after{transform:translateX(4px)}
+:root .big .ic{display:grid;place-items:center;width:48px;height:48px;margin-bottom:18px;border-radius:50%;background:color-mix(in srgb,var(--k-acc) 14%,transparent);color:var(--k-acc);font-size:1rem}
+:root .big .card h2{margin:0;font-size:1.25rem;font-weight:600}
+:root .big .card p{margin:8px 0 0;font-weight:400;color:var(--mut)}
+:root .dh.eh.me-h{display:flex;flex-wrap:wrap;justify-content:space-between}
+:root .dh.eh .pr{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.2);border-radius:var(--r-l);box-shadow:none;color:#fff}
+:root .dh.eh .pr small{color:rgba(241,251,250,.72)}
+:root .dh.eh .rg{width:64px;height:64px;border:0;background:conic-gradient(#fff calc(var(--p)*1%),rgba(255,255,255,.18) 0)}
+:root .dh.eh .rg::before{inset:5px;border:0;background:#1B5A53}
+:root .dh.eh .rg span{font-family:var(--f-mono);font-size:.875rem;font-weight:500;color:#fff}
+:root .dh.eh .todo a{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:var(--r-s);font-weight:500}
+:root .dh.eh .todo a:hover{background:rgba(255,255,255,.12)}
+:root .tr{border:1px solid var(--k-hair);border-radius:var(--r-l);box-shadow:none}
+:root .steps5 i{height:6px;border:0;border-radius:3px;background:var(--k-hair2)}
+:root .steps5 i.on,:root .steps5 i:nth-child(4).on{background:var(--k-acc)}
+:root .steps5 i.no{background:color-mix(in srgb,#E5484D 55%,transparent)}
+:root .steps5x{font-weight:500}
+:root .earnc,[data-theme=dark] .earnc{background:var(--sf);color:var(--ink);border:1px solid var(--k-hair);border-radius:var(--r-l);box-shadow:none}
+:root .earnc small,[data-theme] .earnc small{color:var(--mut);opacity:1}
+:root .earnc .big{font-family:var(--f-mono);font-weight:600;letter-spacing:-.04em;color:var(--k-acc)}
+:root .eled .st b .cur{display:inline;margin-inline-start:4px;font-family:var(--f-sans);font-size:1rem;font-weight:500;color:var(--mut)}
+:root .eb i{height:6px;border:0;border-radius:3px;background:var(--k-acc)}
 @media(max-width:640px){.jf-sec{padding:18px 16px 20px}.jf-ft{padding:16px}.jf-ft .btn{width:100%;justify-content:center}.ap{padding:16px}.ap-dl{grid-template-columns:minmax(0,1fr)}.ap-act{width:100%}}
 """
 
@@ -4732,11 +4775,11 @@ T["choose"] = """{% extends 'base' %}{% block c %}<h1 style="text-align:center">
 <a class="card" href="/switch/employer"><div class="ic"><svg class="i"><use href="#i-briefcase"/></svg></div><h2>אני מפרסם/ת עבודה (עסק או פרטי)</h2><p>פרסום משרות, קבלת מועמדויות וניהול עובדים.</p></a>{% if is_admin %}<a class="card" href="/admin"><div class="ic"><svg class="i"><use href="#i-shield"/></svg></div><h2>לוח הניהול</h2></a>{% endif %}</div>{% endblock %}"""
 
 T["me"] = """{% extends 'base' %}{% block c %}
-<section class="dh"><div><h1>היי {{ u.name or 'שם' }}, ברוכים הבאים</h1><p>{% if counts[STATUSES[3]] %}יש לך {{counts[STATUSES[3]]}} עבודות פעילות. כל הכבוד!{% elif aps %}המועמדויות שלך בדרך. בינתיים, הנה עוד משרות שיכולות להתאים לך.{% else %}הצעד הראשון: להשלים פרופיל ולהגיש מועמדות למשרה הראשונה.{% endif %}</p>
+<section class="dh eh me-h"><div class="eh-id"><span class="eh-kick">האזור האישי</span><h1>היי {{ u.name or 'שם' }}, ברוכים הבאים</h1><p>{% if counts[STATUSES[3]] %}יש לך {{counts[STATUSES[3]]}} עבודות פעילות. כל הכבוד!{% elif aps %}המועמדויות שלך בדרך. בינתיים, הנה עוד משרות שיכולות להתאים לך.{% else %}הצעד הראשון: להשלים פרופיל ולהגיש מועמדות למשרה הראשונה.{% endif %}</p>
 {% if missing %}<div class="todo">{% for m in missing %}<a href="#edit" data-open="edit">+ {{m|tr}}</a>{% endfor %}</div>{% endif %}</div>
 <div class="pr"><div class="rg" style="--p:{{pct}}"><span>{{pct}}%</span></div><div><b>הפרופיל שלך</b><small>{{ 'מוכן להגשות' if pct==100 else 'השלמה מגדילה את הסיכוי להתקבל' }}</small></div></div></section>
-<div class="dgrid"><div class="st"><svg class="i"><use href="#i-send"/></svg><small>מועמדויות</small><b>{{aps|length}}</b></div><div class="st"><svg class="i"><use href="#i-users"/></svg><small>זימונים לראיון</small><b>{{counts[STATUSES[2]]}}</b></div>
-<div class="st"><svg class="i"><use href="#i-heart"/></svg><small>משרות שמורות</small><b>{{favs|length}}</b></div><div class="st hl"><small>הכנסה חודשית משוערת</small><b>₪ {{ '{:,}'.format(total) }}</b></div></div>
+<div class="dgrid eled"><div class="st"><small>מועמדויות</small><b>{{aps|length}}</b></div><div class="st"><small>זימונים לראיון</small><b>{{counts[STATUSES[2]]}}</b></div>
+<div class="st"><small>משרות שמורות</small><b>{{favs|length}}</b></div><div class="st hl{{ ' on' if total }}"><small>הכנסה חודשית משוערת</small><b>{{ '{:,}'.format(total) }}<small class="cur">₪</small></b></div></div>
 <div class="cols"><div><h2 id="apps">סטטוס המועמדויות</h2><div class="track">{% for a in aps %}{% set k = STATUSES.index(a.status) if a.status in STATUSES else 0 %}
 <div class="tr"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">· {{a.business}}</span></span><span><a class="btn ghost sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט עם המעסיק{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a> <span class="tag {{ 'g' if k==3 else 'p' if k==4 else '' }}">{{ ('נשלחה' if a.status == STATUSES[0] else a.status)|tr }}</span>{% if a.status not in (STATUSES[4], WITHDRAWN) %} <form class="wd" method="post" action="/apps/{{a.id}}/withdraw" data-qconfirm data-q="לבטל את המועמדות למשרה הזו?"><button class="btn ghost sm">ביטול</button></form>{% endif %}</span></div>
 <div class="steps5">{% for i in range(4) %}<i class="{{ 'no' if k==4 and i>0 else 'on' if i<=k else '' }}"></i>{% endfor %}</div><div class="steps5x"><span>נשלחה</span><span>נצפתה</span><span>ראיון</span><span>התקבלת</span></div></div>
@@ -5558,6 +5601,7 @@ EN = dict(l.split(" => ") for l in """
 פרסום העסק => Business listing
 להקפצת משרה => Boost a job
 למנוי פרו => Get Pro
+לבטל את המועמדות למשרה הזו? => Withdraw your application for this job?
 פרטי המשרה => Job details
 שכר ויצירת קשר => Pay and contact
 מתי ולמי => When and who
