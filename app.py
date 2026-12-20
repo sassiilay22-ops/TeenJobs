@@ -4632,6 +4632,53 @@ a.jr-t:hover{text-decoration:underline;text-decoration-color:var(--k-hair2);text
 @media(max-width:860px){.pz-row,.pz-row.two{grid-template-columns:minmax(0,1fr)}.pz-who{min-height:0}.jr{grid-template-columns:minmax(0,1fr)}.jr-act{justify-content:flex-start}}
 @media(max-width:640px){:root .dh.eh{padding:24px 20px}:root .dh .btn.eh-new{width:100%;justify-content:center}:root .dgrid.eled{grid-template-columns:repeat(2,minmax(0,1fr))}.eled .st:last-child:nth-child(odd){grid-column:span 2}.jr{padding:14px 16px}}
 @media(prefers-reduced-motion:reduce){.copyb-btn::before,.copyb-a,.copyb-ok,.eh-plus,.pz-faq summary::after{transition:none}}
+/* ===== 13.2 טופס המשרה ודף המועמדים: אותה שפה של אזור המעסיק ===== */
+.jf-h{margin:32px 0 20px}
+.jf-h h1{margin:6px 0 0;font-size:clamp(1.75rem,3.6vw,2.5rem);letter-spacing:-.03em;line-height:1.1;overflow-wrap:anywhere}
+.jf-back{display:table;margin-bottom:14px;font-size:.875rem;color:var(--mut);text-decoration:none}.jf-back:hover{color:var(--ink)}
+.jf-sub{margin:8px 0 0;color:var(--mut)}.jf-sub b{font-family:var(--f-mono);font-weight:500;color:var(--ink)}
+:root .tpl{background:transparent;border:1px solid var(--k-hair);border-radius:var(--r-l)}:root .tpl .i{color:var(--k-acc)}
+.jf-law{display:flex;align-items:flex-start;gap:12px;margin:0 0 16px;padding:14px 16px;border:1px solid var(--k-hair);border-inline-start:3px solid var(--k-acc);border-radius:var(--r-m);font-size:.875rem;line-height:1.55;color:var(--mut)}
+.jf-law .i{flex:none;width:18px;height:18px;margin-top:2px;color:var(--k-acc)}.jf-law p{margin:0;max-width:82ch}
+:root form.jf{display:block;padding:0;overflow:hidden}
+.jf-sec{display:grid;gap:14px;min-width:0;margin:0;padding:22px 24px 24px;border:0}
+.jf-sec+.jf-sec{border-top:1px solid var(--k-hair)}
+.jf-sec legend{float:inline-start;width:100%;display:flex;align-items:baseline;gap:10px;margin:0;padding:0;font-size:1rem;font-weight:600;color:var(--ink)}
+.jf-sec legend+*{clear:both}
+.jf-n{font-family:var(--f-mono);font-size:.75rem;font-weight:500;color:var(--k-acc)}
+.jf-sec textarea{min-height:110px}
+.jf-sec .grid>div:has(>.days),.jf-opts{grid-column:1/-1}
+.jf-opts{display:flex;flex-wrap:wrap;gap:10px}
+:root .jf-opts label{display:flex;align-items:center;gap:10px;margin:0;padding:10px 14px;border:1px solid var(--k-hair2);border-radius:var(--r-m);font-weight:500;cursor:pointer;transition:border-color .16s var(--ease),background-color .16s var(--ease)}
+:root .jf-opts label:has(:checked){border-color:var(--k-acc);background:color-mix(in srgb,var(--k-acc) 8%,transparent)}
+:root .jf-opts input{margin:0;accent-color:var(--k-acc)}
+:root .days .chk span{min-width:44px;height:40px;border:1px solid var(--k-hair2);border-radius:var(--r-m);background:transparent;font-weight:600;box-shadow:none}
+:root .days .chk:hover span{border-color:var(--mut)}
+:root .days .chk input:checked+span{background:var(--k-acc);border-color:var(--k-acc);color:var(--k-on);box-shadow:none}
+:root .telw{border:1px solid var(--k-hair2);border-radius:var(--r-m);background:transparent;box-shadow:none}
+:root .telw:focus-within{border-color:var(--k-acc);box-shadow:var(--focus)}
+:root .telw .cc{background:transparent;border-inline-end:1px solid var(--k-hair2);font-family:var(--f-mono);font-weight:500;color:var(--mut)}
+:root .telw input{background:transparent}
+.jf-ft{position:relative;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:18px 24px;border-top:1px dashed var(--k-hair2);background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
+.jf-ft::before,.jf-ft::after{content:"";position:absolute;top:-8px;width:14px;height:14px;border-radius:50%;background:var(--bg);border:1px solid var(--k-hair)}
+.jf-ft::before{inset-inline-start:-8px}.jf-ft::after{inset-inline-end:-8px}
+.jf-ft #ah{font-size:.8125rem}
+.aps{display:grid;gap:12px}
+.ap{padding:18px 20px;background:var(--sf);border:1px solid var(--k-hair);border-radius:var(--r-l)}
+.ap-hd{display:flex;align-items:center;flex-wrap:wrap;gap:12px 14px}
+.ap-av{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:color-mix(in srgb,var(--k-acc) 14%,transparent);color:var(--k-acc);font-weight:600}
+.ap-id{flex:1;display:grid;gap:2px;min-width:140px}
+.ap-n{font-size:1rem;font-weight:600;overflow-wrap:anywhere}
+.ap-meta{font-size:.8125rem;color:var(--mut)}.ap-meta b{font-family:var(--f-mono);font-weight:500;color:var(--ink)}
+.ap-act{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.ap-act .badge{margin-inline-start:4px}
+.ap-st{display:flex;align-items:center;gap:6px;margin:0}
+:root .ap-st select{width:auto;min-height:36px;padding:6px 12px;font-size:.8125rem}
+.ap-dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;margin:16px 0 0;padding-top:14px;border-top:1px solid var(--k-hair)}
+.ap-dl .ap-msg{grid-column:1/-1}
+.ap-dl dt{margin-bottom:3px;font-size:.75rem;font-weight:600;color:var(--mut)}
+.ap-dl dd{margin:0;font-size:.9rem;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+@media(max-width:640px){.jf-sec{padding:18px 16px 20px}.jf-ft{padding:16px}.jf-ft .btn{width:100%;justify-content:center}.ap{padding:16px}.ap-dl{grid-template-columns:minmax(0,1fr)}.ap-act{width:100%}}
 """
 
 # ===================== תבניות =====================
@@ -4720,19 +4767,19 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 <div><label>עיר</label>{{ sel('city', CITIES, b.city or '') }}</div>
 <div><label>כתובת (לא חובה)</label><input name="address" maxlength="80" value="{{ b.address or '' }}" placeholder="רחוב ומספר"></div>
 <div><label>טלפון של הסניף (לא חובה)</label><input name="phone" type="tel" inputmode="numeric" maxlength="13" dir="ltr" value="{{ (b.phone|phone) if b.phone else '' }}" placeholder="050-123-4567"></div></div>{% endmacro %}
-{% macro jrow(j) %}{% set live = j.approved == 1 and j.active %}<div class="jr{{ '' if j.active else ' off' }}"><div class="jr-main"><div class="jr-top">{% if live %}<a class="jr-t" href="/job/{{j.id}}">{{j.title}}</a>{% else %}<b class="jr-t">{{j.title}}</b>{% endif %}{% if not j.active %} <span class="tag">לא פעילה</span>{% endif %}{% if j.bname and size != 'enterprise' %} <span class="tag">{{j.bname}}</span>{% endif %}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %}{% if (j.boost_until or 0) > now_ts or pro_until > now_ts %} <span class="tag promo">מקודמת{% if (j.boost_until or 0) > now_ts and pro_until <= now_ts %} עד {{ j.boost_until|dmy }}{% endif %}</span>{% endif %}</div>
+{% macro jrow(j) %}{% set live = j.approved == 1 and j.active %}<div class="jr{{ '' if j.active else ' off' }}"><div class="jr-main"><div class="jr-top">{% if live %}<a class="jr-t" href="/job/{{j.id}}">{{j.title}}</a>{% else %}<b class="jr-t">{{j.title}}</b>{% endif %}{% if not j.active %} <span class="tag">לא פעילה</span>{% endif %}{% if j.bname and size != 'enterprise' %} <span class="tag">{{j.bname}}</span>{% endif %}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %}{% if (j.boost_until or 0) > now_ts or pro_until > now_ts %} <span class="tag promo">{% if (j.boost_until or 0) > now_ts and pro_until <= now_ts %}מקודמת עד {{ j.boost_until|dmy }}{% else %}מקודמת{% endif %}</span>{% endif %}</div>
 <div class="jr-meta"><span><b>{{j.napps}}</b> מועמדים</span>{% if j.nnew %}<span class="jr-new"><b>{{j.nnew}}</b> חדשים</span>{% endif %}<span><b>{{ views.get(j.id, 0) }}</b> צפיות ב-30 יום</span><span class="j-no" dir="ltr">№{{ '%04d'|format(j.id) }}</span></div></div>
 <div class="jr-act">{% if live %}<button type="button" class="copyb" data-copy="/job/{{j.id}}" aria-label="העתקת הקישור למשרה"><span class="copyb-code" dir="ltr">/job/{{j.id}}</span><span class="copyb-btn"><span class="copyb-a">העתקה</span><span class="copyb-ok" aria-hidden="true">✓ הועתק</span></span></button>{% endif %}
 <a class="btn sm" href="/employer/job/{{j.id}}/applicants">מועמדים{% if j.nnew %} <span class="badge">{{j.nnew}}</span>{% endif %}</a>
 <div class="bgrp" role="group" aria-label="פעולות על המשרה"><a href="/employer/job/{{j.id}}">עריכה</a><a href="/employer/job/{{j.id}}/copy" title="משרה חדשה עם אותם פרטים">שכפול</a>{% if (pay_on or is_admin) and j.approved == 1 and j.active and pro_until <= now_ts %}<a class="boostb" href="/employer/job/{{j.id}}/boost"><svg class="i"><use href="#i-bolt"/></svg> הקפצה</a>{% endif %}<form method="post" action="/employer/job/{{j.id}}/toggle"><button>{{'השהיה' if j.active else 'הפעלה'}}</button></form></div></div></div>{% endmacro %}
 <section class="dh eh"><div class="eh-id">{% if emp %}<span class="eh-kick">אזור העסק <span class="j-no" dir="ltr">№{{ '%04d'|format(emp.user_id) }}</span></span>{% endif %}<h1>{{ emp.business if emp else 'אזור מעסיקים' }}</h1>
-{% if emp %}<div class="klass"><span class="tag {{ 'v' if size == 'enterprise' else '' }}"><svg class="i"><use href="#i-{{ 'user' if priv else 'briefcase' }}"/></svg> {{ SIZE_LABEL[size] }}</span>{% if emp.branch_count %}<span class="tag">{{ 'סניף אחד' if emp.branch_count == '1' else emp.branch_count ~ ' סניפים' }}</span>{% endif %}<span class="tag {{ {'verified':'g','pending':'o','rejected':'p'}.get(vs,'') }}">{{ VLABEL[vs] }}</span><span class="tag">תוכנית: {{ PLAN_LABEL.get(emp.subscription_plan or 'free', 'חינם') }}</span></div>{% endif %}
-<p>{% if not emp %}בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה.{% elif vs == 'verified' %}{{ 'החשבון מאומת.' if priv else 'העסק מאומת.' }} משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% elif vs == 'rejected' %}האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה.{% else %}{{ 'החשבון' if priv else 'העסק' }} ממתין לאימות. המשרות יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
+{% if emp %}<div class="klass"><span class="tag {{ 'v' if size == 'enterprise' else '' }}"><svg class="i"><use href="#i-{{ 'user' if priv else 'briefcase' }}"/></svg> {{ SIZE_LABEL[size]|tr }}</span>{% if emp.branch_count %}<span class="tag">{{ 'סניף אחד' if emp.branch_count == '1' else emp.branch_count ~ ' סניפים' }}</span>{% endif %}<span class="tag {{ {'verified':'g','pending':'o','rejected':'p'}.get(vs,'') }}">{{ VLABEL[vs]|tr }}</span><span class="tag">תוכנית: {{ PLAN_LABEL.get(emp.subscription_plan or 'free', 'חינם')|tr }}</span></div>{% endif %}
+<p>{% if not emp %}בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה.{% elif vs == 'verified' %}{% if priv %}החשבון מאומת.{% else %}העסק מאומת.{% endif %} משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% elif vs == 'rejected' %}האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה.{% else %}{% if priv %}החשבון ממתין לאימות.{% else %}העסק ממתין לאימות.{% endif %} המשרות יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
 {% if emp %}<a class="btn lg eh-new" href="{{ '/employer/job/0' if paid else '/employer/pay' }}"><span class="eh-plus" aria-hidden="true">+</span>{{ 'בקשת עזרה חדשה' if priv else 'פרסום משרה חדשה' }}</a>{% endif %}</section>
 {% if just_paid %}<div class="ok-ov" data-rm><div class="ok-card"><svg class="ck" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 8 8 14-16"/></svg><h2 style="margin:12px 0 6px">התשלום התקבל, תודה!</h2><p class="mut">שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות.</p><a class="btn" href="/employer/job/0">לפרסום המשרה הראשונה</a></div></div>{% endif %}
 {% if free1 %}<div class="pnote"><b>המשרה הראשונה עלינו.</b> מפרסמים בחינם, ורואים כמה מועמדים מגיעים. <a href="/pricing"><u>המחירים</u></a></div>{% endif %}
 {% if emp and pro_until > now_ts %}<div class="pnote"><b>מנוי פרו פעיל עד {{ pro_until|dmy }}.</b> כל המשרות שלכם מקודמות בראש הרשימה.</div>{% elif emp and pay_on and not priv and js %}<div class="pnote"><b>מגייסים הרבה?</b> מנוי פרו: כל המשרות שלכם בראש הרשימה למשך חודש, ופרסום ללא הגבלה. {{ '%g'|format(PRICE_PRO) }} ₪. <a href="/employer/pro"><u>לפרטים</u></a></div>{% endif %}
-{% if emp and not paid %}<div class="paybar"><div><b>{{ 'עברתם ל' ~ TIER_LABEL[tier] ~ ': משלמים רק את ההפרש' if upgrade else ('המשרה הראשונה הייתה עלינו. להמשך: תשלום על הפרסום' if js else 'עוד צעד אחד: תשלום על הפרסום') }}</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
+{% if emp and not paid %}<div class="paybar"><div><b>{% if upgrade %}עברתם ל{{ TIER_LABEL[tier]|tr }}: משלמים רק את ההפרש{% elif js %}המשרה הראשונה הייתה עלינו. להמשך: תשלום על הפרסום{% else %}עוד צעד אחד: תשלום על הפרסום{% endif %}</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
 {% if need_info %}<div class="pnote"><b>עדכון קטן:</b> ספרו לנו כמה סניפים יש לעסק ובאיזה תחום הוא, כדי שנתאים לכם את הכלים. <a href="#prof" data-open="prof"><u>להשלמת הפרטים</u></a></div>{% endif %}
 {% if emp and priv and paid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> במה צריך עזרה?</b>{% for k in PRIVATE_TPL %}<a class="qc" href="/employer/job/0?tpl={{k}}">{{ JOB_TPL[k].label|tr }}</a>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 {% if emp %}<div class="dgrid eled"><div class="st"><small>{{ 'בקשות פעילות' if priv else 'משרות באוויר' }}</small><b>{{st.live}}</b></div><div class="st"><small>מועמדים בסך הכול</small><b>{{st.apps}}</b></div>
@@ -4764,7 +4811,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('.copyb');i
 <form method="post" action="/employer/branch/{{b.id}}"><button class="btn sm ghost" name="act" value="toggle">{{ 'השבתה' if b.active else 'הפעלה' }}</button></form>
 {% if not b.njobs %}<form method="post" action="/employer/branch/{{b.id}}"><button class="btn sm danger" name="act" value="delete" data-confirm="למחוק את הסניף?">מחיקה</button></form>{% endif %}</div>
 <details><summary class="mut sm"><u>עריכת פרטי הסניף</u></summary><form class="f" method="post" action="/employer/branch/{{b.id}}">{{ brf(b) }}<button class="btn sm" name="act" value="save" style="justify-self:start">שמירה</button></form></details></div>{% endfor %}
-{% if st.branches < bmax %}<details class="card br add" {{ 'open' if not branches }}><summary><b>+ הוספת {{ 'סניף' if bmax > 1 else 'מיקום' }}</b></summary><form class="f" method="post" action="/employer/branches" style="margin-top:12px">{{ brf({}) }}
+{% if st.branches < bmax %}<details class="card br add" {{ 'open' if not branches }}><summary><b>+ {{ 'הוספת סניף' if bmax > 1 else 'הוספת מיקום' }}</b></summary><form class="f" method="post" action="/employer/branches" style="margin-top:12px">{{ brf({}) }}
 <small class="mut">הכתובת והטלפון של הסניף נשמרים אצלך ולא מוצגים לבני הנוער. בכל משרה בוחרים מה להציג.</small><button class="btn sm" style="justify-self:start">הוספה</button></form></details>
 {% else %}<div class="card br add mut sm">הגעתם למספר הסניפים שבחרתם. יש לכם יותר? עדכנו את מספר הסניפים בפרטי החשבון.</div>{% endif %}</div>{% endif %}
 {% if emp %}<h2 id="jobs">{{ 'הבקשות שלי' if priv else 'המשרות שלי' }}</h2>
@@ -4784,32 +4831,35 @@ T["biz"] = """{% extends 'base' %}{% block c %}<div class="bizp">
 <p class="mut sm bzs">לשתף עם מנהל אחר: <a href="{{wa}}" target="_blank" rel="noopener"><u>שליחה בוואטסאפ</u></a> · <a href="/qr?u={{ url|urlencode }}"><u>קוד QR להדפסה</u></a> · שאלות? <a href="/support"><u>כתבו לנו</u></a></p>
 </div>{% endblock %}"""
 
-T["jobform"] = """{% extends 'base' %}{% block c %}<h1>{{ 'עריכת משרה' if jid else 'פרסום משרה חדשה' }}</h1>
+T["jobform"] = """{% extends 'base' %}{% block c %}<header class="jf-h"><span class="k-eyebrow">{% if jid %}משרה <span dir="ltr">№{{ '%04d'|format(jid) }}</span>{% else %}אזור העסק · משרה חדשה{% endif %}</span><h1>{{ 'עריכת משרה' if jid else 'פרסום משרה חדשה' }}</h1></header>
 {% if guest %}<p class="gst"><svg class="i"><use href="#i-bolt"/></svg> ממלאים את המשרה עכשיו, ונרשמים רק בסוף. כבר יש לכם חשבון? <a href="/login?next=/switch/employer"><u>התחברות</u></a></p>{% endif %}
 {% if not jid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> מתחילים מהר:</b>{% for k in tpl_keys %}{% set x = JOB_TPL[k] %}<button type="button" class="qc" data-tpl="{{k}}">{{ x.label|tr }}</button>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
-<div class="flash"> לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</div>
+<aside class="jf-law"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg><p>לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</p></aside>
 {% if kind == 'private' %}<div class="pnote"><b>משרה של אדם פרטי.</b> אל תבקשו מבני הנוער מספר זהות, תמונות או כסף. את הכתובת רואים רק משתמשים מחוברים, ומספיק לכתוב את שם הרחוב.</div>{% endif %}
-<form class="card f" method="post"><div class="grid">
+<form class="card f jf" method="post"><fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">01</span>פרטי המשרה</legend><div class="grid">
 <div><label>שם המשרה</label><input name="title" required minlength="3" maxlength="80" value="{{j.title}}"></div>
 <div><label>עיר</label>{{ sel('city', CITIES, j.city, j.city_other) }}</div>
-{% if branches %}<div><label for="brsel">סניף{{ '' if need_branch else ' (לא חובה)' }}</label><select name="branch_id" id="brsel"><option value="">{{ 'בחרו סניף' if need_branch else 'לא משויך לסניף' }}</option>{% for b in branches %}<option value="{{b.id}}" data-city="{{b.city}}" {{ 'selected' if (j.branch_id or '')|string == b.id|string }}>{{b.name}} · {{b.city|tr}}</option>{% endfor %}</select></div>{% endif %}
+{% if branches %}<div><label for="brsel">{{ 'סניף' if need_branch else 'סניף (לא חובה)' }}</label><select name="branch_id" id="brsel"><option value="">{{ 'בחרו סניף' if need_branch else 'לא משויך לסניף' }}</option>{% for b in branches %}<option value="{{b.id}}" data-city="{{b.city}}" {{ 'selected' if (j.branch_id or '')|string == b.id|string }}>{{b.name}} · {{b.city|tr}}</option>{% endfor %}</select></div>{% endif %}
 <div><label>סוג עבודה</label>{{ sel('jtype', jtypes, j.jtype, j.jtype_other) }}</div>
+<div><label>סוג משרה</label><select name="duration">{% for c in DURS %}<option {{'selected' if j.duration==c}} value="{{c}}">{{c|tr}}</option>{% endfor %}</select></div></div></fieldset>
+<fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">02</span>שכר ויצירת קשר</legend><div class="grid">
 <div><label>שכר (₪)</label><input type="number" step="0.1" min="1" max="30000" inputmode="decimal" name="wage" required value="{{j.wage}}"></div>
 <div><label>תשלום לפי</label><select name="wage_period"><option value="hour" {{'selected' if j.wage_period!='month'}}>שעה</option><option value="month" {{'selected' if j.wage_period=='month'}}>חודש</option><option value="job" {{'selected' if j.wage_period=='job'}}>עבודה (סכום כולל)</option></select></div>
 <div><label for="ph">טלפון ליצירת קשר (אופציונלי)</label><div class="telw" dir="ltr"><span class="cc"><svg class="il" viewBox="0 0 22 16" aria-hidden="true"><rect width="22" height="16" rx="2" fill="#fff"/><rect y="2" width="22" height="2.2" fill="#0038b8"/><rect y="11.8" width="22" height="2.2" fill="#0038b8"/><path d="M11 4.6 13.9 9.6H8.1zM11 11.4 8.1 6.4h5.8z" fill="none" stroke="#0038b8" stroke-width=".9"/></svg> +972</span><input id="ph" type="tel" name="phone" inputmode="numeric" autocomplete="tel-national" maxlength="13" placeholder="50-123-4567" value="{{ (j.phone|phone)[1:] if j.phone and (j.phone|phone).startswith('0') else (j.phone or '') }}"></div><small class="mut" id="phh">מספר ישראלי בלבד: נייד (<bdi dir="ltr">50-123-4567</bdi>) או קווי (<bdi dir="ltr">3-123-4567</bdi>), בלי ה-0 בהתחלה.</small></div>
-<div><label>כתובת (אופציונלי)</label><input name="address" maxlength="80" placeholder="רחוב ומספר. לבית פרטי מספיק שם הרחוב" value="{{j.address or ''}}"></div>
-{% set dw = j.days_per_week if j.days_per_week is defined and j.days_per_week is not none else 3 %}<div><label>תדירות</label><select name="days_per_week">{% for k, v in FREQ.items() %}<option value="{{k}}" {{'selected' if dw|string == k|string}}>{{v|tr}}</option>{% endfor %}</select></div>
+<div><label>כתובת (אופציונלי)</label><input name="address" maxlength="80" placeholder="רחוב ומספר. לבית פרטי מספיק שם הרחוב" value="{{j.address or ''}}"></div></div></fieldset>
+<fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">03</span>מתי ולמי</legend><div class="grid">
 <div><label>גיל מינימלי (14 עד 21)</label><input type="number" min="14" max="21" step="1" name="min_age" required value="{{j.min_age or 16}}"></div>
 <div><label>גיל מקסימלי (לא חובה)</label><input type="number" min="14" max="21" step="1" name="max_age" value="{{j.max_age or ''}}" placeholder="בלי הגבלה"></div>
 <div><label>משעה</label><input type="number" min="0" max="23" step="1" name="start_h" required value="{{j.start_h or 16}}"></div>
 <div><label>עד שעה</label><input type="number" min="1" max="24" step="1" name="end_h" required value="{{j.end_h or 20}}"></div>
+{% set dw = j.days_per_week if j.days_per_week is defined and j.days_per_week is not none else 3 %}<div><label>תדירות</label><select name="days_per_week">{% for k, v in FREQ.items() %}<option value="{{k}}" {{'selected' if dw|string == k|string}}>{{v|tr}}</option>{% endfor %}</select></div>
 <div><label>ימי עבודה</label><div class="days">{% for d in DAYS %}<label class="chk"><input type="checkbox" name="day" value="{{d}}" {{'checked' if d in sel_days}}><span>{{ d|days }}</span></label>{% endfor %}</div></div>
-<div><label>סוג משרה</label><select name="duration">{% for c in DURS %}<option {{'selected' if j.duration==c}} value="{{c}}">{{c|tr}}</option>{% endfor %}</select></div></div>
-<label><input type="checkbox" name="no_exp" {{'checked' if j.no_exp}}> מתאים ללא ניסיון</label>
-<label><input type="checkbox" name="weekend" {{'checked' if j.weekend}}> סופי שבוע / חופשות</label>
+<div class="jf-opts"><label><input type="checkbox" name="no_exp" {{'checked' if j.no_exp}}> מתאים ללא ניסיון</label>
+<label><input type="checkbox" name="weekend" {{'checked' if j.weekend}}> סופי שבוע / חופשות</label></div></div></fieldset>
+<fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">04</span>תיאור ודרישות</legend>
 <div><label>תיאור המשרה</label><textarea name="description" required>{{j.description}}</textarea></div>
-<div><label>דרישות</label><textarea name="requirements">{{j.requirements}}</textarea></div>
-<small class="mut" id="ah"></small><button class="btn" style="justify-self:start">{{ 'המשך: יצירת חשבון ←' if guest else 'שמירה ופרסום' }}</button></form>
+<div><label>דרישות</label><textarea name="requirements">{{j.requirements}}</textarea></div></fieldset>
+<div class="jf-ft"><small class="mut" id="ah"></small><button class="btn">{{ 'המשך: יצירת חשבון ←' if guest else 'שמירה ופרסום' }}</button></div></form>
 <script>(()=>{const M={{ TMA|tojson }},t=document.querySelector('[name=jtype]'),a=document.querySelector('[name=min_age]');
 function f(){const m=M[t.value]||14;a.min=m;if(+a.value<m)a.value=m;document.getElementById('ah').textContent='גיל מינימלי לסוג עבודה זה: '+m}t.onchange=f;f();
 const ph=document.getElementById('ph'),phh=document.getElementById('phh'),PH0=phh.textContent;
@@ -4828,12 +4878,12 @@ document.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{const x=TP[b.d
 const bs=document.getElementById('brsel');if(bs)bs.addEventListener('change',()=>{const o=bs.selectedOptions[0];if(o&&o.dataset.city)set('city',o.dataset.city)});
 const tq=new URLSearchParams(location.search).get('tpl'),tb=tq&&document.querySelector('[data-tpl="'+tq+'"]');if(tb)tb.click()})();</script>{% endblock %}"""
 
-T["applicants"] = """{% extends 'base' %}{% block c %}<h1>מועמדים – {{j.title}}</h1>
-{% for a in aps %}<div class="card" style="margin-bottom:10px"><div class="row"><b>{{a.name}} · גיל {{a.age}} · {{a.city|tr}}</b>
-<div class="row"><a class="btn sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a>
-<form method="post" action="/employer/app/{{a.id}}" class="row"><select name="status" style="width:auto">{% for s in STATUSES %}<option {{'selected' if a.status==s}} value="{{s}}">{{s|tr}}</option>{% endfor %}</select><button class="btn sm">עדכון</button></form></div></div>
-<p><b>כישורים:</b> {{a.skills}}<br><b>ניסיון:</b> {{a.experience}}<br><b>הודעה:</b> {{a.message}}</p></div>
-{% else %}<div class="card empty">עדיין אין מועמדים</div>{% endfor %}<a href="/employer">→ חזרה</a>{% endblock %}"""
+T["applicants"] = """{% extends 'base' %}{% block c %}<header class="jf-h"><a class="jf-back" href="/employer#jobs">→ חזרה</a><span class="k-eyebrow">מועמדים · משרה <span dir="ltr">№{{ '%04d'|format(j.id) }}</span></span><h1>{{j.title}}</h1>{% if aps %}<p class="jf-sub"><b>{{ aps|length }}</b> מועמדים</p>{% endif %}</header>
+{% if aps %}<div class="aps">{% for a in aps %}<article class="ap"><div class="ap-hd"><span class="ap-av" aria-hidden="true">{{ (a.name or '?')[:1] }}</span><div class="ap-id"><b class="ap-n">{{a.name}}</b><span class="ap-meta">גיל <b>{{a.age}}</b> · {{a.city|tr}}</span></div>
+<div class="ap-act"><a class="btn sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a>
+<form method="post" action="/employer/app/{{a.id}}" class="ap-st"><select name="status" aria-label="סטטוס המועמדות">{% for s in STATUSES %}<option {{'selected' if a.status==s}} value="{{s}}">{{s|tr}}</option>{% endfor %}</select><button class="btn sm ghost">עדכון</button></form></div></div>
+{% if a.skills or a.experience or a.message %}<dl class="ap-dl">{% if a.skills %}<div><dt>כישורים</dt><dd>{{a.skills}}</dd></div>{% endif %}{% if a.experience %}<div><dt>ניסיון</dt><dd>{{a.experience}}</dd></div>{% endif %}{% if a.message %}<div class="ap-msg"><dt>הודעה</dt><dd>{{a.message}}</dd></div>{% endif %}</dl>{% endif %}</article>{% endfor %}</div>
+{% else %}<div class="card empty">עדיין אין מועמדים</div>{% endif %}{% endblock %}"""
 
 T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card narrow"><h1>ניהול</h1>
 <p class="mut">התחברו עם חשבון המנהל, או הזינו קוד ניהול.</p><a class="btn" href="/login?next=/admin" style="width:100%">התחברות עם חשבון המנהל</a>
@@ -5508,6 +5558,63 @@ EN = dict(l.split(" => ") for l in """
 פרסום העסק => Business listing
 להקפצת משרה => Boost a job
 למנוי פרו => Get Pro
+פרטי המשרה => Job details
+שכר ויצירת קשר => Pay and contact
+מתי ולמי => When and who
+תיאור ודרישות => Description and requirements
+סניף (לא חובה) => Branch (optional)
+סניף => Branch
+משרה של אדם פרטי. => A job posted by a private individual.
+אל תבקשו מבני הנוער מספר זהות, תמונות או כסף. את הכתובת רואים רק משתמשים מחוברים, ומספיק לכתוב את שם הרחוב. => Do not ask teens for an ID number, photos or money. Only signed-in users see the address, and the street name is enough.
+צ'אט => Chat
+סטטוס המועמדות => Application status
+כישורים => Skills
+אזור העסק · משרה חדשה => Business area · New job
+למשל: סניף הרצליה פיתוח => e.g. Herzliya Pituach branch
+כתובת (לא חובה) => Address (optional)
+רחוב ומספר => Street and number
+טלפון של הסניף (לא חובה) => Branch phone (optional)
+מקודמת עד => Promoted until
+תוכנית: => Plan:
+בסיסית => Basic
+רשתות => Chains
+בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה. => Choose who's hiring, answer a few short questions and post your first job.
+החשבון מאומת. => Your account is verified.
+העסק מאומת. => Your business is verified.
+משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד. => Jobs that pass the automatic check go live right away.
+האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה. => Verification was not approved. You can update your details below, or write to us on the support page.
+החשבון ממתין לאימות. => Your account is pending verification.
+העסק ממתין לאימות. => Your business is pending verification.
+המשרות יתפרסמו אחרי אישור הצוות. => Your jobs will go live once our team approves them.
+עברתם ל => You moved to
+משלמים רק את ההפרש => you only pay the difference
+עוד צעד אחד: תשלום על הפרסום => One more step: pay for posting
+עדכון קטן: => Quick update:
+ספרו לנו כמה סניפים יש לעסק ובאיזה תחום הוא, כדי שנתאים לכם את הכלים. => Tell us how many branches your business has and what field it's in, so we can fit the tools to you.
+להשלמת הפרטים => Complete your details
+במה צריך עזרה? => What do you need help with?
+בקשות פעילות => Active requests
+הבחירה קובעת אילו שאלות נשאל ואילו כלים תקבלו. אפשר לשנות אחר כך. => Your choice decides which questions we ask and which tools you get. You can change it later.
+שם העסק => Business name
+למשל: הקפה של דנה / משפחת כהן => e.g. Dana's Café / The Cohen family
+מזרז את האימות. אנחנו בודקים אותו מול רשם החברות. => Speeds up verification. We check it against the Registrar of Companies.
+מספר סניפים => Number of branches
+1 עד 3 סניפים: עסק קטן. 4 ומעלה: רשת, עם ניהול סניפים ונתונים לכל סניף. => 1 to 3 branches: small business. 4 or more: chain, with branch management and stats per branch.
+על העבודה (לא חובה) => About the job (optional)
+לא צריך מספר זהות. את הכתובת מוסיפים רק במשרה עצמה, ורק משתמשים מחוברים רואים אותה. => No ID number needed. You add the address only on the job itself, and only signed-in users can see it.
+המיקום של העסק => Business location
+מתוך => of
+פעילים => active
+לא פעיל => Inactive
+השבתה => Disable
+למחוק את הסניף? => Delete this branch?
+עריכת פרטי הסניף => Edit branch details
+הוספת סניף => Add a branch
+הוספת מיקום => Add a location
+הכתובת והטלפון של הסניף נשמרים אצלך ולא מוצגים לבני הנוער. בכל משרה בוחרים מה להציג. => The branch address and phone stay with you and aren't shown to teens. You choose what to show on each job.
+הגעתם למספר הסניפים שבחרתם. יש לכם יותר? עדכנו את מספר הסניפים בפרטי החשבון. => You've reached the number of branches you chose. Have more? Update the number of branches in your account details.
+עוד לא ביקשתם עזרה. בוחרים למעלה במה צריך עזרה. => You have not asked for help yet. Choose above what you need help with.
+אין משרות בסניף הזה. => No jobs in this branch.
 למעסיקים · עסקים ואנשים פרטיים => For employers · businesses and individuals
 עובד צעיר, בלי ללמוד את החוק בעל פה. => Hire young, without memorising the law.
 אתם כותבים את המשרה, והמערכת בודקת אותה מול חוק עבודת הנוער לפני שהיא עולה: גיל, שעות ושכר. אם משהו לא מסתדר, תקבלו הסבר מה לתקן. => You write the job; the system checks it against the Youth Employment Law before it goes live: age, hours and pay. If something is off, you get an explanation of what to fix.
