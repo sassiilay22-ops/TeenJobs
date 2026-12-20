@@ -2012,7 +2012,7 @@ def report(jid):
     mail_async(ADMIN_EMAIL, f"{BRAND} – דיווח על משרה: {j['title']}",
                f"התקבל דיווח על משרה ({n} דיווחים עד כה).\nסיבת הדיווח: {reason or 'לא צוינה'}\nמדווח: {who['email'] if who else '?'}\n"
                + ("המשרה הורדה אוטומטית מהאתר עד שתבדוק אותה.\n" if hidden else "") + "\n" + job_brief(jid))
-    flash("הדיווח התקבל ויבדק על ידי הצוות. תודה ששומרים על הקהילה")
+    flash("הדיווח התקבל, והצוות יבדוק אותו. תודה.")
     return redirect("/jobs" if hidden else f"/job/{jid}")
 
 # ===================== תשלום על פרסום עסק – PayPal =====================
@@ -2394,7 +2394,7 @@ def boost_page(jid):
         flash(f"המשרה מקודמת ל-{BOOST_DAYS} ימים."); return redirect("/employer")
     emp = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     return _extra_pay(emp, f"boost:{jid}", PRICE_BOOST, f"הקפצת המשרה \"{j['title']}\"", f"הקפצה ל-{BOOST_DAYS} ימים",
-                      [f"המשרה מופיעה בראש רשימת המשרות למשך {BOOST_DAYS} ימים", "תווית \"מקודמת\" שמושכת את העין",
+                      [f"המשרה מופיעה בראש רשימת המשרות למשך {BOOST_DAYS} ימים", "תווית \"מקודמת\" על המשרה",
                        "יותר צפיות ויותר מועמדים, ואת התוצאה רואים באזור העסק", "תשלום חד-פעמי, בלי מנוי"], "/employer?boosted=1")
 
 @app.route("/employer/pro")
@@ -4767,8 +4767,8 @@ T["auth"] = """{% extends 'base' %}{% block c %}<div class="authw"><div class="c
 {% if G_ON %}<a class="gbtn" href="/auth/google{{ '?role=' ~ (role or 'teen') if reg else '' }}"><svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg><span>{{ 'הרשמה עם Google' if reg else 'כניסה עם Google' }}</span></a><div class="or"><span>או עם אימייל</span></div>{% endif %}
 {% if err %}<div class="ferr" role="alert"><svg class="i"><use href="#i-flag"/></svg> <span>{{ err|tr }}{% if exists %} <a href="/login?email={{ v_email|urlencode }}"><u>להתחברות</u></a>{% endif %}</span></div>{% endif %}
 <form class="f" method="post">{% if reg %}<fieldset class="roles"><legend>מה אתם מחפשים?</legend>
-<label class="role"><input type="radio" name="role" value="teen"{{ ' checked' if role != 'employer' }}><span><svg class="i"><use href="#i-search"/></svg><b>אני מחפש עבודה</b><small>מציאת משרות, שמירת מועדפים ומעקב אחר מועמדויות.</small></span></label>
-<label class="role"><input type="radio" name="role" value="employer"{{ ' checked' if role == 'employer' }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>אני מעסיק</b><small>פרסום משרות, קבלת מועמדויות וניהול עובדים.</small></span></label></fieldset>
+<label class="role"><input type="radio" name="role" value="teen"{{ ' checked' if role != 'employer' }}><span><svg class="i"><use href="#i-search"/></svg><b>אני מחפש עבודה</b><small>מחפשים משרות, שומרים את מה שמעניין ועוקבים אחרי המועמדויות.</small></span></label>
+<label class="role"><input type="radio" name="role" value="employer"{{ ' checked' if role == 'employer' }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>אני מעסיק</b><small>מפרסמים משרות, מקבלים מועמדויות ומתכתבים עם המועמדים.</small></span></label></fieldset>
 <div><label for="u-n">שם (או כינוי – לא חובה שם מלא)</label><input id="u-n" name="name" value="{{ v_name or '' }}" autocomplete="nickname"{{ ' autofocus aria-invalid=true' if field == 'name' }} required minlength="2" maxlength="40" pattern="[A-Za-z\u0590-\u05FF][A-Za-z\u0590-\u05FF'׳\\- ]*[A-Za-z\u0590-\u05FF'׳.]" title="אותיות בלבד, 2–40 תווים"></div>{% endif %}
 <div><label for="u-e">אימייל</label><input id="u-e" type="email" name="email" value="{{ v_email or '' }}" dir="ltr" autocomplete="email" inputmode="email"{{ ' autofocus aria-invalid=true' if field == 'email' }} required></div>
 <div><label for="u-p">סיסמה</label><div class="pww"><input id="u-p" type="password" name="pw" autocomplete="{{ 'new-password' if reg else 'current-password' }}"{{ ' minlength=8 aria-describedby=pwh' if reg }}{{ ' autofocus aria-invalid=true' if field == 'pw' }} required><button type="button" class="pwt" aria-label="הצגת הסיסמה" data-pwt><svg class="i"><use href="#i-eye"/></svg></button></div>{% if reg %}<small class="mut" id="pwh">לפחות 8 תווים</small>{% endif %}</div>
@@ -4807,8 +4807,8 @@ T["account"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>
 
 T["choose"] = """{% extends 'base' %}{% block c %}<h1 style="text-align:center">איך תרצו להשתמש ב-{{BRAND}}?</h1>
 <p class="mut" style="text-align:center">אפשר להחליף מצב בכל רגע מהתפריט העליון</p>
-<div class="big"><a class="card" href="/switch/teen"><div class="ic"><svg class="i"><use href="#i-user"/></svg></div><h2>אני מחפש/ת עבודה</h2><p>מציאת משרות, שמירת מועדפים ומעקב אחר מועמדויות.</p></a>
-<a class="card" href="/switch/employer"><div class="ic"><svg class="i"><use href="#i-briefcase"/></svg></div><h2>אני מפרסם/ת עבודה (עסק או פרטי)</h2><p>פרסום משרות, קבלת מועמדויות וניהול עובדים.</p></a>{% if is_admin %}<a class="card" href="/admin"><div class="ic"><svg class="i"><use href="#i-shield"/></svg></div><h2>לוח הניהול</h2></a>{% endif %}</div>{% endblock %}"""
+<div class="big"><a class="card" href="/switch/teen"><div class="ic"><svg class="i"><use href="#i-user"/></svg></div><h2>אני מחפש/ת עבודה</h2><p>מחפשים משרות, שומרים את מה שמעניין ועוקבים אחרי המועמדויות.</p></a>
+<a class="card" href="/switch/employer"><div class="ic"><svg class="i"><use href="#i-briefcase"/></svg></div><h2>אני מפרסם/ת עבודה (עסק או פרטי)</h2><p>מפרסמים משרות, מקבלים מועמדויות ומתכתבים עם המועמדים.</p></a>{% if is_admin %}<a class="card" href="/admin"><div class="ic"><svg class="i"><use href="#i-shield"/></svg></div><h2>לוח הניהול</h2></a>{% endif %}</div>{% endblock %}"""
 
 T["me"] = """{% extends 'base' %}{% block c %}
 <section class="dh eh me-h"><div class="eh-id"><span class="eh-kick">האזור האישי</span><h1>היי {{ u.name or 'שם' }}, ברוכים הבאים</h1><p>{% if counts[STATUSES[3]] %}יש לך {{counts[STATUSES[3]]}} עבודות פעילות. כל הכבוד!{% elif aps %}המועמדויות שלך בדרך. בינתיים, הנה עוד משרות שיכולות להתאים לך.{% else %}הצעד הראשון: להשלים פרופיל ולהגיש מועמדות למשרה הראשונה.{% endif %}</p>
@@ -5086,7 +5086,7 @@ T["pricing"] = """{% extends 'base' %}{% block c %}{% macro money(v) %}{% if v <
 <h2 class="pz-t">רוצים יותר מועמדים, מהר?</h2>
 <div class="pz-row two"><article class="pz"><header class="pz-hd"><h3><svg class="i"><use href="#i-bolt"/></svg> הקפצת משרה</h3></header><p class="pz-who">למשרה אחת שצריך לאייש מהר</p>
 <div class="pz-price">{{ amt(PRICE_BOOST) }}</div><p class="pz-term">{{ 'ל-%d ימים · תשלום חד-פעמי'|format(BOOST_DAYS) }}</p>
-<ul class="pz-perks"><li>המשרה בראש רשימת המשרות</li><li>תווית "מקודמת" שמושכת את העין</li><li>רואים את הצפיות והמועמדים באזור העסק</li></ul>
+<ul class="pz-perks"><li>המשרה בראש רשימת המשרות</li><li>תווית "מקודמת" על המשרה</li><li>רואים את הצפיות והמועמדים באזור העסק</li></ul>
 <div class="pz-ft">{% if pay_on %}<a class="btn ghost" href="/employer#jobs">להקפצת משרה</a>{% else %}<span class="pz-soon">בקרוב</span>{% endif %}</div></article>
 <article class="pz"><header class="pz-hd"><h3><svg class="i"><use href="#i-briefcase"/></svg> מנוי פרו</h3></header><p class="pz-who">לרשתות ולעסקים שמגייסים הרבה</p>
 <div class="pz-price">{{ amt(PRICE_PRO) }}</div><p class="pz-term">{{ 'ל-%d יום · בלי חידוש אוטומטי'|format(PRO_DAYS) }}</p>
@@ -5098,7 +5098,7 @@ T["pricing"] = """{% extends 'base' %}{% block c %}{% macro money(v) %}{% if v <
 <details><summary>יש חיוב חוזר?</summary><p>{{ 'לא. כל התשלומים חד-פעמיים, גם מנוי הפרו. הוא פשוט נגמר אחרי %d יום אם לא מחדשים.'|format(PRO_DAYS) }}</p></details>
 <details><summary>מה אם העסק לא מאושר?</summary><p>אם הצוות לא מאשר את העסק לפרסום, מחזירים את התשלום במלואו.</p></details>
 <details><summary>"מקודמת" זה פרסומת?</summary><p>כן, ולכן זה כתוב על המשרה. משרה מקודמת עוברת את אותה בדיקה לפי חוק עבודת הנוער כמו כל משרה אחרת.</p></details></section>
-<section class="k-end"><div class="k-end-tx"><h2>המשרה הראשונה שלכם, היום.</h2><p>כותבים, הבדיקה רצה, והמשרה עולה לאוויר. מועמדים מגיעים ישר לאזור האישי.</p>
+<section class="k-end"><div class="k-end-tx"><h2>יש לכם משמרת לאייש?</h2><p>כותבים את המשרה, היא עוברת בדיקה ועולה לאתר. המועמדויות מגיעות לאזור העסק ולמייל.</p>
 <div class="k-cta"><a class="btn k-on" href="/post">{{ 'לפרסום משרה בחינם' if FIRST_JOB_FREE or free_now else 'לפרסום משרה' }}</a><a class="btn k-ghost" href="/employers">למה TeenJobs?</a></div></div></section>{% endblock %}"""
 
 T["pay"] = """{% extends 'base' %}{% block c %}<div class="payw">
@@ -5361,7 +5361,7 @@ T["employers"] = """{% extends 'base' %}{% block c %}<section class="hero emph k
 <ol class="k-rules k-no"><li><h3>משרה שלא עומדת בחוק</h3><p>גיל מתחת למותר, שעות לילה לקטינים או שכר מתחת למינימום לנוער.</p></li>
 <li><h3>עבודה מסוכנת</h3><p>עבודה בגובה, עם מכונות או חומרים מסוכנים, וכל עבודה שלא מתאימה לקטינים.</p></li>
 <li><h3>בקשה לכסף או למידע רגיש</h3><p>דמי רישום, "פיקדון", צילום תעודת זהות או פרטי בנק לפני שהתחילו לעבוד.</p></li></ol></section>
-<section class="k-end"><div class="k-end-tx"><h2>המשרה הראשונה שלכם, היום.</h2><p>כותבים, הבדיקה רצה, והמשרה עולה לאוויר. מועמדים מגיעים ישר לאזור האישי.</p>
+<section class="k-end"><div class="k-end-tx"><h2>יש לכם משמרת לאייש?</h2><p>כותבים את המשרה, היא עוברת בדיקה ועולה לאתר. המועמדויות מגיעות לאזור העסק ולמייל.</p>
 <div class="k-cta"><a class="btn k-on" href="/switch/employer">פרסום משרה חדשה</a><a class="btn k-ghost" href="/jobs">לראות משרות באתר</a></div></div></section>{% endblock %}"""
 
 T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
@@ -5431,7 +5431,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 </section>
 {% set alljobs = (hero|list) + (rest|list) %}
 <section class="k-sec" id="rec">
-<header class="k-head"><h2>משרות פתוחות עכשיו</h2><p>משרות אמיתיות מעסקים ומאנשים פרטיים, שעברו את הבדיקה ועלו לאתר.</p>{% if alljobs %}<a class="k-more" href="/jobs">לכל המשרות <svg class="i arr"><use href="#i-arrow"/></svg></a>{% endif %}</header>
+<header class="k-head"><h2>משרות פתוחות עכשיו</h2><p>המשרות האחרונות שעלו לאתר, מעסקים ומאנשים פרטיים. כולן עברו בדיקה.</p>{% if alljobs %}<a class="k-more" href="/jobs">לכל המשרות <svg class="i arr"><use href="#i-arrow"/></svg></a>{% endif %}</header>
 {% if alljobs %}<div class="fly k-jobs">{% for j in alljobs[:6] %}<div class="fly-c" data-i="{{ loop.index0 }}">{% include 'card' %}</div>{% endfor %}</div>
 {% else %}<div class="xempty">{{ art('empty', 'art nart') }}<b>המשרות הראשונות בדרך</b><p>כל משרה עוברת בדיקה לפני שהיא עולה לאתר. מעסיקים: פרסמו את המשרה הראשונה. בני נוער: הירשמו עכשיו, ותהיו מוכנים להגיש מועמדות.</p>
 <div class="jcta"><a class="btn" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}
@@ -5474,7 +5474,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <li><b>מוצאים משרה שמתאימה</b><span>מסננים לפי עיר, גיל, שעות וימים.</span></li>
 <li><b>מגישים מועמדות בלחיצה</b><span>ועוקבים אחרי הסטטוס באזור האישי.</span></li></ol>
 <div class="k-cta"><a class="btn" href="{{ '/switch/teen' if me else '/jobs' }}">מתחילים לחפש</a>{% if not me %}<a class="k-more" href="/register?role=teen">הרשמה לבני נוער</a>{% endif %}</div></article>
-<article class="k-aud" id="biz"><span class="k-lbl">לעסקים ולמעסיקים פרטיים</span><h2>מגייסים עובדים צעירים</h2><p>{{BRAND}} מחברת את העסק שלכם לדור הבא של העובדים, עם בדיקה לפי החוק ומועמדים שמגיעים ישר למייל.</p>
+<article class="k-aud" id="biz"><span class="k-lbl">לעסקים ולמעסיקים פרטיים</span><h2>מגייסים עובדים צעירים</h2><p>מפרסמים משרה, המערכת בודקת אותה מול חוק עבודת הנוער, וכל מועמדות מגיעה אליכם למייל.</p>
 <ol class="k-steps"><li><b>פרטי העסק</b><span>שם העסק, עיר ומספר עוסק או "פרטי".</span></li>
 {% if pay_on %}<li><b>תשלום חד-פעמי</b><span>{% for t in TIERS %}{{ TIER_LABEL[t] }}: {{ 'חינם' if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if not loop.last }}{% endfor %}. ב-PayPal או בכרטיס אשראי, בלי מנוי.</span></li>{% endif %}
 <li><b>פרטי המשרה</b><span>שכר, שעות, גיל מינימלי ותיאור קצר.</span></li>
@@ -5495,13 +5495,13 @@ T["home"] = """{% extends 'base' %}{% block c %}
 
 <section class="k-sec k-cities"><h2>עבודות לפי עיר</h2><div class="k-city">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<a href="{{ CITY_URL[c] }}">{{ c|tr }}</a>{% endif %}{% endfor %}</div></section>
 
-<section class="k-end"><div class="k-end-tx"><h2>מתחילים מחיפוש אחד.</h2><p>הרשמה בחינם, בלי טלפון ובלי כתובת. מגישים מועמדות עוד היום.</p>
+<section class="k-end"><div class="k-end-tx"><h2>מחפשים עבודה לחופש או אחרי בית הספר?</h2><p>הרשמה בחינם, בלי טלפון ובלי כתובת. מגישים מועמדות עוד היום.</p>
 <div class="k-cta"><a class="btn k-on" href="{{ '/switch/teen' if me else '/register?role=teen' }}">מתחילים עכשיו</a><a class="btn k-ghost" href="{{ '/switch/employer' if me else '/post' }}">אני מעסיק/ה</a></div></div>
 <img class="k-masc" src="/static/mascot.webp?v=2" alt="" width="560" height="489" loading="lazy"></section>
 <script src="/static/home.js?v={{ JS_V }}" defer></script>
 {% endblock %}"""
 
-T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><h1>מדריכים לבני נוער</h1><p class="lead">כל מה שצריך לדעת לפני העבודה הראשונה: שכר, גיל, שעות וזכויות. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p>
+T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><h1>מדריכים לבני נוער</h1><p class="lead">שכר, גיל, שעות וזכויות: מה החוק אומר לפני העבודה הראשונה. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p>
 <div class="ggrid">{% for s, x in items %}<a class="gcard" href="/guides/{{s}}">{{ art(s, 'art gart') }}<b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div>
 <p class="mut sm">המידע כללי ואינו ייעוץ משפטי. במקרה של ספק, בדקו באתר "כל זכות" או פנו להסתדרות הנוער העובד והלומד.</p></div>{% endblock %}"""
 
@@ -5603,7 +5603,7 @@ EN = dict(l.split(" => ") for l in """
 עבודה ראשונה, בלי הפתעות. => A first job, without surprises.
 משרות ליד הבית לגילאי 14–21. כל משרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה, כך שהשכר, השעות והגיל כתובים מראש. => Jobs near home for ages 14–21. Every job is checked against the Youth Employment Law before it goes live, so the pay, hours and age are written up front.
 משרות פתוחות עכשיו => Open jobs right now
-משרות אמיתיות מעסקים ומאנשים פרטיים, שעברו את הבדיקה ועלו לאתר. => Real jobs from businesses and private employers that passed the check and went live.
+המשרות האחרונות שעלו לאתר, מעסקים ומאנשים פרטיים. כולן עברו בדיקה. => The latest jobs on the site, from businesses and private employers. All of them passed the check.
 מה בודקים בכל משרה, לפני שהיא עולה => What we check in every job before it goes live
 הבדיקה רצה על כל משרה שמעסיק מפרסם. משרה שלא עומדת בחוק עבודת הנוער לא עולה לאתר. => The check runs on every job an employer posts. A job that doesn't meet the Youth Employment Law doesn't go live.
 מלצרות במשמרת ערב => Evening shift, waiting tables
@@ -5717,8 +5717,8 @@ EN = dict(l.split(" => ") for l in """
 עבודה בגובה, עם מכונות או חומרים מסוכנים, וכל עבודה שלא מתאימה לקטינים. => Work at height, with machinery or hazardous materials, and any work unsuitable for minors.
 בקשה לכסף או למידע רגיש => Asking for money or sensitive details
 דמי רישום, "פיקדון", צילום תעודת זהות או פרטי בנק לפני שהתחילו לעבוד. => Registration fees, a "deposit", an ID photo or bank details before work has started.
-המשרה הראשונה שלכם, היום. => Your first job post, today.
-כותבים, הבדיקה רצה, והמשרה עולה לאוויר. מועמדים מגיעים ישר לאזור האישי. => Write it, the check runs, and the job goes live. Applicants arrive straight in your dashboard.
+יש לכם משמרת לאייש? => Got a shift to fill?
+כותבים את המשרה, היא עוברת בדיקה ועולה לאתר. המועמדויות מגיעות לאזור העסק ולמייל. => Write the job, it passes the check and goes live. Applications arrive in your dashboard and your inbox.
 לראות משרות באתר => See jobs on the site
 בדיקת משרה => Job check
 מלצרות · בית קפה · חיפה => Waiting tables · Café · Haifa
@@ -5727,7 +5727,7 @@ EN = dict(l.split(" => ") for l in """
 לפי תחום => By field
 מבייביסיטר ושיעורים פרטיים ועד מלצרות ואירועים. => From babysitting and private tutoring to waiting tables and events.
 שכר, גיל ושעות עבודה לנוער, בשפה פשוטה. => Pay, age and working hours for teens, in plain language.
-מתחילים מחיפוש אחד. => It starts with one search.
+מחפשים עבודה לחופש או אחרי בית הספר? => Looking for work for the holidays or after school?
 מחירים לפי סוג המעסיק => Prices by employer type
 להפוך לחינם => Make it free
 להחזיר תשלום => Bring back payment
@@ -5883,7 +5883,7 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 למשרה אחת שצריך לאייש מהר => For one job you need to fill fast
 ל-7 ימים · תשלום חד-פעמי => For 7 days · One-time payment
 המשרה בראש רשימת המשרות => The job at the top of the job list
-תווית "מקודמת" שמושכת את העין => An eye-catching "Promoted" label
+תווית "מקודמת" על המשרה => A "Promoted" label on the job
 רואים את הצפיות והמועמדים באזור העסק => See views and candidates in your business area
 מנוי פרו => Pro plan
 לרשתות ולעסקים שמגייסים הרבה => For chains and businesses that hire a lot
@@ -6166,7 +6166,7 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 מתחילים לחפש => Start searching
 לעסקים ולמעסיקים פרטיים => For businesses and private employers
 מגייסים עובדים צעירים => Hire young workers
-מחברת את העסק שלכם לדור הבא של העובדים, עם בדיקה לפי החוק ומועמדים שמגיעים ישר למייל. => connects your business with the next generation of workers, with legal checks and applicants straight to your inbox.
+מפרסמים משרה, המערכת בודקת אותה מול חוק עבודת הנוער, וכל מועמדות מגיעה אליכם למייל. => Post a job, the system checks it against the youth employment law, and every application lands in your inbox.
 שם העסק, עיר ומספר עוסק או "פרטי". => Business name, city and business number or "private".
 ב-PayPal או בכרטיס אשראי, בלי מנוי. => with PayPal or a credit card, no subscription.
 שכר, שעות, גיל מינימלי ותיאור קצר. => Pay, hours, minimum age and a short description.
@@ -6225,7 +6225,7 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 מה החוק אומר => What the law says
 מדריכים: מה החוק אומר => Guides: what the law says
 מדריכים לבני נוער => Guides for teens
-כל מה שצריך לדעת לפני העבודה הראשונה: שכר, גיל, שעות וזכויות. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות". => Everything to know before your first job: pay, age, hours and rights. Based on the youth employment law and the Kol Zchut website.
+שכר, גיל, שעות וזכויות: מה החוק אומר לפני העבודה הראשונה. מבוסס על חוק עבודת הנוער ועל אתר "כל זכות". => Pay, age, hours and rights: what the law says before your first job. Based on the youth employment law and the Kol Zchut website.
 המידע כללי ואינו ייעוץ משפטי. במקרה של ספק, בדקו באתר "כל זכות" או פנו להסתדרות הנוער העובד והלומד. => This is general information, not legal advice. If in doubt, check Kol Zchut or contact the Working and Studying Youth union.
 המידע כללי ואינו ייעוץ משפטי. החוק והסכומים מתעדכנים מדי פעם, ולכן כדאי לבדוק גם במקורות. => This is general information, not legal advice. The law and amounts change from time to time, so check the sources too.
 עודכן: => Updated:
@@ -6301,8 +6301,8 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 אין לכם חשבון? => No account yet?
 הרשמה בדקה => Sign up in a minute
 מה אתם מחפשים? => What are you looking for?
-מציאת משרות, שמירת מועדפים ומעקב אחר מועמדויות. => Find jobs, save favorites and track your applications.
-פרסום משרות, קבלת מועמדויות וניהול עובדים. => Post jobs, receive applications and manage your workers.
+מחפשים משרות, שומרים את מה שמעניין ועוקבים אחרי המועמדויות. => Search jobs, save the ones you like and track your applications.
+מפרסמים משרות, מקבלים מועמדויות ומתכתבים עם המועמדים. => Post jobs, get applications and message applicants.
 Claude מחובר ובודק משרות => Claude is connected and reviewing jobs
 מחובר => Connected
 לא מחובר => Not connected
@@ -6748,7 +6748,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 המועמדות נשלחה!  אפשר לעקוב אחרי הסטטוס באזור האישי. => Application sent!  Track the status in your account.
 אי אפשר לדרג משרה של עצמך. => You cannot rate your own job.
 תודה על הדירוג! => Thanks for your rating!
-הדיווח התקבל ויבדק על ידי הצוות. תודה ששומרים על הקהילה  => Report received and will be reviewed by our team. Thanks for keeping the community safe 
+הדיווח התקבל, והצוות יבדוק אותו. תודה. => Report received. The team will review it. Thank you.
 קודם יוצרים פרופיל עסקי. => Create a business profile first.
 פרופיל העסק נשמר  – הבקשה לאימות הועברה לצוות. => Profile saved  - the verification request was sent to our team.
 המשרה נשמרה  => Job saved 
@@ -7231,7 +7231,7 @@ EX.update(dict(l.split(" => ") for l in """
 Claude בדק את המשרה שוב. => Claude rechecked the job.
 אי אפשר לחסום מנהל. => You can't block an admin.
 האימות בוטל. => Verification removed.
-הדיווח התקבל ויבדק על ידי הצוות. תודה ששומרים על הקהילה => Report received – the team will review it. Thanks for keeping the community safe
+הדיווח התקבל, והצוות יבדוק אותו. תודה. => Report received. The team will review it. Thank you.
 הדיווחים נוקו. => Reports cleared.
 החסימה הוסרה. => User unblocked.
 החשבון הזה נחסם. => This account has been blocked.
