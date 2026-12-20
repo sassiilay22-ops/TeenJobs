@@ -29,7 +29,7 @@ def test_max_age_saved_and_filtered(client, make):
     assert "משרה עד גיל 17" in client().get("/jobs?age=16").get_data(as_text=True)
     assert "משרה עד גיל 17" not in client().get("/jobs?age=19").get_data(as_text=True)
     assert "גיל מקסימלי</small><b>17</b>" in client().get(f"/job/{j['id']}").get_data(as_text=True)
-    assert "גילאי 16 עד 17" in client().get("/jobs").get_data(as_text=True)                            # בכרטיס ברשימה
+    assert '<dt>גיל</dt><dd><span dir="ltr">16–17</span>' in client().get("/jobs").get_data(as_text=True)  # בכרטיס ברשימה (13.0: תווית "גיל" וטווח)
 
 
 def test_age_warning_and_apply_block(client, make):
