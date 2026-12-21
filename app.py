@@ -284,6 +284,8 @@ def copy_from_old_db():
 copy_from_old_db()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
+APP_VER = "13.9"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -1189,7 +1191,7 @@ def verify_async(uid):
     threading.Thread(target=run, daemon=True).start()
 
 @app.errorhandler(404)
-def _e404(e): return render_template("err", code=404, msg="העמוד שחיפשת לא נמצא."), 404
+def _e404(e): return render_template("err", code=404, msg="העמוד שחיפשת לא נמצא.", title="הדף לא נמצא"), 404
 
 @app.errorhandler(413)
 def _e413(e): return render_template("err", code=413, msg="הטופס ששלחתם גדול מדי. קצרו את הטקסט ונסו שוב."), 413
@@ -5195,7 +5197,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 {% for m in get_flashed_messages()|unique %}<div class="flash">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer><nav><a href="/jobs">חיפוש עבודה</a><a href="/employers">למעסיקים</a><a href="/pricing">מחירים</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/support">תמיכה ויצירת קשר</a><a href="/accessibility">הצהרת נגישות</a></nav>
-{{BRAND}} © · גרסה 11.9 · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
+{{BRAND}} © · גרסה {{ APP_VER }} · אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 · נתקלתם במשרה חשודה? דווחו עליה בדף המשרה.</footer>
 <nav class="tabbar"><a href="/"><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"><svg class="i"><use href="#i-search"/></svg>חיפוש</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a><a href="{{ '/me' if me else '/login' }}"><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script>const $=s=>document.querySelector(s);
 requestAnimationFrame(()=>{const l=$('#ld');if(l){l.classList.add('x');setTimeout(()=>l.remove(),500)}});setTimeout(()=>$('#ld')&&$('#ld').classList.add('x'),2500);
@@ -7187,6 +7189,7 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 לשאלות, בקשות מחיקת מידע ודיווחים => For questions, data deletion requests and reports
 אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 => We follow Israel's Youth Labor Law, 1953
 גרסה => Version
+הדף לא נמצא => Page not found
 """.strip().splitlines()))
 EX.update(dict(l.split(" => ") for l in """
 שים לב: אתה מחובר כמנהל, ולכן לא התבקשת לשלם. כדי לראות את התשלום כמו לקוח, התחבר עם חשבון שאינו מנהל. => Note: you are logged in as admin, so you were not asked to pay. To see payment as a customer, log in with a non-admin account.
