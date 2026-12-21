@@ -4462,9 +4462,9 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{border-radius:var(-
 :root:not([data-theme=dark]) .j-num{background:linear-gradient(to top,transparent .02em,color-mix(in srgb,var(--hl) 90%,transparent) .02em .4em,transparent .4em);padding:0 .08em}
 .job .wage small{font-size:.875rem;font-weight:500;color:var(--mut)}
 /* כרטיס משרה בתכלת, השכר בכחול בהיר */
-[data-theme=dark] .job{background:color-mix(in srgb,#38BDF8 15%,var(--sf));border-color:color-mix(in srgb,#7DD3FC 30%,transparent) !important}
-[data-theme=dark] .job:hover{border-color:color-mix(in srgb,#7DD3FC 55%,transparent) !important}
-[data-theme=dark] .job .j-num{color:#7DD3FC}
+[data-theme=dark] .job{background:color-mix(in srgb,#38BDF8 22%,var(--sf));border-color:color-mix(in srgb,#7DD3FC 38%,transparent) !important}
+[data-theme=dark] .job:hover{border-color:color-mix(in srgb,#7DD3FC 70%,transparent) !important}
+[data-theme=dark] .job .j-num{color:#7DD3FC}[data-theme=dark] .job{--mut:#BFD9E0}
 :root:not([data-theme=dark]) .job{background:#E0F2FE;border-color:#BAE6FD}
 :root:not([data-theme=dark]) .job:hover{border-color:#7DD3FC}
 :root:not([data-theme=dark]) .job .j-num{color:#0284C7;background:none;padding:0}
