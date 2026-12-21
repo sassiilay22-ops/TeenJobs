@@ -284,7 +284,7 @@ def copy_from_old_db():
 copy_from_old_db()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "13.9"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "14.0"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
@@ -4230,6 +4230,14 @@ background:radial-gradient(60% 70% at 85% 0%,rgba(201,150,112,.7),transparent 60
 .p3-vv main{animation:none !important;margin-block:0 !important}
 .p3-vv .hcat{height:auto !important}
 .p3-vv .fly-c{opacity:1 !important;transform:none !important}
+/* מסך הטלפון: אותו טורקיז כמו הכרטיס שמסביב. נעלם בהדרגה כשהטלפון מתקרב ומתחלף באתר עצמו */
+[data-theme=dark] .p3-scr{background:radial-gradient(70% 50% at 85% 0%,rgba(201,150,112,.55),transparent 60%),linear-gradient(160deg,#7E2A3C 0%,#641A2E 40%,#4A1A1A 100%)}
+:root:not([data-theme=dark]) .p3-scr{background:color-mix(in srgb,var(--v) 16%,var(--bg))}
+.p3-vv{isolation:isolate}.p3-vv::before{content:"";position:absolute;inset:0;z-index:-1;opacity:var(--ui,1);pointer-events:none}
+[data-theme=dark] .p3-vv::before{background:radial-gradient(70% 50% at 85% 0%,rgba(201,150,112,.55),transparent 60%),linear-gradient(160deg,#7E2A3C 0%,#641A2E 40%,#4A1A1A 100%)}
+:root:not([data-theme=dark]) .p3-vv::before{background:color-mix(in srgb,var(--v) 16%,var(--bg))}
+.p3-vv :is(main,section,.k-sec){background:transparent !important}
+.p3-tab{background:color-mix(in srgb,var(--sf) 70%,transparent)}
 /* מצב גלילה (נדלק בסקריפט) */
 .zoom3 .ph-pin{position:sticky;z-index:40;isolation:isolate}.zoom3 .ph,.zoom3 .ph *{overflow-anchor:none}
 .zoom3 .ph-pin::before{content:"";position:absolute;inset:-40px calc(50% - 50vw) -100vh;z-index:-1;background:var(--bg)}
@@ -4313,6 +4321,9 @@ h2.h3{font-size:1.1rem;margin:18px 0 6px;font-weight:800;letter-spacing:normal}
 .k-head p{margin:0;color:var(--mut);max-width:38ch;line-height:1.55}
 .k-more{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:600;color:var(--ink);text-decoration:none;white-space:nowrap;transition:color .2s}
 .k-more:hover{color:var(--k-acc)}
+.k-all{display:flex;justify-content:center;margin-top:clamp(28px,4vw,44px)}
+.k-all .btn{min-width:min(320px,100%);justify-content:center;gap:10px;font-size:1.2rem;font-weight:700;padding:18px 40px;min-height:62px}
+.k-all .arr{width:1.2em;height:1.2em}
 .k-sec .btn:not(.white){border-color:transparent}
 .fly.k-jobs{margin:0}
 /* מה בודקים: משרה לדוגמה עם סימונים שמתאימים לכללים */
@@ -4450,6 +4461,13 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{border-radius:var(-
 [data-theme=dark] .j-num{color:var(--hl)}
 :root:not([data-theme=dark]) .j-num{background:linear-gradient(to top,transparent .02em,color-mix(in srgb,var(--hl) 90%,transparent) .02em .4em,transparent .4em);padding:0 .08em}
 .job .wage small{font-size:.875rem;font-weight:500;color:var(--mut)}
+/* כרטיס משרה בתכלת, השכר בכחול בהיר */
+[data-theme=dark] .job{background:color-mix(in srgb,#38BDF8 15%,var(--sf));border-color:color-mix(in srgb,#7DD3FC 30%,transparent) !important}
+[data-theme=dark] .job:hover{border-color:color-mix(in srgb,#7DD3FC 55%,transparent) !important}
+[data-theme=dark] .job .j-num{color:#7DD3FC}
+:root:not([data-theme=dark]) .job{background:#E0F2FE;border-color:#BAE6FD}
+:root:not([data-theme=dark]) .job:hover{border-color:#7DD3FC}
+:root:not([data-theme=dark]) .job .j-num{color:#0284C7;background:none;padding:0}
 .job .fit{margin-inline-start:auto}
 .job .j-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:0;border-top:1px solid var(--k-hair);border-bottom:1px solid var(--k-hair);color:inherit;font-weight:400}
 .j-facts>div{min-width:0;padding:10px 0}
@@ -5480,8 +5498,9 @@ T["home"] = """{% extends 'base' %}{% block c %}
 </section>
 {% set alljobs = (hero|list) + (rest|list) %}
 <section class="k-sec" id="rec">
-<header class="k-head"><h2>משרות פתוחות עכשיו</h2><p>המשרות האחרונות שעלו לאתר, מעסקים ומאנשים פרטיים. כולן עברו בדיקה.</p>{% if alljobs %}<a class="k-more" href="/jobs">לכל המשרות <svg class="i arr"><use href="#i-arrow"/></svg></a>{% endif %}</header>
+<header class="k-head"><h2>משרות פתוחות עכשיו</h2><p>המשרות האחרונות שעלו לאתר, מעסקים ומאנשים פרטיים. כולן עברו בדיקה.</p></header>
 {% if alljobs %}<div class="fly k-jobs">{% for j in alljobs[:6] %}<div class="fly-c" data-i="{{ loop.index0 }}">{% include 'card' %}</div>{% endfor %}</div>
+<div class="k-all"><a class="btn lg" href="/jobs">לכל המשרות <svg class="i arr"><use href="#i-arrow"/></svg></a></div>
 {% else %}<div class="xempty">{{ art('empty', 'art nart') }}<b>המשרות הראשונות בדרך</b><p>כל משרה עוברת בדיקה לפני שהיא עולה לאתר. מעסיקים: פרסמו את המשרה הראשונה. בני נוער: הירשמו עכשיו, ותהיו מוכנים להגיש מועמדות.</p>
 <div class="jcta"><a class="btn" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}
 </section>
