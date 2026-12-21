@@ -4464,7 +4464,9 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{border-radius:var(-
 /* כרטיס משרה בתכלת, השכר בכחול בהיר */
 [data-theme=dark] .job{background:color-mix(in srgb,#38BDF8 16%,var(--sf));border-color:color-mix(in srgb,#7DD3FC 32%,transparent) !important}
 [data-theme=dark] .job:hover{border-color:color-mix(in srgb,#7DD3FC 70%,transparent) !important}
-[data-theme=dark] .job .j-num{color:#7DD3FC}[data-theme=dark] .job{--mut:#BFD9E0}
+[data-theme=dark] :is(.job,.pv) .j-num{color:#7DD3FC}:root:not([data-theme=dark]) .pv .j-num{color:#0284C7;background:none;padding:0}
+/* במצב רשימה+פרטים שורת הסינון המקופלת כבר מוצגת, אז הכפתור הכפול יורד */
+main:has(.lay.split) .qc.adv{display:none}[data-theme=dark] .job{--mut:#BFD9E0}
 :root:not([data-theme=dark]) .job{background:#E0F2FE;border-color:#BAE6FD}
 :root:not([data-theme=dark]) .job:hover{border-color:#7DD3FC}
 :root:not([data-theme=dark]) .job .j-num{color:#0284C7;background:none;padding:0}
