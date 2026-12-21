@@ -549,6 +549,19 @@ def _mash(w):
                 or (len(w) >= 3 and w[-1] in "מנצ" and w not in ("בעמ", "מעמ"))       # בעברית תקינה מילה לא נגמרת במ/נ/צ רגילות
                 or (len(w) >= 6 and set(w) <= set("שדגכעיחלךף")))                    # מילה ארוכה רק משורת האמצע של המקלדת
 
+def rest_day_err(f, age, s, e):
+    """מנוחה שבועית לנוער (חוק עבודת הנוער): מתחת ל-18 אין עבודה בשבת, וגם לא בהיתר. ביום שישי, ערב יום המנוחה,
+    עד 7 שעות. השבת נכנסת בשקיעה, ובחורף זה כבר בסביבות 16:30, ולכן משמרת שישי צריכה להסתיים עד 16:00.
+    השעות במשרה חלות על כל הימים שסומנו, אז הבדיקה היא על השעות האלה."""
+    if age >= 18: return []
+    days = f.getlist("day") if hasattr(f, "getlist") else (f.get("day") or [])
+    err = []
+    if "ש" in days: err.append("עד גיל 18 אסור לעבוד בשבת, ואין על זה היתר. הורידו את שבת מהימים.")
+    if "ו" in days and 0 <= s < e <= 24:
+        if e - s > 7: err.append("ביום שישי נוער יכול לעבוד עד 7 שעות. קצרו את המשמרת או הורידו את שישי מהימים.")
+        elif e > 16: err.append("ביום שישי המשמרת של נוער צריכה להסתיים לפני כניסת השבת (בחורף בערך 16:30). קבעו סיום עד 16:00, או הורידו את שישי מהימים.")
+    return err
+
 def validate_job(f):
     err = []
     try:
@@ -566,6 +579,7 @@ def validate_job(f):
     elif s < 6 or e > 22: err.append("עד גיל 18 אסור לעבוד בין 22:00 ל-06:00.")
     tmin = TYPE_MIN_AGE.get(f.get("jtype"), 14)
     if age < tmin: err.append(f"בעבודה מסוג זה הגיל המינימלי באתר הוא {tmin}.")
+    err += rest_day_err(f, age, s, e)
     hrs, floor = max(e - s, 0), wage_floor(max(age, 14))
     if f.get("wage_period") == "month":
         need_m = round(floor * hrs * shifts_month(dpw_of(f)))
