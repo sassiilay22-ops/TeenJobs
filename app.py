@@ -1399,6 +1399,17 @@ def job_ld(j):
     return [d, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
         {"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate(crumbs)]}]
 
+@app.route("/job/<int:jid>/peek")
+def job_peek(jid):
+    """תצוגה מקוצרת של משרה, לחלונית שליד הרשימה בדף החיפוש (במסך רחב). הדף המלא נשאר /job/<id>."""
+    j = q(JOB_SQL + "AND j.id=?", (jid,), True) or abort(404)
+    uid = session.get("uid")
+    ap = uid and q("SELECT 1 FROM apps WHERE user_id=? AND job_id=?", (uid, jid), True)
+    emp = q("SELECT about FROM employers WHERE user_id=?", (j["employer_id"],), True)
+    r = app.make_response(render_template("jpeek", j=j, ap=ap, emp=emp))
+    r.headers["X-Robots-Tag"] = "noindex"; r.headers["Cache-Control"] = "private, no-store"
+    return r
+
 @app.route("/job/<int:jid>")
 def job(jid):
     j = q(JOB_SQL + "AND j.id=?", (jid,), True) or abort(404)
@@ -3374,7 +3385,7 @@ a.kpi:hover{transform:translate(-3px,-3px);box-shadow:var(--sh2)}
 .wage{font-size:1.5rem;font-weight:900}.wage small{font-size:.82rem;font-weight:700;color:var(--mut)}
 .meta{display:flex;gap:14px;flex-wrap:wrap;color:var(--mut);font-size:.86rem;font-weight:600}.foot{display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:10px;border-top:2px dashed var(--soft)}.go{font-weight:900;font-size:.88rem;color:var(--on);border:2px solid var(--on);border-radius:8px;padding:2px 9px}
 /* עמודי חיפוש ומשרה */
-.lay{display:grid;grid-template-columns:280px 1fr;gap:24px;align-items:start}.fl{position:sticky;top:90px}.fl summary{font-weight:900;cursor:pointer;margin-bottom:12px}
+.lay{display:grid;grid-template-columns:280px 1fr;gap:24px;align-items:start}.lay.split{grid-template-columns:minmax(0,1fr)}.lay.split .fl{position:static}.lay.split .fl:not([open]){padding:12px 20px}.lay.split .fl:not([open]) summary{margin:0}.lay.split .sv{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:24px;align-items:start}.lay.split #jl{grid-template-columns:1fr;gap:14px}.lay.split .job.sel{outline:2px solid var(--k-acc);outline-offset:-1px}.lay .jpv{position:sticky;top:90px;max-height:calc(100vh - 110px);overflow:auto;overscroll-behavior:contain;padding:0}.lay .jpv[aria-busy=true]{opacity:.55;transition:opacity .15s}.pv-h{padding:22px 26px 16px}.pv-t{font-size:1.5rem;line-height:1.25;margin:6px 0 4px}.pv-tags{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}.pv-top{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 26px;background:var(--sf);border-block:1px solid var(--k-hair);backdrop-filter:blur(8px)}.pv-top .wage{margin:0;display:flex;align-items:baseline;gap:6px}.pv-top .wage small{color:var(--mut);font-weight:500}.pv-cta{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.pv-b{padding:6px 26px 26px}.pv-b h3{font-size:1rem;margin:22px 0 6px}.pv-b p{line-height:1.7;margin:0}.pv-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:16px 0 0;border:1px solid var(--k-hair);border-radius:var(--r-m)}.pv-facts>div{padding:10px 14px;min-width:0}.pv-facts>div:nth-child(n+4){border-top:1px solid var(--k-hair)}.pv-facts>div:not(:nth-child(3n+1)){border-inline-start:1px solid var(--k-hair)}.pv-facts dt{font-size:.6875rem;color:var(--mut);font-weight:500}.pv-facts dd{margin:2px 0 0;font-weight:600;font-size:.875rem}.pv-facts bdi{font-family:var(--f-mono)}.pv-b .pnote{margin-top:16px}.fl{position:sticky;top:90px}.fl summary{font-weight:900;cursor:pointer;margin-bottom:12px}
 .jp{display:grid;grid-template-columns:1fr 340px;gap:24px;align-items:start}.side{position:sticky;top:92px}.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:18px 0}
 .facts div{background:var(--lv);border:2px solid var(--line);border-radius:12px;padding:10px 14px}.facts small{display:block;color:var(--mut);font-weight:700}
 details.q{margin-bottom:12px;padding:4px 18px}details.q summary{cursor:pointer;font-weight:800;padding:13px 0;list-style:none}details.q[open]{background:var(--lv)}details.q p{color:var(--mut);margin:0 0 14px}
@@ -5233,6 +5244,17 @@ T["card"] = """<article class="job"><a class="stretch" href="/job/{{j.id}}" aria
 <div class="j-tags">{% if promoted(j) %}<span class="tag promo">מקודמת</span>{% endif %}<span class="tag">{{j.duration|tr}}</span>{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if j.weekend %}<span class="tag p">סופי שבוע</span>{% endif %}{% if me and me.city and me.city==j.city %}<span class="tag">קרוב אליך</span>{% endif %}{% if not j.verified %}{% if j.ai_ok %}<span class="tag">נבדק אוטומטית</span>{% else %}<span class="tag o">לא מאומת</span>{% endif %}{% endif %}</div>
 <div class="foot"><small class="mut">פורסם {{ j.created|ago }}{% if j.cnt %} · <span class="stars">★</span> {{ '%.1f'|format(j.avg) }}{% endif %}</small><button type="button" class="cmpb" data-cmp="{{j.id}}" aria-pressed="false" aria-label="הוספה להשוואה: {{j.title}}">+ השוואה</button><span class="go">לצפייה במשרה</span></div></article>"""
 
+T["jpeek"] = """{% set per = {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') %}<div class="pv" data-id="{{j.id}}">
+<div class="pv-h"><span class="j-kick"><span>{{ j.jtype|tr }}</span><span class="j-no" dir="ltr">№{{ '%04d'|format(j.id) }}</span></span><h2 class="pv-t" id="pv-t">{{j.title}}</h2><div class="mut">{{j.business}} · {{j.city|tr}}</div>
+<div class="pv-tags">{% if j.verified %}<span class="tag g"><svg class="i"><use href="#i-shield"/></svg> מעסיק מאומת</span>{% elif j.ai_ok %}<span class="tag">נבדק אוטומטית, עדיין ללא אימות צוות</span>{% else %}<span class="tag o">מעסיק שטרם אומת – היזהרו ואל תמסרו מידע אישי</span>{% endif %}{% if j.account_type == 'private' %}<span class="tag"><svg class="i"><use href="#i-user"/></svg> מעסיק פרטי</span>{% endif %}</div></div>
+<div class="pv-top"><div class="wage"><b class="j-num">{{ '%g'|format(j.wage) }}</b> <small>₪ {{ per }}</small></div>
+<div class="pv-cta">{% if ap %}<span class="tag g"><svg class="i"><use href="#i-check"/></svg> כבר הגשת מועמדות למשרה הזו.</span>{% elif mode != 'employer' %}<a class="btn" href="{{ '/job/' ~ j.id ~ '#apply' if mode=='teen' else '/login?next=/job/' ~ j.id }}">הגשת מועמדות</a>{% endif %}<a class="btn ghost" href="/job/{{j.id}}">לדף המשרה המלא</a></div></div>
+<div class="pv-b"><dl class="pv-facts"><div><dt>שעות</dt><dd><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></dd></div><div><dt>גיל</dt><dd><bdi dir="ltr">{% if j.max_age %}{{ j.min_age }}–{{ j.max_age }}{% else %}{{ j.min_age }}+{% endif %}</bdi></dd></div><div><dt>ימים</dt><dd>{{ (j.days|days) or 'לפי תיאום' }}</dd></div><div><dt>תדירות</dt><dd>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</dd></div><div><dt>סוג</dt><dd>{{j.duration|tr}}</dd></div><div><dt>ניסיון</dt><dd>{{'לא נדרש' if j.no_exp else 'נדרש'}}</dd></div></dl>
+{% if j.account_type == 'private' %}<div class="pnote"><b>זו עבודה אצל אדם פרטי, לא בעסק.</b> לפני שהולכים: מספרים להורים לאן הולכים ומתי חוזרים, בפעם הראשונה מגיעים עם מבוגר או נפגשים במקום ציבורי, ולעולם לא משלמים כסף כדי לקבל עבודה. משהו מרגיש לא בסדר? דווחו לנו למטה.</div>{% endif %}
+<h3>מה עושים בעבודה?</h3><p style="white-space:pre-line">{{j.description}}</p>
+<h3>מה מחפשים?</h3><p style="white-space:pre-line">{{j.requirements or 'ללא דרישות מיוחדות'}}</p>
+<h3>{{ 'על המעסיק' if j.account_type == 'private' else 'על העסק' }}</h3><p><b>{{j.business}}</b><br>{{(emp.about if emp else '') or 'לא צוין'}}</p></div></div>"""
+
 T["jobs"] = """{% extends 'base' %}{% block c %}<h1 style="font-size:2rem">{{ h1 or 'חיפוש משרות' }}</h1>{% if intro %}<p class="lead" style="margin-bottom:18px">{{ intro }}</p>{% endif %}{% if rel %}<nav class="qchips relc" aria-label="אפשר לצמצם">{% for n, u in rel %}<a class="qc" href="{{u}}">{{n}}</a>{% endfor %}</nav>{% endif %}
 <form class="qbar" method="get" action="/jobs" role="search"><svg class="i"><use href="#i-search"/></svg><input type="search" name="q" value="{{a.q or ''}}" placeholder="מה בא לכם? בייביסיטר, מלצרות, שם של עסק..." aria-label="חיפוש משרות">{% for k, v in keep %}<input type="hidden" name="{{k}}" value="{{v}}">{% endfor %}<button class="btn">חיפוש</button></form>
 <div class="qchips">{% for name, href, on in quick %}<a class="qc{{ ' on' if on }}" href="{{href}}" aria-pressed="{{ 'true' if on else 'false' }}">{% if on %}<svg class="i"><use href="#i-check"/></svg> {% endif %}{{name}}</a>{% endfor %}<a class="qc adv" href="#fl" data-open="fl">סינון מתקדם{% if nadv %} <b>{{nadv}}</b>{% endif %}</a></div>
@@ -5256,7 +5278,16 @@ T["jobs"] = """{% extends 'base' %}{% block c %}<h1 style="font-size:2rem">{{ h1
 {% if mode != 'employer' %}<div class="alertb"><span class="ab-i"><svg class="i"><use href="#i-bell"/></svg></span><span class="ab-t"><b>קבלו מייל כשעולה משרה חדשה</b><small>{{ (at|tr) if at else 'כל סוגי העבודה' }} · {{ (ac|tr) if ac else 'בכל הארץ' }}</small></span>
 {% if me %}<form method="post" action="/alerts"><input type="hidden" name="city" value="{{ac}}"><input type="hidden" name="jtype" value="{{at}}"><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}"><button class="btn sm">הפעלת התראה</button></form>
 {% else %}<a class="btn sm" href="/register?role=teen">הרשמה והפעלת התראה</a>{% endif %}</div>{% endif %}
-{% if res %}<div class="grid">{% for j in res %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty nores">{{ art('empty', 'art nart') }}
+{% if res %}<div class="sv"><div class="grid" id="jl">{% for j in res %}{% include 'card' %}{% endfor %}</div><aside class="card jpv" id="jpv" hidden aria-labelledby="pv-t"></aside></div>
+<script>(()=>{const mq=matchMedia('(min-width:1180px)'),lay=document.querySelector('.lay'),pv=document.getElementById('jpv'),jl=document.getElementById('jl'),fl=document.getElementById('fl'),cache=new Map();let cur=0,ctl;
+const card=id=>jl.querySelector('.stretch[href$="/'+id+'"]')?.closest('.job');
+async function show(id,push){if(id==cur)return;cur=id;jl.querySelectorAll('.job.sel').forEach(c=>{c.classList.remove('sel');c.querySelector('.stretch').removeAttribute('aria-current')});const c=card(id);if(c){c.classList.add('sel');c.querySelector('.stretch').setAttribute('aria-current','true')}
+pv.setAttribute('aria-busy','true');ctl&&ctl.abort();ctl=new AbortController();try{let h=cache.get(id);if(!h){const r=await fetch('/job/'+id+'/peek',{signal:ctl.signal,credentials:'same-origin'});if(!r.ok)throw 0;h=await r.text();cache.set(id,h)}if(cur!=id)return;pv.innerHTML=h;pv.scrollTop=0}catch(e){if(e&&e.name=='AbortError')return;location.href='/job/'+id;return}pv.removeAttribute('aria-busy');
+if(push){const u=new URL(location);u.searchParams.set('j',id);history.replaceState(null,'',u)}}
+function on(){if(!mq.matches){lay.classList.remove('split');pv.hidden=true;if(fl)fl.style.removeProperty('display');return}lay.classList.add('split');pv.hidden=false;if(fl&&fl.open&&!location.hash)fl.open=false;
+const want=+new URLSearchParams(location.search).get('j'),first=jl.querySelector('.job .stretch');cur=0;show(want&&card(want)?want:+first.getAttribute('href').split('/').pop(),false)}
+jl.addEventListener('click',e=>{const a=e.target.closest('.stretch');if(!a||!lay.classList.contains('split')||e.ctrlKey||e.metaKey||e.shiftKey||e.button)return;e.preventDefault();show(+a.getAttribute('href').split('/').pop(),true)});
+mq.addEventListener('change',on);on()})()</script>{% else %}<div class="card empty nores">{{ art('empty', 'art nart') }}
 {% if chips %}<h2>לא מצאנו משרות שמתאימות לכל הסינונים</h2><p class="mut">נסו להסיר סינון אחד או שניים, או לחפש במילים אחרות.</p><a class="btn" href="{{clear}}">הצגת כל המשרות</a>
 {% else %}<h2>עדיין אין כאן משרות</h2><p class="mut">משרות חדשות עולות כל הזמן. בינתיים אפשר לעבור על המדריכים, ולחזור לבדוק בקרוב.</p><a class="btn" href="/guides">למדריכים לבני נוער</a>{% endif %}
 <div class="chips">{% for t in TYPES[:6] %}<a href="{{ TYPE_URL[t] }}">{{ t|tr }}</a>{% endfor %}</div></div>{% endif %}</section></div>{% endblock %}"""
@@ -6544,6 +6575,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 עבודה בסופי שבוע => Weekend jobs
 עבודה בחופשים => Holiday jobs
 הגשת מועמדות => Apply
+לדף המשרה המלא => Full job page
 המועמדות נשלחה => Application sent
 ההכנסה שלך גדלה => Your income grows
 נבדק על ידי הצוות => Checked by our team
