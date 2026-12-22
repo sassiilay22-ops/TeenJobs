@@ -286,7 +286,7 @@ def copy_from_old_db():
 copy_from_old_db()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "14.2"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "14.3"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
@@ -5296,9 +5296,9 @@ T["card"] = """<article class="job"><a class="stretch" href="/job/{{j.id}}" aria
 <div class="row top"><div class="grow"><span class="j-kick"><span>{{ j.jtype|tr }}</span></span><b class="jt">{{j.title}}</b><span class="j-biz">{{j.business}}{% if j.verified %} <svg class="i vf" aria-label="עסק מאומת"><use href="#i-shield"/></svg>{% endif %}</span></div>
 <form method="post" action="/fav/{{j.id}}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה"><svg class="i"><use href="#i-heart"/></svg></button></form></div>
 <div class="wage"><b class="j-num">{{ '%g'|format(j.wage) }}</b> <small>₪ {{ {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') }}</small>{% set fs = fit(j) %}{% if fs is not none %}<span class="fit {{ 'hi' if fs >= 75 else 'md' if fs >= 50 else 'lo' }}" title="לפי הגיל, העיר והניסיון בפרופיל שלך">{{fs}}% התאמה</span>{% endif %}</div>
-<dl class="meta j-facts"><div><dt>שעות</dt><dd><span dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</span></dd></div><div><dt>גיל</dt><dd><span dir="ltr">{% if j.max_age %}{{ j.min_age }}–{{ j.max_age }}{% else %}{{ j.min_age }}+{% endif %}</span></dd></div><div><dt>עיר</dt><dd>{{j.city|tr}}</dd></div></dl>
-<div class="j-tags">{% if promoted(j) %}<span class="tag promo">מקודמת</span>{% endif %}<span class="tag">{{j.duration|tr}}</span>{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if j.weekend %}<span class="tag p">סופי שבוע</span>{% endif %}{% if me and me.city and me.city==j.city %}<span class="tag">קרוב אליך</span>{% endif %}{% if not j.verified %}{% if j.ai_ok %}<span class="tag">נבדק אוטומטית</span>{% else %}<span class="tag o">לא מאומת</span>{% endif %}{% endif %}</div>
-<div class="foot"><small class="mut">פורסם {{ j.created|ago }}{% if j.cnt %} · <span class="stars">★</span> {{ '%.1f'|format(j.avg) }}{% endif %}</small><button type="button" class="cmpb" data-cmp="{{j.id}}" aria-pressed="false" aria-label="הוספה להשוואה: {{j.title}}">+ השוואה</button><span class="go">לצפייה במשרה</span></div></article>"""
+<p class="j-line"><span>{{j.city|tr}}</span><i aria-hidden="true">·</i><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi><i aria-hidden="true">·</i><span>{% if j.max_age %}גיל <bdi dir="ltr">{{ j.min_age }}–{{ j.max_age }}</bdi>{% else %}מגיל {{ j.min_age }}{% endif %}</span></p>
+{% set _tg = promoted(j) or j.no_exp or not j.verified %}{% if _tg %}<div class="j-tags">{% if promoted(j) %}<span class="tag promo">מקודמת</span>{% endif %}{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if not j.verified and not j.ai_ok %}<span class="tag o">לא מאומת</span>{% endif %}</div>{% endif %}
+<div class="foot"><small class="mut">פורסם {{ j.created|ago }}{% if j.cnt %} · <span class="stars">★</span> {{ '%.1f'|format(j.avg) }}{% endif %}</small><button type="button" class="cmpb" data-cmp="{{j.id}}" aria-pressed="false" aria-label="הוספה להשוואה: {{j.title}}">+ השוואה</button></div></article>"""
 
 T["jpeek"] = """{% set per = {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') %}<div class="pv" data-id="{{j.id}}">
 <div class="pv-h"><span class="j-kick"><span>{{ j.jtype|tr }}</span></span><h2 class="pv-t" id="pv-t">{{j.title}}</h2><div class="mut">{{j.business}} · {{j.city|tr}}</div>
@@ -7356,6 +7356,90 @@ def _pal(s):
         c = _pal_c(int(m.group(2)), int(m.group(3)), int(m.group(4)))
         return m.group(0) if c is None else "%s(%d,%d,%d" % (m.group(1), *c)
     return re.sub(r"(rgba?)\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})", rg, s)
+# 14.3: מערכת עיצוב אחידה. במקום עשרות ערכים שהצטברו עם הזמן (88 גדלי טקסט, 120 צבעים, צללים "קשים"),
+# כל ערך מעוגל לסולם קבוע. הקוד המקורי נשאר קריא, וההמרה קורית פעם אחת כשהאתר עולה.
+FS_SCALE = (.75, .8125, .875, 1, 1.125, 1.25, 1.5, 1.75, 2.25, 3, 4)
+FS_DISPLAY = ("clamp(2.4rem,5.2vw,4.5rem)", "clamp(2rem,4vw,3rem)", "clamp(1.6rem,3vw,2.25rem)")
+def _ds(css):
+    import math
+    def fs(m):
+        v = float(m.group(1)); best = min(FS_SCALE, key=lambda x: abs(math.log(x / v)))
+        return "font-size:%grem" % best
+    css = re.sub(r"font-size:\s*(\d*\.?\d+)rem(?![\w(])", fs, css)
+    def fc(m):
+        a, b = float(m.group(1)), float(m.group(2))
+        if a < 1.4: return m.group(0)
+        return "font-size:" + (FS_DISPLAY[0] if b >= 4 else FS_DISPLAY[1] if b >= 2.8 else FS_DISPLAY[2])
+    css = re.sub(r"font-size:\s*clamp\(\s*(\d*\.?\d+)rem\s*,\s*[\d.]+vw\s*,\s*(\d*\.?\d+)rem\s*\)", fc, css)
+    def rad(m):
+        v = float(m.group(1))
+        if v <= 0 or v > 22: return m.group(0)
+        return "border-radius:" + ("var(--r-s)" if v <= 7 else "var(--r-m)" if v <= 11 else "var(--r-l)")
+    css = re.sub(r"border-radius:\s*(\d*\.?\d+)px(?=\s*[;}!])", rad, css)
+    def shd(m):          # צל "קשיח" (היסט בלי טשטוש) -> צל רך מהסולם
+        def one(n):
+            x, y = abs(float(n.group(1))), abs(float(n.group(2)))
+            return n.group(0) if min(x, y) < 2 else ("var(--sh)" if max(x, y) <= 5 else "var(--sh2)")
+        return "box-shadow:" + re.sub(r"(-?\d*\.?\d+)px\s+(-?\d*\.?\d+)px\s+0\s+(?:var\(--[\w-]+\)|#[0-9A-Fa-f]{3,8})", one, m.group(1))
+    css = re.sub(r"box-shadow:([^;}]+)", shd, css)
+    # צבעים כמעט זהים (הפרש שלא רואים בעין) מאוחדים לגוון הנפוץ מביניהם
+    found = re.findall(r"#([0-9A-Fa-f]{6})\b", css); cnt = {}
+    for h in found: cnt[h.upper()] = cnt.get(h.upper(), 0) + 1
+    rgb = {h: (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)) for h in cnt}
+    keep, alias = [], {}
+    for h in sorted(cnt, key=lambda k: -cnt[k]):
+        tgt = next((k for k in keep if sum((a - b) ** 2 for a, b in zip(rgb[h], rgb[k])) <= 100), None)
+        if tgt and h not in _PAL_KEEP: alias[h] = tgt
+        else: keep.append(h)
+    if alias: css = re.sub(r"#([0-9A-Fa-f]{6})\b", lambda m: "#" + alias.get(m.group(1).upper(), m.group(1)), css)
+    return css
+
+DS_143 = """
+/* 14.3: פחות "נראה כמו AI" */
+:root{--r-s:6px;--r-m:10px;--r-l:14px;--r:14px;--r-sm:10px;--r-md:14px;--r-lg:14px}
+:root:not([data-theme=dark]){--bw:1px;--line:rgba(21,40,40,.14);--grid:transparent;
+  --sh:0 1px 2px rgba(21,40,40,.05),0 6px 18px -10px rgba(21,40,40,.18);--sh2:0 2px 6px rgba(21,40,40,.06),0 18px 40px -18px rgba(21,40,40,.26)}
+body,[data-theme=dark] body{background-image:none}
+main{animation:none}
+.tilt::after,.spot::before,.fin.spot::before,.fin-p,.ph-card::after,:root .dh.eh::before,.authside::before{display:none}
+:root:not([data-theme=dark]) .j-num{background:none;padding:0}
+/* כותרת ראשית: בלי בלוק מעבר הצבע. טקסט על רקע הדף, והטלפון בתלת-ממד נשאר */
+.ph-card,:root .ph-card,[data-theme=dark] .ph-card{background:transparent;color:var(--ink);border-radius:0;box-shadow:none;padding-inline:clamp(8px,2.4vw,32px)}
+.ph h1{color:var(--ink)}
+.ph-lead,.ph-chk,.ph .ph-kick,.ph .ph-kick *{color:var(--mut)}
+.ph-sb{background:var(--sf);border:1px solid var(--k-hair2,var(--line));-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--sh)}
+.ph-sb:focus-within{border-color:var(--v)}
+.ph-sb label{color:var(--mut)}
+.ph-sb .ph-city{border-inline-start-color:var(--k-hair2,var(--line))}
+.ph-sb input,.ph-sb select{color:var(--ink) !important}
+.ph-sb input::placeholder{color:var(--mut)}
+.ph-sb option{color:var(--ink);background:var(--sf)}
+.ph-go{background:var(--v);color:#fff}
+.ph-go:hover{transform:none;box-shadow:none;filter:brightness(1.1)}
+.ph-links a{color:var(--ink);text-decoration-color:color-mix(in srgb,var(--ink) 30%,transparent)}
+.ph-links a:hover{text-decoration-color:var(--ink)}
+@media(max-width:560px){.ph-sb .ph-city{border-top-color:var(--k-hair2,var(--line))}}
+/* בלוקים צבעוניים: צבע אחד אחיד במקום מעברי צבע */
+.k-end,:root .gcta,:root .dh.eh,:root .authside,:root [data-theme=dark] .authside{background:var(--v)}
+.dh:not(.eh),.hello,.pricec{background:var(--pl)}
+.fin{background:var(--on)}[data-theme=dark] .fin{background:#0F1C1C}
+[data-theme=dark] .btn.neon{background:#2D8077 !important}
+/* כרטיס משרה: שכר, כותרת, שורה אחת של פרטים */
+.job,:root:not([data-theme=dark]) .job{background:var(--sf);border:1px solid var(--k-hair2,var(--line))}
+[data-theme=dark] .job{background:var(--sf);border-color:var(--k-hair) !important}
+:root:not([data-theme=dark]) .job:hover{border-color:var(--v)}
+[data-theme=dark] .job:hover{border-color:var(--b) !important}
+.job .wage{margin:14px 0 6px}
+.j-line{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:0 0 14px;color:var(--mut);font-size:.875rem}
+.j-line>span:first-child{color:var(--ink);font-weight:600}
+.j-line i{font-style:normal;opacity:.6}
+.j-line bdi{font-variant-numeric:tabular-nums}
+.j-tags{padding:0 0 14px}
+.job .foot{margin:auto -20px 0;padding:10px 20px 12px;border-top:1px solid var(--k-hair,var(--line))}
+.job .foot::before,.job .foot::after{display:none}
+@media(max-width:560px){.job .foot{margin-inline:-16px;padding-inline:16px}}
+"""
+
 def _css_min(s):
     """מקטין את קובץ העיצוב שנשלח לדפדפן: בלי הערות ורווחים מיותרים. המקור באתר נשאר קריא."""
     out, i, n, code = [], 0, len(s), []
@@ -7373,7 +7457,7 @@ def _css_min(s):
         code.append(c); i += 1
     flush()
     return "".join(out).strip()
-CSS = _css_min(_pal(CSS))
+CSS = _css_min(_ds(_pal(CSS + DS_143)))
 CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
 try: JS_V = hashlib.sha256(open(os.path.join(app.static_folder, "home.js"), "rb").read()).hexdigest()[:10]
 except OSError: JS_V = "1"
