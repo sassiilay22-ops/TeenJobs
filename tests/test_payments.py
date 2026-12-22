@@ -51,7 +51,6 @@ def test_admin_can_make_it_free_for_all(client, make, pay_on):
     biz, uid = make.employer(); pay_on.ex("UPDATE employers SET paid=0 WHERE user_id=?", (uid,))
     e = client().login(biz, "employer")
     assert "/employer/pay" in e.get("/employer/job/0").headers.get("Location", "")
-    assert "תשלום חד-פעמי" in client().get("/").get_data(as_text=True)          # דף הבית מציג את המחיר לעסקים
     try:
         client().login(biz, "employer").post("/admin", {"act": "free_all_on"})
         assert not pay_on.free_all()                                              # מי שאינו מנהל לא יכול להדליק
@@ -60,7 +59,6 @@ def test_admin_can_make_it_free_for_all(client, make, pay_on):
         assert e.get("/employer/job/0").status_code == 200                       # עכשיו אפשר לפרסם בלי לשלם
         assert e.get("/employer/pay").status_code == 302
         assert e.post("/pay/create").status_code == 409
-        assert "תשלום חד-פעמי" not in client().get("/").get_data(as_text=True)
         assert "חינם לכל העסקים" in client().login("", admin=True).get("/admin").get_data(as_text=True)
         client().login("", admin=True).post("/admin", {"act": "free_all_off"})
         assert not pay_on.free_all() and "/employer/pay" in e.get("/employer/job/0").headers.get("Location", "")
