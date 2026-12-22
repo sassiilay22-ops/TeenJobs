@@ -3228,6 +3228,16 @@ def admin_growth(days=14):
     top = max(jobs + apps + [1])
     return dict(days=[k[8:10] + "/" + k[5:7] for k in keys], jobs=jobs, apps=apps, top=top, funnel=funnel, f0=max(funnel[0][1], 1), **extra)
 
+def job_dups():
+    """משרות כפולות באתר: אותו עסק, אותו שם משרה (בלי הבדלי רווחים ואותיות) ואותה עיר.
+    מחזיר {מספר משרה: מספר המשרה המקורית} רק לעותקים, כדי שבניהול יהיה קל למחוק אותם. המשרה הראשונה שפורסמה נחשבת למקורית."""
+    first, out = {}, {}
+    for j in q("SELECT id, employer_id, title, city FROM jobs WHERE approved=1 ORDER BY id"):
+        k = (j["employer_id"], " ".join((j["title"] or "").lower().split()), j["city"])
+        if k in first: out[j["id"]] = first[k]
+        else: first[k] = j["id"]
+    return out
+
 @app.route("/admin", methods=["GET", "POST"])
 def admin():
     if request.method == "POST" and request.form.get("code"):
@@ -3246,7 +3256,7 @@ def admin():
     if not is_admin(): return render_template("admin", ok=False)
     if request.method == "POST" and admin_action(request.form): return redirect(request.full_path.rstrip("?"))
     qs = request.args.get("q", "").strip()
-    live_sql = ("SELECT j.id,j.title,j.city,j.active,j.created,e.business,e.verified,(SELECT COUNT(*) FROM reports WHERE job_id=j.id) nrep "
+    live_sql = ("SELECT j.id,j.employer_id,j.title,j.city,j.active,j.created,e.business,e.verified,(SELECT COUNT(*) FROM reports WHERE job_id=j.id) nrep "
                 "FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.approved=1")
     live = q(live_sql + " AND (j.title LIKE ? OR e.business LIKE ?) ORDER BY j.id DESC LIMIT 200", (f"%{qs}%", f"%{qs}%")) if qs else q(live_sql + " ORDER BY j.id DESC LIMIT 200")
     stats = dict(live=q("SELECT COUNT(*) c FROM jobs WHERE approved=1 AND active=1", one=True)["c"],
@@ -3264,7 +3274,8 @@ def admin():
     if test: emps = [e for e in emps if test(e)]
     brmap = {}
     for b in q("SELECT * FROM branches ORDER BY employer_id, active DESC, id"): brmap.setdefault(b["employer_id"], []).append(b)
-    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(), trf=admin_traffic(), qs=qs, live=live, ek=ek, ekc=ekc, brmap=brmap,
+    dups = job_dups()
+    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(), trf=admin_traffic(), qs=qs, live=live, ek=ek, ekc=ekc, brmap=brmap, dups=dups,
                            emps=emps,
                            pend=q("SELECT j.id,j.title,j.city,j.description,j.min_age,j.ai_verdict,j.ai_note,e.business,e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.approved=0 ORDER BY j.id DESC"),
                            reps=q("""SELECT j.id job_id, j.title, j.approved, COUNT(*) n, MAX(r.reason) reason FROM reports r JOIN jobs j ON j.id=r.job_id
@@ -5028,7 +5039,7 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <table><thead><tr><th>יום</th><th>צפיות בדפים</th><th>ביקורים</th><th>מיילים</th></tr></thead><tbody>{% for d, v in trf.days %}<tr><td>{{d}}</td><td>{{v.views}}</td><td>{{v.visits}}</td><td>{{v.mail}}{% if v.mail_fail %} <span class="mut sm">({{v.mail_fail}} נכשלו)</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
 <h3>מאיפה מגיעים (7 ימים)</h3>{% if trf.src %}<div class="fn">{% for name, n in trf.src %}<div><span>{{ 'ישיר (קישור, וואטסאפ או הקלדה)' if name == 'direct' else name }}</span><b>{{n}}</b><i style="width:{{ (100 * n / trf.src_total)|round|int }}%"></i></div>{% endfor %}</div>{% else %}<p class="mut">עוד אין נתונים. הספירה מתחילה מהגרסה הזו.</p>{% endif %}
 <p class="mut sm">בוטים ודפי הניהול לא נספרים. אין עוגיות מעקב – רק מספרים לפי יום.{% if trf.blocks %} · {{trf.blocks}} הודעות צ'אט נחסמו השבוע במסנן.{% endif %}</p></details>
-<div class="kpis adm"><a class="kpi" href="#pend"><b>{{stats.pend}}</b>ממתינות לאישור</a><a class="kpi" href="#reps"><b>{{stats.reps}}</b>משרות עם דיווחים</a><a class="kpi" href="#live"><b>{{stats.live}}</b>משרות באוויר</a><a class="kpi" href="#emps"><b>{{stats.emps}}</b>עסקים</a><div class="kpi"><b>{{stats.users}}</b>משתמשים</div></div>
+<div class="kpis adm"><a class="kpi" href="#pend"><b>{{stats.pend}}</b>ממתינות לאישור</a><a class="kpi" href="#reps"><b>{{stats.reps}}</b>משרות עם דיווחים</a><a class="kpi" href="#live"><b>{{stats.live}}</b>משרות באוויר</a>{% if dups %}<a class="kpi" href="#live"><b>{{dups|length}}</b>משרות כפולות</a>{% endif %}<a class="kpi" href="#emps"><b>{{stats.emps}}</b>עסקים</a><div class="kpi"><b>{{stats.users}}</b>משתמשים</div></div>
 
 <h2 id="pend">ממתינות לאישור שלך</h2>{% for p in pend %}<div class="card adm-row"><div class="grow"><a href="/admin/job/{{p.id}}"><b><u>{{p.title}}</u></b></a> · {{p.business}} {% if not p.verified %}<span class="tag o">עסק לא מאומת</span>{% endif %} · {{p.city|tr}} · מגיל {{p.min_age}}
 <p class="mut sm clamp">{{p.description}}</p>{% if p.ai_note %}<span class="tag {{ 'g' if p.ai_verdict=='approve' else 'o' }}">Claude: {{p.ai_verdict}}</span> <small class="mut">{{p.ai_note}}</small>{% endif %}</div>
@@ -5041,7 +5052,7 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 {% else %}<div class="card empty">אין דיווחים</div>{% endfor %}
 
 <h2 id="live">כל המשרות באתר</h2><form class="sbar mini" method="get" action="/admin#live"><label class="fld"><svg class="i"><use href="#i-search"/></svg><input name="q" value="{{qs}}" placeholder="חיפוש לפי שם משרה או עסק"></label><button class="btn sm">חיפוש</button></form>
-{% for j in live %}<div class="card adm-row"><div class="grow"><a href="/admin/job/{{j.id}}"><b><u>{{j.title}}</u></b></a> · {{j.business}} · {{j.city|tr}} {% if not j.active %}<span class="tag">מושהית</span>{% endif %}{% if not j.verified %}<span class="tag o">עסק לא מאומת</span>{% endif %}{% if j.nrep %}<span class="tag p">{{j.nrep}} דיווחים</span>{% endif %}</div>
+{% for j in live %}<div class="card adm-row"><div class="grow"><a href="/admin/job/{{j.id}}"><b><u>{{j.title}}</u></b></a> · {{j.business}} · {{j.city|tr}} {% if not j.active %}<span class="tag">מושהית</span>{% endif %}{% if not j.verified %}<span class="tag o">עסק לא מאומת</span>{% endif %}{% if j.nrep %}<span class="tag p">{{j.nrep}} דיווחים</span>{% endif %}{% if dups.get(j.id) %}<span class="tag p">כפולה של <a href="/admin/job/{{dups[j.id]}}"><u>משרה {{dups[j.id]}}</u></a></span>{% endif %}</div>
 <form method="post" class="acts"><input type="hidden" name="id" value="{{j.id}}"><a class="btn sm ghost" href="/job/{{j.id}}">צפייה</a><button class="btn sm ghost" name="act" value="hide">הורדה מהאתר</button><button class="btn sm danger" name="act" value="delete_job" data-confirm="למחוק את המשרה לגמרי?">מחיקה</button></form></div>
 {% else %}<div class="card empty">לא נמצאו משרות</div>{% endfor %}
 
