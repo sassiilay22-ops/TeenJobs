@@ -2,7 +2,7 @@
 אף בדיקה לא נוגעת במסד הנתונים האמיתי (Neon)."""
 import os, sys, tempfile, pytest
 
-for k in ("DATABASE_URL", "BREVO_API_KEY", "RESEND_API_KEY", "PAYPAL_CLIENT_ID", "PAYPAL_SECRET", "ANTHROPIC_API_KEY", "RENDER", "PRODUCTION"):
+for k in ("DATABASE_URL", "BREVO_API_KEY", "RESEND_API_KEY", "PAYPAL_CLIENT_ID", "PAYPAL_SECRET", "ANTHROPIC_API_KEY", "EXPLABS_API_KEY", "EXPLABS_MODEL", "RENDER", "PRODUCTION"):
     os.environ.pop(k, None)
 _tmp = tempfile.mkdtemp()
 os.environ["SQLITE_PATH"] = os.path.join(_tmp, "test.db")
