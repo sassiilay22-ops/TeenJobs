@@ -68,10 +68,10 @@ def test_home_buttons_lead_guests_to_post(client):
 
 def test_branch_manager_page(client, mod):
     c = client(ip="10.97.0.6"); page = c.get("/biz").get_data(as_text=True)
-    assert "צריכים עובדים צעירים?" in page and 'href="/post"' in page and "wa.me" in page and "/qr?u=" in page
+    assert "עובדים צעירים לסניף שלכם" in page and 'href="/post"' in page and "wa.me" in page and "/qr?u=" in page
     assert "/biz" in c.get("/sitemap.xml").get_data(as_text=True)
     c.get("/lang/en"); en = c.get("/biz").get_data(as_text=True)
-    assert "Need young workers?" in en and "משהו השתבש" not in en
+    assert "Young staff for your branch" in en and "משהו השתבש" not in en
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node לא מותקן")

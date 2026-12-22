@@ -16,7 +16,7 @@ def test_public_pages_load(client, lang):
         assert "TeenJobs" in title, p
 
 def test_404_page(client):
-    r = client().get("/no-such-page"); assert r.status_code == 404 and "404" in r.get_data(as_text=True)
+    r = client().get("/no-such-page"); assert r.status_code == 404 and "הדף לא נמצא" in r.get_data(as_text=True)
 
 def test_sitemap_and_robots(client, make):
     _, uid = make.employer(); jid = make.job(uid)

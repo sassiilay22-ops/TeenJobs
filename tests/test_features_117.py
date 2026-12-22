@@ -22,9 +22,9 @@ def test_fit_shown_to_teen_only_and_sort(client, make, mod):
     near = make.job(uid, title="משרה קרובה", city="חיפה")
     e = make.user(age=16, city="אילת"); c = client().login(e, "teen")
     b = c.get("/jobs?sort=rel").get_data(as_text=True)
-    assert "% התאמה" in b
+    assert 'class="fit' in b
     assert b.index("משרה רחוקה") < b.index("משרה קרובה")             # המשרה בעיר שלו קודם
-    assert "% התאמה" not in client().get("/jobs").get_data(as_text=True)   # אורח: בלי ציון
+    assert 'class="fit' not in client().get("/jobs").get_data(as_text=True)   # אורח: בלי ציון
 
 
 def test_job_page_has_earnings_calculator(client, make):

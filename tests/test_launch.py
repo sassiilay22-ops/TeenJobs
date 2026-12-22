@@ -28,7 +28,7 @@ def test_legal_pages_are_final_and_complete(client):
     for p in ("/privacy", "/terms", "/support"):
         assert "טיוטה" not in client().get(p).get_data(as_text=True), p
     b = client().get("/privacy").get_data(as_text=True)
-    for word in ("Brevo", "PayPal", "Render", "Neon", "Google Fonts", "עוגיית", "קטינים", "למחוק את החשבון"):
+    for word in ("Brevo", "PayPal", "Render", "Supabase", "Google Fonts", "עוגיית", "קטינים", "למחוק את החשבון"):
         assert word in b, word
 
 def test_english_legal_pages_have_no_hebrew(client):
