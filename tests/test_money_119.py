@@ -130,3 +130,16 @@ def test_refund_of_boost_cancels_it_and_keeps_listing(client, make, mod, paypal)
     with mod.app.test_request_context(): mod.admin_action({"act": "refunded", "id": str(pid)})
     assert mod.q("SELECT boost_until FROM jobs WHERE id=?", (jid,), True)["boost_until"] is None
     assert mod.q("SELECT paid, paid_tier FROM employers WHERE user_id=?", (uid,), True)["paid"] == 1     # תשלום הפרסום לא נפגע
+
+
+def test_maintenance_mode(client, mod, monkeypatch):
+    monkeypatch.setattr(mod, "MAINTENANCE", True)
+    r = client().get("/jobs", headers={"User-Agent": "Mozilla/5.0"})
+    assert r.status_code == 200 and "האתר בשיפוץ" in r.get_data(as_text=True) and r.headers["X-Maintenance"] == "1"
+    assert client().get("/", headers={"User-Agent": "Googlebot/2.1"}).status_code == 503     # למנועי חיפוש: זמני
+    assert client().post("/login", data={"email": "a@b.c", "password": "x"}).status_code in (200, 503)
+    assert "האתר בשיפוץ" in client().post("/login", data={"email": "a@b.c"}).get_data(as_text=True)
+    assert client().get("/health").get_data(as_text=True) == "ok"
+    assert "X-Maintenance" in client().get("/sw.js").get_data(as_text=True)
+    monkeypatch.setattr(mod, "MAINTENANCE", False)
+    assert "האתר בשיפוץ" not in client().get("/jobs").get_data(as_text=True)

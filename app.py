@@ -39,6 +39,8 @@ AI_WEB_SEARCH = os.environ.get("AI_WEB_SEARCH", "0") == "1"     # 1 = Claude מ�
 AI_ON = bool(ANTHROPIC_API_KEY)
 REGISTRY_RES = "f004176c-b85f-4542-8901-7b3176f9a054"   # מאגר רשם החברות הפתוח ב-data.gov.il (חינם, בלי מפתח)
 PROD = bool(os.environ.get("RENDER") or os.environ.get("PRODUCTION"))
+# מצב תחזוקה: כל האתר מציג "האתר בשיפוץ". באתר החי דולק כברירת מחדל בגרסה הזו; לפתיחה: MAINTENANCE=0 ב-Render
+MAINTENANCE = os.environ.get("MAINTENANCE", "1" if PROD else "0").strip().lower() not in ("0", "", "off", "false", "no")
 # ---------- תשלום על פרסום עסק (PayPal: חשבון PayPal או כרטיס אשראי) ----------
 PAYPAL_CLIENT_ID = os.environ.get("PAYPAL_CLIENT_ID", "").strip()
 PAYPAL_SECRET = os.environ.get("PAYPAL_SECRET", "").strip()
@@ -284,7 +286,7 @@ def copy_from_old_db():
 copy_from_old_db()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "14.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "14.2"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
@@ -758,6 +760,27 @@ def favicon():          # אייקון TJ (מה ש-Google והדפדפן מצי�
 def logo():
     r = app.response_class(base64.b64decode(LOGO_B64), mimetype="image/png")
     r.headers["Cache-Control"] = "public, max-age=604800"; return r
+
+_MAINT_OPEN = ("/health", "/static/", "/sw.js", "/robots.txt", "/favicon.ico", "/offline", "/waking", "/manifest")
+_BOT_RE = re.compile(r"bot|crawl|spider|slurp|facebookexternalhit|preview", re.I)
+
+@app.before_request
+def _maintenance():
+    """מצב תחזוקה: כל דף מחזיר מסך "האתר בשיפוץ". למנועי חיפוש: 503 (זמני, לא מוחקים מהאינדקס).
+    לאנשים: 200, כי ה-Service Worker הישן אצל מבקרים חוזרים הופך 503 למסך "מתעוררים" שמתרענן בלי סוף."""
+    if not MAINTENANCE or request.path.startswith(_MAINT_OPEN): return None
+    bot = bool(_BOT_RE.search(request.headers.get("User-Agent", "")))
+    return (_pal(MAINT_HTML), 503 if bot else 200,
+            {"Cache-Control": "no-store", "Retry-After": "86400", "X-Maintenance": "1", "X-Robots-Tag": "noindex" if not bot else "noarchive"})
+
+MAINT_HTML = """<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>האתר בשיפוץ | TeenJobs</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#140B09;color:#fbf5ec;font:17px/1.65 system-ui,sans-serif;text-align:center;padding:24px}
+main{max-width:520px}img{width:170px;height:auto;animation:b 2.2s ease-in-out infinite}@keyframes b{50%{transform:translateY(-8px) rotate(-3deg)}}
+b.l{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:14px;background:#6B1D2E;font-size:1.25rem;margin-bottom:10px}
+h1{margin:14px 0 6px;font-size:1.7rem}p{margin:0 0 10px;color:#D9C3B0}small{color:#D9A47E}@media(prefers-reduced-motion:reduce){img{animation:none}}</style></head>
+<body><main><b class="l">TJ</b><br><img src="/static/mascot.webp?v=2" alt="" width="560" height="489"><h1>האתר בשיפוץ 🛠️</h1>
+<p>אנחנו משדרגים את TeenJobs ונחזור לפעול בתחילת ינואר.<br>המשרות והחשבונות שלכם שמורים, ושום דבר לא נמחק.</p>
+<p>תודה על הסבלנות!</p><small dir="ltr">TeenJobs is under maintenance. We'll be back in early January.</small></main></body></html>"""
 
 @app.before_request
 def _csrf():                       # הגנת CSRF לכל טופס POST
@@ -7373,7 +7396,7 @@ self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;c
 if(r.mode==='navigate'){
 // השרת החינמי "נרדם" אחרי זמן בלי כניסות ומתעורר לאט: אם אין תשובה תוך 4 שניות (או שהשרת עונה 502/503), מציגים מסך המתנה שמתרענן לבד
 const net=fetch(r);let t;const slow=new Promise(ok=>{t=setTimeout(()=>ok('slow'),4000)});
-e.respondWith(Promise.race([net,slow]).then(x=>{clearTimeout(t);if(x==='slow'||x.status===502||x.status===503)return caches.match(WAKE).then(w=>w||net);return x})
+e.respondWith(Promise.race([net,slow]).then(x=>{clearTimeout(t);if(x==='slow'||x.status===502||(x.status===503&&!x.headers.get('X-Maintenance')))return caches.match(WAKE).then(w=>w||net);return x})
 .catch(()=>{clearTimeout(t);return caches.match(OFF)}));return}
 if(u.pathname.startsWith('/static/')||u.pathname.startsWith('/s/')){e.respondWith(caches.match(r).then(m=>m||fetch(r).then(res=>{if(res.ok){const cp=res.clone();caches.open(C).then(c=>c.put(r,cp))}return res})))}});"""
 
