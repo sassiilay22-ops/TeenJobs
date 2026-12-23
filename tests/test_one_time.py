@@ -13,6 +13,9 @@ def _once(mod, d, **kw):
              days_per_week="3", duration=mod.ONCE, job_date=d.isoformat(), description="להוציא את הכלב שלנו לטיול של שעה בשכונה, פעם אחת בלבד", requirements="")
     f.update(kw); return f
 
+def _sweep(mod):
+    with mod.app.test_request_context(): mod.stale_jobs()
+
 def _private(make, mod, client, ip):
     e = make.user(name="דנה", age=None); uid = mod.q("SELECT id FROM users WHERE email=?", (e,), True)["id"]
     c = client(ip=ip).login(e, "employer")
@@ -72,9 +75,9 @@ def test_one_time_page_and_expiry(client, make, mod):
         ld = mod.job_ld(mod.q("SELECT j.*, e.business FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.id=?", (jid,), True))
     assert ld[0]["validThrough"].startswith(tue.isoformat() + "T18:00") and ld[0]["employmentType"] == "TEMPORARY"
     # לפני התאריך נשארת, אחרי התאריך יורדת לבד (בלי מייל "עדיין רלוונטית?")
-    mod.stale_jobs(); assert mod.q("SELECT active FROM jobs WHERE id=?", (jid,), True)["active"] == 1
+    _sweep(mod); assert mod.q("SELECT active FROM jobs WHERE id=?", (jid,), True)["active"] == 1
     mod.ex("UPDATE jobs SET job_date=? WHERE id=?", ((mod.il_today() - timedelta(days=1)).isoformat(), jid))
-    mod.stale_jobs(); assert mod.q("SELECT active FROM jobs WHERE id=?", (jid,), True)["active"] == 0
+    _sweep(mod); assert mod.q("SELECT active FROM jobs WHERE id=?", (jid,), True)["active"] == 0
 
 
 def test_cannot_apply_after_date(client, make, mod):
