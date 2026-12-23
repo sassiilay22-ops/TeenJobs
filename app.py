@@ -353,6 +353,13 @@ def _run(sql, a=()):
                 _drop_db()
     return db().execute(sql, a)
 
+def ex_in(sql, ids, a=()):
+    """מריץ פקודה עם "IN (...)" על רשימת מזהים, בשאילתה אחת לכל 500 (במקום שאילתה לכל שורה). sql מכיל {in}."""
+    ids = list(ids)
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        ex(sql.format(**{"in": ",".join("?" * len(part))}), tuple(a) + tuple(part))
+
 def q(sql, a=(), one=False):
     r = _run(sql, a).fetchall()
     return (r[0] if r else None) if one else r
@@ -609,11 +616,16 @@ def need_admin(fn):
         return fn(*a, **k)
     return w
 
+def purge_jobs(where, a):
+    """מוחק משרות לגמרי (לפי תנאי על jobs), עם כל המועמדויות, ההודעות, השמירות, הדירוגים והדיווחים שלהן. מספר קבוע של שאילתות."""
+    ids = f"SELECT id FROM jobs WHERE {where}"
+    ex(f"DELETE FROM messages WHERE app_id IN (SELECT id FROM apps WHERE job_id IN ({ids}))", a)
+    for t in ("apps", "favs", "ratings", "reports"): ex(f"DELETE FROM {t} WHERE job_id IN ({ids})", a)
+    ex(f"DELETE FROM jobs WHERE {where}", a)
+
 def purge_job(jid):
     """מוחק משרה לגמרי, עם כל המועמדויות, השמירות, הדירוגים והדיווחים שלה."""
-    ex("DELETE FROM messages WHERE app_id IN (SELECT id FROM apps WHERE job_id=?)", (jid,))
-    for t in ("apps", "favs", "ratings", "reports"): ex(f"DELETE FROM {t} WHERE job_id=?", (jid,))
-    ex("DELETE FROM jobs WHERE id=?", (jid,))
+    purge_jobs("id=?", (jid,))
 
 def job_brief(jid):
     """תקציר משרה למיילים למנהל."""
@@ -1485,8 +1497,11 @@ def stat_flush(force=False):
     if not force and time.time() - _ST["t"] < 60: return
     with _ST_LOCK: c, _ST["c"], _ST["t"] = _ST["c"], {}, time.time()
     try:
-        for (d, k), n in c.items():
-            ex("INSERT INTO stats(d, k, n) VALUES(?,?,?) ON CONFLICT(d, k) DO UPDATE SET n=stats.n+excluded.n", (d, k, n))
+        rows = [(d, k, n) for (d, k), n in c.items()]
+        for i in range(0, len(rows), 300):
+            part = rows[i:i + 300]
+            ex("INSERT INTO stats(d, k, n) VALUES " + ",".join(["(?,?,?)"] * len(part)) + " ON CONFLICT(d, k) DO UPDATE SET n=stats.n+excluded.n",
+               tuple(v for r in part for v in r))
     except Exception as err: print("⚠ שמירת מונים נכשלה:", err)
 
 _BOT = re.compile(r"bot|crawl|spider|slurp|uptime|monitor|preview|facebookexternalhit|whatsapp|curl|python|wget|headless", re.I)
@@ -2200,18 +2215,22 @@ def _keep_ser(): return URLSafeTimedSerializer(app.secret_key, salt="keep-job")
 def stale_jobs(now=None):
     """משרה שפתוחה 30 יום: המעסיק מקבל מייל "עדיין רלוונטית?" עם כפתור אחד. לא ענה תוך 7 ימים: המשרה יורדת מהאתר (אפשר להחזיר בלחיצה)."""
     now = int(now or time.time())
-    for j in q("SELECT j.id, j.title, j.renewed, j.stale_sent, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.approved=1 AND j.active=1"):
-        if j["renewed"] is None:                      # משרה מלפני העדכון: מתחילים לספור מהיום
-            ex("UPDATE jobs SET renewed=? WHERE id=?", (now, j["id"])); continue
+    ex("UPDATE jobs SET renewed=? WHERE approved=1 AND active=1 AND renewed IS NULL", (now,))      # משרה מלפני העדכון: מתחילים לספור מהיום
+    rows = q("SELECT j.id, j.title, j.renewed, j.stale_sent, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.approved=1 AND j.active=1 AND j.renewed<?",
+             (now - min(STALE_DAYS, STALE_GRACE) * DAY + 1,))
+    ask = [j for j in rows if not j["stale_sent"] and now - j["renewed"] >= STALE_DAYS * DAY]
+    off = [j for j in rows if j["stale_sent"] and now - j["stale_sent"] >= STALE_GRACE * DAY]
+    ex_in("UPDATE jobs SET stale_sent=? WHERE id IN ({in})", [j["id"] for j in ask], (now,))
+    ex_in("UPDATE jobs SET active=0 WHERE id IN ({in})", [j["id"] for j in off])
+    ask_ids = {j["id"] for j in ask}
+    for j in ask + off:
         keep = f"{site()}/job/keep/{_keep_ser().dumps(j['id'])}"
-        if not j["stale_sent"] and now - j["renewed"] >= STALE_DAYS * DAY:
-            ex("UPDATE jobs SET stale_sent=? WHERE id=?", (now, j["id"]))
+        if j["id"] in ask_ids:
             mail_async(j["email"], f"{BRAND} – המשרה \"{j['title']}\" עדיין רלוונטית?",
                        f"שלום,\nהמשרה \"{j['title']}\" מפורסמת אצלנו כבר חודש.\n"
                        f"אם אתם עדיין מחפשים עובדים, לחצו כאן כדי להשאיר אותה באתר לחודש נוסף:\n{keep}\n\n"
                        f"אם כבר מצאתם עובד, אין צורך לעשות כלום: בעוד {STALE_GRACE} ימים המשרה תרד מהאתר לבד, כדי שבני נוער לא יגישו מועמדות למשרה שכבר אוישה.")
-        elif j["stale_sent"] and now - j["stale_sent"] >= STALE_GRACE * DAY:
-            ex("UPDATE jobs SET active=0 WHERE id=?", (j["id"],))
+        else:
             mail_async(j["email"], f"{BRAND} – המשרה \"{j['title']}\" הורדה מהאתר",
                        f"שלום,\nלא קיבלנו אישור שהמשרה \"{j['title']}\" עדיין רלוונטית, ולכן הורדנו אותה מהאתר.\n"
                        f"עדיין מחפשים? מחזירים אותה בלחיצה אחת:\n{keep}")
@@ -2234,21 +2253,25 @@ def nudge_apps(now=None):
     rows = q("""SELECT a.id, a.user_id, a.created, a.nudge, a.status, j.id job_id, j.title, j.city, j.employer_id, eu.email emp_email, tu.email teen_email
                 FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users eu ON eu.id=j.employer_id JOIN users tu ON tu.id=a.user_id
                 WHERE a.nudge IN (0, 1) AND a.status IN ('התקבלה', 'נצפתה')""")
-    emp = {}
+    replied = {r["app_id"] for r in q("""SELECT DISTINCT m.app_id FROM messages m JOIN apps a ON a.id=m.app_id JOIN jobs j ON j.id=a.job_id
+                                          WHERE m.sender_id=j.employer_id AND a.nudge IN (0, 1) AND a.status IN ('התקבלה', 'נצפתה')""")}
+    emp, to1, to2, teens = {}, [], [], []
     for a in rows:
-        if q("SELECT 1 FROM messages WHERE app_id=? AND sender_id=?", (a["id"], a["employer_id"]), True):
-            ex("UPDATE apps SET nudge=2 WHERE id=?", (a["id"],)); continue          # המעסיק כבר ענה בצ'אט
+        if a["id"] in replied: to2.append(a["id"]); continue          # המעסיק כבר ענה בצ'אט
         age = now - _epoch(a["created"])
         if a["nudge"] == 0 and age >= NUDGE_EMP * DAY:
-            ex("UPDATE apps SET nudge=1 WHERE id=?", (a["id"],))
+            to1.append(a["id"])
             emp.setdefault(a["emp_email"], {}).setdefault((a["job_id"], a["title"]), 0)
             emp[a["emp_email"]][(a["job_id"], a["title"])] += 1
         elif a["nudge"] == 1 and age >= NUDGE_TEEN * DAY:
-            ex("UPDATE apps SET nudge=2 WHERE id=?", (a["id"],))
-            mail_async(a["teen_email"], f"{BRAND} – עדכון על המועמדות שלך: {a['title']}",
-                       f"שלום!\nהגשת מועמדות למשרה \"{a['title']}\" לפני שבועיים, והמעסיק עוד לא ענה.\n"
-                       "זה קורה, ולא אומר שום דבר עליך. לפעמים המשרה כבר אוישה או שהמעסיק עמוס.\n"
-                       f"כדאי להגיש מועמדות גם למשרות נוספות. הנה משרות פתוחות עכשיו:\n{site()}/jobs\n\nבהצלחה!")
+            to2.append(a["id"]); teens.append(a)
+    ex_in("UPDATE apps SET nudge=1 WHERE id IN ({in})", to1)
+    ex_in("UPDATE apps SET nudge=2 WHERE id IN ({in})", to2)
+    for a in teens:
+        mail_async(a["teen_email"], f"{BRAND} – עדכון על המועמדות שלך: {a['title']}",
+                   f"שלום!\nהגשת מועמדות למשרה \"{a['title']}\" לפני שבועיים, והמעסיק עוד לא ענה.\n"
+                   "זה קורה, ולא אומר שום דבר עליך. לפעמים המשרה כבר אוישה או שהמעסיק עמוס.\n"
+                   f"כדאי להגיש מועמדות גם למשרות נוספות. הנה משרות פתוחות עכשיו:\n{site()}/jobs\n\nבהצלחה!")
     for em, jobs in emp.items():
         lines = "\n".join(f"• {t}: {n} {'מועמד/ת' if n == 1 else 'מועמדים'} – {site()}/employer/job/{jid}/applicants" for (jid, t), n in jobs.items())
         mail_async(em, f"{BRAND} – יש מועמדים שמחכים לתשובה",
@@ -2259,10 +2282,11 @@ def nudge_apps(now=None):
 def pro_reminders(now=None):
     """3 ימים לפני שמנוי פרו נגמר: מייל תזכורת אחד (אין חידוש אוטומטי, אז לא מחייבים אף אחד בהפתעה)."""
     now = int(now or time.time())
+    done = {r["k"] for r in q("SELECT k FROM settings WHERE k LIKE ?", ("proremind:%",))}      # כפרמטר: ב-Postgres "%" בתוך השאילתה עצמה נשבר
     for e in q("SELECT e.user_id, e.pro_until, u.email FROM employers e JOIN users u ON u.id=e.user_id WHERE e.pro_until>? AND e.pro_until<=?",
                (now, now + 3 * DAY)):
         k = "proremind:%d:%d" % (e["user_id"], e["pro_until"])
-        if get_setting(k): continue
+        if k in done: continue
         put_setting(k, "1")
         mail_async(e["email"], f"{BRAND} – מנוי הפרו שלכם מסתיים בעוד כמה ימים",
                    f"שלום,\nמנוי הפרו שלכם מסתיים ב-{dmy_f(e['pro_until'])}. אחרי זה המשרות יחזרו להופיע לפי הסדר הרגיל.\n"
@@ -2831,8 +2855,7 @@ def purge_stats(now=None):
 def purge_drafts(now=None):
     """טיוטות שאף אחד לא השלים תוך 7 ימים נמחקות."""
     now = int(now or time.time())
-    for r in q("SELECT token, created FROM drafts"):
-        if now - _epoch(r["created"]) > 7 * DAY: ex("DELETE FROM drafts WHERE token=?", (r["token"],))
+    ex_in("DELETE FROM drafts WHERE token IN ({in})", [r["token"] for r in q("SELECT token, created FROM drafts") if now - _epoch(r["created"]) > 7 * DAY])
 
 @app.route("/post", methods=["GET", "POST"])
 def post_job():
@@ -3192,7 +3215,7 @@ def admin_action(f):
         u = q("SELECT email FROM users WHERE id=?", (n,), True)
         if u and (u["email"] or "").lower() in ADMINS: flash("אי אפשר לחסום מנהל."); return True
         refund_alert(n, "המשתמש נחסם והעסק שלו נמחק." if act == "ban" else "העסק נמחק על ידי המנהל.")
-        for r in q("SELECT id FROM jobs WHERE employer_id=?", (n,)): purge_job(r["id"])
+        purge_jobs("employer_id=?", (n,))
         ex("DELETE FROM branches WHERE employer_id=?", (n,))
         ex("DELETE FROM employers WHERE user_id=?", (n,))
         if act == "ban": ex("UPDATE users SET banned=1 WHERE id=?", (n,)); flash("המשתמש נחסם, והעסק וכל המשרות שלו נמחקו.")
