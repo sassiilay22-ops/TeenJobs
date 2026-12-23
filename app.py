@@ -80,6 +80,8 @@ TYPES = ["בייביסיטר ועזרה לילדים", "דוג ווקר וטיפ
 # גיל מינימלי באתר לסוגי עבודה רגישים (מדיניות בטיחות של הפלטפורמה – אמתו מול החוק)
 TYPE_MIN_AGE = {"מטבח ופיצה": 16, "שליחויות": 16, "מסעדות וקפה – הגשה": 15, "קמעונאות וחנויות": 15}
 DURS = ["קבועה", "חד-פעמית"]
+ONCE = DURS[1]           # משרה חד-פעמית: תאריך אחד וחלון שעות, במקום ימים קבועים בשבוע
+ONCE_AHEAD = 60          # עד כמה ימים מראש אפשר לפרסם משרה חד-פעמית
 OTHER = "אחר"             # בחירה ב"אחר" פותחת שדה טקסט חופשי
 DAYS = ["א", "ב", "ג", "ד", "ה", "ו", "ש"]
 DAYS_EN = dict(zip(DAYS, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]))
@@ -102,7 +104,7 @@ BIZ_CATS = ["מסעדה / בית קפה", "רשת מזון / מזון מהיר",
             "אירועים ופנאי", "שירותים ומשרדים", "אחר"]
 PRIVATE_TYPES = [TYPES[0], TYPES[1], TYPES[2], TYPES[9], OTHER]          # מה שאדם פרטי צריך: בייביסיטר, כלבים, שיעורים, עזרה בבית
 BIZ_TYPES = [t for t in TYPES if t not in PRIVATE_TYPES] + [t for t in PRIVATE_TYPES if t != OTHER] + [OTHER]   # כל הסוגים, העסקיים קודם
-PRIVATE_TPL = ("babysit", "dog", "tutor"); BIZ_TPL = ("waiter", "shop", "camp", "tutor")
+PRIVATE_TPL = ("babysit", "dog", "dog_once", "tutor"); BIZ_TPL = ("waiter", "shop", "camp", "tutor")
 
 def classify(kind, branches=None, reg_no="", prev=None):
     """הסיווג כולו במקום אחד, לפי התשובות בהרשמה. מחזיר סוג חשבון, גודל עסק, מספר סניפים וסיבות לבדיקה ידנית.
@@ -193,6 +195,7 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("users", "terms_at TEXT"),
             ("users", "google_sub TEXT"),
             ("users", "parent_email TEXT"),
+            ("jobs", "job_date TEXT"),          # 14.3: תאריך העבודה במשרה חד-פעמית (YYYY-MM-DD, שעון ישראל). ריק במשרה קבועה
             ("jobs", "max_age INTEGER"),          # 10.0: גיל מקסימלי (לא חובה)      # 9.9: אימייל של הורה (לא חובה) – מקבל מייל כשמזמינים לראיון או כשמתקבלים        # המזהה הקבוע של חשבון Google שמחובר למשתמש (אם התחבר עם Google)
             ("jobs", "renewed BIGINT"),          # מתי המשרה עלתה לאוויר או שהמעסיק אישר שהיא עדיין רלוונטית (שניות)
             ("jobs", "stale_sent BIGINT"),       # מתי נשלח למעסיק "המשרה עדיין רלוונטית?"
@@ -400,6 +403,47 @@ def days_of(f):
     """הימים שסומנו בטופס, בסדר השבוע: 'א, ג, ה'."""
     return ", ".join(d for d in DAYS if d in f.getlist("day"))
 
+def il_today(ts=None):
+    """התאריך היום בשעון ישראל."""
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(ts or time.time(), ZoneInfo("Asia/Jerusalem")).date()
+
+def il_hour():
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Asia/Jerusalem")).hour
+
+def once_date(f):
+    """תאריך העבודה מהטופס של משרה חד-פעמית: (תאריך, None) או (None, הודעת שגיאה)."""
+    raw = (f.get("job_date") or "").strip()
+    if not raw: return None, "בחרו את התאריך של העבודה החד-פעמית."
+    try: d = date.fromisoformat(raw[:10])
+    except ValueError: return None, "תאריך העבודה אינו תקין."
+    t = il_today()
+    if d < t: return None, "תאריך העבודה כבר עבר. בחרו תאריך מהיום והלאה."
+    if d > t + timedelta(days=ONCE_AHEAD): return None, f"אפשר לפרסם משרה חד-פעמית עד {ONCE_AHEAD} יום מראש."
+    return d, None
+
+def once_err(f, age, s, e):
+    """בדיקות של משרה חד-פעמית: תאריך תקין, שכר לפי שעה או לעבודה, ומנוחה שבועית לנוער לפי היום בשבוע של התאריך."""
+    if f.get("duration") != ONCE: return []
+    d, err = once_date(f)
+    if err: return [err]
+    out = []
+    if f.get("wage_period") == "month": out.append("במשרה חד-פעמית משלמים לפי שעה או סכום כולל לעבודה, לא לפי חודש.")
+    if d == il_today() and 0 <= s < e <= 24 and e <= il_hour(): out.append("השעות שבחרתם להיום כבר עברו. בחרו שעות אחרות או תאריך אחר.")
+    if age < 18 and 0 <= s < e <= 24:      # חוק עבודת הנוער: בלי שבת, ושישי קצר שנגמר לפני כניסת השבת
+        if d.weekday() == 5: out.append("התאריך שבחרתם הוא שבת, ועד גיל 18 אסור לעבוד בשבת. בחרו יום אחר.")
+        elif d.weekday() == 4:
+            if e - s > 7: out.append("ביום שישי נוער יכול לעבוד עד 7 שעות. קצרו את המשמרת או בחרו יום אחר.")
+            elif e > 16: out.append("ביום שישי העבודה של נוער צריכה להסתיים לפני כניסת השבת (בחורף בערך 16:30). קבעו סיום עד 16:00, או בחרו יום אחר.")
+    return out
+
+def once_past(j):
+    """משרה חד-פעמית שהתאריך שלה כבר עבר."""
+    try: jd, du = j["job_date"], j["duration"]
+    except (KeyError, IndexError): return False
+    return du == ONCE and bool(jd) and str(jd)[:10] < il_today().isoformat()
+
 def pick(f, name, options):
     """ערך מרשימה נפתחת. אם נבחר "אחר" – הטקסט שהמשתמש כתב (אם הוא הגיוני)."""
     v = f.get(name, "")
@@ -416,6 +460,10 @@ JOB_TPL = {
  "dog": dict(label="דוג ווקר", title="דוג ווקר לטיולים אחר הצהריים", jtype=TYPES[1], min_age=15, start_h=16, end_h=18, days=["א", "ב", "ג", "ד", "ה"], dpw=5, wage=40, no_exp=1,
              description="הוצאת כלב רגוע ונחמד לטיול של שעה בשכונה, כולל מים ואיסוף. מתאים למי שאוהב חיות ורוצה לעבוד קרוב לבית.",
              requirements="אהבה לחיות ואחריות. לא צריך ניסיון."),
+ "dog_once": dict(label="דוג ווקר חד-פעמי", title="הוצאת כלב לטיול, פעם אחת", jtype=TYPES[1], min_age=15, start_h=17, end_h=18, days=[], dpw=0, wage=50, no_exp=1,
+                  dur=ONCE, period="job",
+                  description="צריכים מישהו שיוציא את הכלב שלנו לטיול של שעה בשכונה, פעם אחת בלבד. הכלב רגוע ומכיר טיולים, ונסביר הכול לפני.",
+                  requirements="אהבה לחיות ואחריות. לא צריך ניסיון."),
  "waiter": dict(label="מלצרות", title="מלצר/ית בבית קפה", jtype=TYPES[5], min_age=16, start_h=17, end_h=21, days=["ג", "ה"], dpw=2, wage=38, no_exp=1,
                 description="הגשה ללקוחות, פינוי שולחנות ועזרה לצוות בבית קפה שכונתי. צוות צעיר ונעים, וכולם מתחילים עם חפיפה.",
                 requirements="שירותיות, חיוך ונכונות ללמוד."),
@@ -568,6 +616,7 @@ def validate_job(f):
     elif s < 6 or e > 22: err.append("עד גיל 18 אסור לעבוד בין 22:00 ל-06:00.")
     tmin = TYPE_MIN_AGE.get(f.get("jtype"), 14)
     if age < tmin: err.append(f"בעבודה מסוג זה הגיל המינימלי באתר הוא {tmin}.")
+    err += once_err(f, age, s, e)
     hrs, floor = max(e - s, 0), wage_floor(max(age, 14))
     if f.get("wage_period") == "month":
         need_m = round(floor * hrs * shifts_month(dpw_of(f)))
@@ -622,7 +671,7 @@ def job_brief(jid):
     if not j: return ""
     return (f"משרה: {j['title']} ({j['jtype']}, {j['city']})\nעסק: {j['business']} · מספר עוסק: {j['reg_no'] or 'לא צוין'} · "
             f"{'מאומת' if j['verified'] else 'לא מאומת'}\nאימייל המעסיק: {j['email']}\nשכר: {j['wage']} · מגיל {j['min_age']} · "
-            f"{j['start_h']}:00–{j['end_h']}:00\nתיאור: {(j['description'] or '')[:400]}\n\n"
+            f"{j['start_h']}:00–{j['end_h']}:00{(' · חד-פעמית בתאריך ' + str(j['job_date'])) if j['job_date'] else ''}\nתיאור: {(j['description'] or '')[:400]}\n\n"
             f"לאישור או מחיקה בלחיצה: {site()}/admin/job/{jid}")
 
 def need(mode=None):
@@ -737,6 +786,14 @@ def dmy_f(ts):
     """שניות -> 25/12/2026 (שעון ישראל בקירוב)."""
     try: return time.strftime("%d/%m/%Y", time.gmtime(int(ts) + 3 * 3600))
     except (TypeError, ValueError): return ""
+
+@app.template_filter("jdate")
+def jdate_f(v):
+    """'2026-12-25' → "יום ו', 25/12" (או "Fri 25/12" באנגלית)."""
+    try: d = date.fromisoformat(str(v)[:10])
+    except (TypeError, ValueError): return ""
+    i = (d.weekday() + 1) % 7
+    return L(f"יום {DAYS[i]}', {d:%d/%m}", f"{DAYS_EN[DAYS[i]]} {d:%d/%m}")
 
 @app.template_filter("days")
 def days_f(s):
@@ -1013,6 +1070,7 @@ def art(key, cls="art"):
     return Markup(s.replace("<svg ", f'<svg class="{cls}" ', 1)) if s else ""
 app.jinja_env.globals["art"] = art
 app.jinja_env.globals["JOB_TPL"] = JOB_TPL
+app.jinja_env.globals.update(il_today=il_today, ONCE=ONCE, ONCE_AHEAD=ONCE_AHEAD, timedelta=timedelta)
 app.jinja_env.globals.update(vstatus=vstatus, emp_kind=emp_kind, emp_size=emp_size)
 # צילומים אמיתיים לדף הבית: כל קובץ תמונה בתיקייה static/photos מוצג (עד 3), בלי צורך בשינוי קוד
 _PH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "photos")
@@ -1128,7 +1186,7 @@ def ai_review(kind, text, search=False, facts=""):
 
 def _ai_job(jid):
     j = q("SELECT j.*, e.business, e.about, e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.id=?", (jid,), True)
-    cols = ("business", "about", "title", "jtype", "city", "min_age", "start_h", "end_h", "wage", "wage_period", "days", "duration", "description", "requirements")
+    cols = ("business", "about", "title", "jtype", "city", "min_age", "start_h", "end_h", "wage", "wage_period", "days", "duration", "job_date", "description", "requirements")
     r = ai_review("משרה", "\n".join(f"{k}: {j[k]}" for k in cols))
     if not r: return None
     v, risk, note, _ = r
@@ -1420,6 +1478,12 @@ def job_ld(j):
     except (KeyError, IndexError): start = None
     start = start or _epoch(j["created"])
     d["validThrough"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start + (STALE_DAYS + STALE_GRACE) * DAY))
+    try: jd = j["job_date"] if j["duration"] == ONCE else None
+    except (KeyError, IndexError): jd = None
+    if jd:      # חד-פעמית: בתוקף עד סוף שעות העבודה ביום עצמו
+        from zoneinfo import ZoneInfo
+        end = datetime.combine(date.fromisoformat(str(jd)[:10]), datetime.min.time(), ZoneInfo("Asia/Jerusalem")) + timedelta(hours=min(j["end_h"] or 24, 24))
+        d["validThrough"] = end.isoformat(timespec="seconds")
     unit = {"hour": "HOUR", "month": "MONTH"}.get(j["wage_period"] or "hour")
     if unit: d["baseSalary"] = {"@type": "MonetaryAmount", "currency": "ILS",
                                 "value": {"@type": "QuantitativeValue", "value": j["wage"], "unitText": unit}}
@@ -1949,7 +2013,8 @@ def apply(jid):
     if not u["age"]: flash("כדי להגיש מועמדות יש להשלים גיל בפרופיל."); return redirect("/me")
     if not text_ok(request.form.get("message", ""), 2):
         flash("ההודעה למעסיק אינה ברורה. כתבו כמה מילים, או השאירו ריק."); return redirect(f"/job/{jid}")
-    if u["age"] < j["min_age"]: flash(f"המשרה מיועדת מגיל {j['min_age']}.")
+    if once_past(j): flash("התאריך של העבודה החד-פעמית הזו כבר עבר.")
+    elif u["age"] < j["min_age"]: flash(f"המשרה מיועדת מגיל {j['min_age']}.")
     elif j["max_age"] and u["age"] > j["max_age"]: flash(f"המשרה מיועדת עד גיל {j['max_age']}.")
     elif q("SELECT 1 FROM apps WHERE user_id=? AND job_id=?", (u["id"], jid), True): flash("כבר הגשת מועמדות למשרה הזו.")
     elif hits_count("apply:%d" % u["id"], 3600) >= 30: flash("הגשת הרבה מועמדויות בשעה האחרונה. נסו שוב מאוחר יותר.")
@@ -2200,7 +2265,11 @@ def _keep_ser(): return URLSafeTimedSerializer(app.secret_key, salt="keep-job")
 def stale_jobs(now=None):
     """משרה שפתוחה 30 יום: המעסיק מקבל מייל "עדיין רלוונטית?" עם כפתור אחד. לא ענה תוך 7 ימים: המשרה יורדת מהאתר (אפשר להחזיר בלחיצה)."""
     now = int(now or time.time())
-    for j in q("SELECT j.id, j.title, j.renewed, j.stale_sent, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.approved=1 AND j.active=1"):
+    today = il_today(now).isoformat()
+    for j in q("SELECT j.id, j.title, j.renewed, j.stale_sent, j.duration, j.job_date, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.approved=1 AND j.active=1"):
+        if j["duration"] == ONCE and j["job_date"]:      # חד-פעמית: יורדת מהאתר כשהתאריך עבר, בלי מייל "עדיין רלוונטית?"
+            if str(j["job_date"])[:10] < today: ex("UPDATE jobs SET active=0 WHERE id=?", (j["id"],))
+            continue
         if j["renewed"] is None:                      # משרה מלפני העדכון: מתחילים לספור מהיום
             ex("UPDATE jobs SET renewed=? WHERE id=?", (now, j["id"])); continue
         keep = f"{site()}/job/keep/{_keep_ser().dumps(j['id'])}"
@@ -2898,6 +2967,9 @@ def job_form(jid):
         cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,branch_id=?,max_age=?,approved=0"
         if jid: ex(f"UPDATE jobs SET {cols} WHERE id=?", v + (jid,)); jx = jid
         else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
+        od = once_date(f)[0] if f.get("duration") == ONCE else None      # חד-פעמית: תאריך אחד במקום ימים בשבוע
+        ex("UPDATE jobs SET job_date=?" + (", days=?, days_per_week=0" if od else "") + " WHERE id=?",
+           ((od.isoformat(), DAYS[(od.weekday() + 1) % 7]) if od else (None,)) + (jx,))
         if not jid: drop_draft()
         verdict = _ai_job(jx)
         if verdict == "published": flash("המשרה נבדקה, אושרה ופורסמה באתר!")
@@ -4993,7 +5065,7 @@ T["jobform"] = """{% extends 'base' %}{% block c %}<header class="jf-h"><span cl
 {% if guest %}<p class="gst"><svg class="i"><use href="#i-bolt"/></svg> ממלאים את המשרה עכשיו, ונרשמים רק בסוף. כבר יש לכם חשבון? <a href="/login?next=/switch/employer"><u>התחברות</u></a></p>{% endif %}
 {% if not jid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> מתחילים מהר:</b>{% for k in tpl_keys %}{% set x = JOB_TPL[k] %}<button type="button" class="qc" data-tpl="{{k}}">{{ x.label|tr }}</button>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 <aside class="jf-law"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg><p>לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</p></aside>
-{% if kind == 'private' %}<div class="pnote"><b>משרה של אדם פרטי.</b> אל תבקשו מבני הנוער מספר זהות, תמונות או כסף. את הכתובת רואים רק משתמשים מחוברים, ומספיק לכתוב את שם הרחוב.</div>{% endif %}
+{% if kind == 'private' %}<div class="pnote"><b>משרה של אדם פרטי.</b> צריכים עזרה רק פעם אחת? בחרו "סוג משרה: חד-פעמית" ואת התאריך. אל תבקשו מבני הנוער מספר זהות, תמונות או כסף. את הכתובת רואים רק משתמשים מחוברים, ומספיק לכתוב את שם הרחוב.</div>{% endif %}
 <form class="card f jf" method="post"><fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">01</span>פרטי המשרה</legend><div class="grid">
 <div><label>שם המשרה</label><input name="title" required minlength="3" maxlength="80" value="{{j.title}}"></div>
 <div><label>עיר</label>{{ sel('city', CITIES, j.city, j.city_other) }}</div>
@@ -5010,8 +5082,9 @@ T["jobform"] = """{% extends 'base' %}{% block c %}<header class="jf-h"><span cl
 <div><label>גיל מקסימלי (לא חובה)</label><input type="number" min="14" max="21" step="1" name="max_age" value="{{j.max_age or ''}}" placeholder="בלי הגבלה"></div>
 <div><label>משעה</label><input type="number" min="0" max="23" step="1" name="start_h" required value="{{j.start_h or 16}}"></div>
 <div><label>עד שעה</label><input type="number" min="1" max="24" step="1" name="end_h" required value="{{j.end_h or 20}}"></div>
-{% set dw = j.days_per_week if j.days_per_week is defined and j.days_per_week is not none else 3 %}<div><label>תדירות</label><select name="days_per_week">{% for k, v in FREQ.items() %}<option value="{{k}}" {{'selected' if dw|string == k|string}}>{{v|tr}}</option>{% endfor %}</select></div>
-<div><label>ימי עבודה</label><div class="days">{% for d in DAYS %}<label class="chk"><input type="checkbox" name="day" value="{{d}}" {{'checked' if d in sel_days}}><span>{{ d|days }}</span></label>{% endfor %}</div></div>
+<div class="jf-once"><label for="jdt">תאריך העבודה</label><input id="jdt" type="date" name="job_date" min="{{ il_today().isoformat() }}" max="{{ (il_today() + timedelta(days=ONCE_AHEAD)).isoformat() }}" value="{{ j.job_date or '' }}"><small class="mut">עבודה של פעם אחת, למשל להוציא את הכלב ביום מסוים. המשרה יורדת מהאתר לבד אחרי התאריך.</small></div>
+{% set dw = j.days_per_week if j.days_per_week is defined and j.days_per_week is not none else 3 %}<div class="jf-rec"><label>תדירות</label><select name="days_per_week">{% for k, v in FREQ.items() %}<option value="{{k}}" {{'selected' if dw|string == k|string}}>{{v|tr}}</option>{% endfor %}</select></div>
+<div class="jf-rec"><label>ימי עבודה</label><div class="days">{% for d in DAYS %}<label class="chk"><input type="checkbox" name="day" value="{{d}}" {{'checked' if d in sel_days}}><span>{{ d|days }}</span></label>{% endfor %}</div></div>
 <div class="jf-opts"><label><input type="checkbox" name="no_exp" {{'checked' if j.no_exp}}> מתאים ללא ניסיון</label>
 <label><input type="checkbox" name="weekend" {{'checked' if j.weekend}}> סופי שבוע / חופשות</label></div></div></fieldset>
 <fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">04</span>תיאור ודרישות</legend>
@@ -5030,9 +5103,13 @@ ph.form.addEventListener('submit',e=>{if(ph.value.trim()&&!pok(ph.value)){e.prev
 const w=document.querySelector('[name=wage]');w.min='1';w.addEventListener('input',()=>{w.value=w.value.replace(/[^\\d.]/g,'')});
 const TP={{ JOB_TPL|tojson }},fm=w.form,set=(n,v)=>{const e=fm.querySelector('[name='+n+']');if(e){e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}))}};
 document.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{const x=TP[b.dataset.tpl];set('title',x.title);set('jtype',x.jtype);set('min_age',x.min_age);set('start_h',x.start_h);set('end_h',x.end_h);
- set('wage',x.wage);set('wage_period','hour');set('days_per_week',x.dpw);set('description',x.description);set('requirements',x.requirements);
+ set('duration',x.dur||{{ DURS[0]|tojson }});set('wage',x.wage);set('wage_period',x.period||'hour');set('days_per_week',x.dpw);set('description',x.description);set('requirements',x.requirements);
  fm.querySelectorAll('[name=day]').forEach(c=>c.checked=x.days.includes(c.value));const ne=fm.querySelector('[name=no_exp]');if(ne)ne.checked=!!x.no_exp;
  document.querySelectorAll('[data-tpl]').forEach(o=>o.classList.toggle('on',o===b));f();fm.querySelector('[name=title]').focus()});
+const du=fm.querySelector('[name=duration]'),jd=document.getElementById('jdt'),wp=fm.querySelector('[name=wage_period]');
+function once(){const o=du.value==={{ ONCE|tojson }};fm.querySelectorAll('.jf-rec').forEach(x=>{x.style.display=o?'none':'';x.querySelectorAll('input,select').forEach(i=>i.disabled=o)});
+ jd.parentNode.style.display=o?'':'none';jd.required=o;jd.disabled=!o;const mo=wp.querySelector('option[value=month]');if(mo){mo.disabled=o;if(o&&wp.value==='month')wp.value='job'}}
+du.addEventListener('change',once);once();
 const bs=document.getElementById('brsel');if(bs)bs.addEventListener('change',()=>{const o=bs.selectedOptions[0];if(o&&o.dataset.city)set('city',o.dataset.city)});
 const tq=new URLSearchParams(location.search).get('tpl'),tb=tq&&document.querySelector('[data-tpl="'+tq+'"]');if(tb)tb.click()})();</script>{% endblock %}"""
 
@@ -5297,7 +5374,7 @@ T["card"] = """<article class="job"><a class="stretch" href="/job/{{j.id}}" aria
 <form method="post" action="/fav/{{j.id}}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה"><svg class="i"><use href="#i-heart"/></svg></button></form></div>
 <div class="wage"><b class="j-num">{{ '%g'|format(j.wage) }}</b> <small>₪ {{ {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') }}</small>{% set fs = fit(j) %}{% if fs is not none %}<span class="fit {{ 'hi' if fs >= 75 else 'md' if fs >= 50 else 'lo' }}" title="לפי הגיל, העיר והניסיון בפרופיל שלך">{{fs}}% התאמה</span>{% endif %}</div>
 <dl class="meta j-facts"><div><dt>שעות</dt><dd><span dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</span></dd></div><div><dt>גיל</dt><dd><span dir="ltr">{% if j.max_age %}{{ j.min_age }}–{{ j.max_age }}{% else %}{{ j.min_age }}+{% endif %}</span></dd></div><div><dt>עיר</dt><dd>{{j.city|tr}}</dd></div></dl>
-<div class="j-tags">{% if promoted(j) %}<span class="tag promo">מקודמת</span>{% endif %}<span class="tag">{{j.duration|tr}}</span>{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if j.weekend %}<span class="tag p">סופי שבוע</span>{% endif %}{% if me and me.city and me.city==j.city %}<span class="tag">קרוב אליך</span>{% endif %}{% if not j.verified %}{% if j.ai_ok %}<span class="tag">נבדק אוטומטית</span>{% else %}<span class="tag o">לא מאומת</span>{% endif %}{% endif %}</div>
+<div class="j-tags">{% if promoted(j) %}<span class="tag promo">מקודמת</span>{% endif %}<span class="tag">{{j.duration|tr}}{% if j.job_date and j.duration == ONCE %} · {{ j.job_date|jdate }}{% endif %}</span>{% if j.no_exp %}<span class="tag g">מתאים למתחילים</span>{% endif %}{% if j.weekend %}<span class="tag p">סופי שבוע</span>{% endif %}{% if me and me.city and me.city==j.city %}<span class="tag">קרוב אליך</span>{% endif %}{% if not j.verified %}{% if j.ai_ok %}<span class="tag">נבדק אוטומטית</span>{% else %}<span class="tag o">לא מאומת</span>{% endif %}{% endif %}</div>
 <div class="foot"><small class="mut">פורסם {{ j.created|ago }}{% if j.cnt %} · <span class="stars">★</span> {{ '%.1f'|format(j.avg) }}{% endif %}</small><button type="button" class="cmpb" data-cmp="{{j.id}}" aria-pressed="false" aria-label="הוספה להשוואה: {{j.title}}">+ השוואה</button><span class="go">לצפייה במשרה</span></div></article>"""
 
 T["jpeek"] = """{% set per = {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') %}<div class="pv" data-id="{{j.id}}">
@@ -5305,7 +5382,7 @@ T["jpeek"] = """{% set per = {'month':'לחודש','job':'לעבודה'}.get(j.w
 <div class="pv-tags">{% if j.verified %}<span class="tag g"><svg class="i"><use href="#i-shield"/></svg> מעסיק מאומת</span>{% elif j.ai_ok %}<span class="tag">נבדק אוטומטית, עדיין ללא אימות צוות</span>{% else %}<span class="tag o">מעסיק שטרם אומת – היזהרו ואל תמסרו מידע אישי</span>{% endif %}{% if j.account_type == 'private' %}<span class="tag"><svg class="i"><use href="#i-user"/></svg> מעסיק פרטי</span>{% endif %}</div></div>
 <div class="pv-top"><div class="wage"><b class="j-num">{{ '%g'|format(j.wage) }}</b> <small>₪ {{ per }}</small></div>
 <div class="pv-cta">{% if ap %}<span class="tag g"><svg class="i"><use href="#i-check"/></svg> כבר הגשת מועמדות למשרה הזו.</span>{% elif mode != 'employer' %}<a class="btn" href="{{ '/job/' ~ j.id ~ '#apply' if mode=='teen' else '/login?next=/job/' ~ j.id }}">הגשת מועמדות</a>{% endif %}<a class="btn ghost" href="/job/{{j.id}}">לדף המשרה המלא</a></div></div>
-<div class="pv-b"><dl class="pv-facts"><div><dt>שעות</dt><dd><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></dd></div><div><dt>גיל</dt><dd><bdi dir="ltr">{% if j.max_age %}{{ j.min_age }}–{{ j.max_age }}{% else %}{{ j.min_age }}+{% endif %}</bdi></dd></div><div><dt>ימים</dt><dd>{{ (j.days|days) or 'לפי תיאום' }}</dd></div><div><dt>תדירות</dt><dd>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</dd></div><div><dt>סוג</dt><dd>{{j.duration|tr}}</dd></div><div><dt>ניסיון</dt><dd>{{'לא נדרש' if j.no_exp else 'נדרש'}}</dd></div></dl>
+<div class="pv-b"><dl class="pv-facts"><div><dt>שעות</dt><dd><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></dd></div><div><dt>גיל</dt><dd><bdi dir="ltr">{% if j.max_age %}{{ j.min_age }}–{{ j.max_age }}{% else %}{{ j.min_age }}+{% endif %}</bdi></dd></div>{% if j.job_date and j.duration == ONCE %}<div><dt>תאריך</dt><dd>{{ j.job_date|jdate }}</dd></div><div><dt>תדירות</dt><dd>פעם אחת</dd></div>{% else %}<div><dt>ימים</dt><dd>{{ (j.days|days) or 'לפי תיאום' }}</dd></div><div><dt>תדירות</dt><dd>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</dd></div>{% endif %}<div><dt>סוג</dt><dd>{{j.duration|tr}}</dd></div><div><dt>ניסיון</dt><dd>{{'לא נדרש' if j.no_exp else 'נדרש'}}</dd></div></dl>
 {% if j.account_type == 'private' %}<div class="pnote"><b>זו עבודה אצל אדם פרטי, לא בעסק.</b> לפני שהולכים: מספרים להורים לאן הולכים ומתי חוזרים, בפעם הראשונה מגיעים עם מבוגר או נפגשים במקום ציבורי, ולעולם לא משלמים כסף כדי לקבל עבודה. משהו מרגיש לא בסדר? דווחו לנו למטה.</div>{% endif %}
 <h3>מה עושים בעבודה?</h3><p style="white-space:pre-line">{{j.description}}</p>
 <h3>מה מחפשים?</h3><p style="white-space:pre-line">{{j.requirements or 'ללא דרישות מיוחדות'}}</p>
@@ -5357,7 +5434,7 @@ T["job"] = """{% extends 'base' %}{% block c %}
 <div style="margin-top:12px">{% if j.verified %}<span class="tag g"><svg class="i"><use href="#i-shield"/></svg> מעסיק מאומת</span>{% elif j.ai_ok %}<span class="tag">נבדק אוטומטית, עדיין ללא אימות צוות</span>{% else %}<span class="tag o">מעסיק שטרם אומת – היזהרו ואל תמסרו מידע אישי</span>{% endif %}{% if j.account_type == 'private' %}<span class="tag"><svg class="i"><use href="#i-user"/></svg> מעסיק פרטי</span>{% endif %}{% if j.bname %}<span class="tag"><svg class="i"><use href="#i-pin"/></svg> {{ j.bname }}</span>{% endif %}
 {% if j.cnt %}<span class="stars">{{ stars(j.avg) }}</span> <span class="mut sm">{{ '%.1f (%d דירוגים)'|format(j.avg,j.cnt) }}</span>{% endif %}</div>
 <h2 class="h3">בקצרה</h2>
-<div class="facts"><div class="f-pay"><small>שכר</small><b><span class="j-num">{{ '%g'|format(j.wage) }}</span> ₪ {{ per }}</b></div><div><small>איפה עובדים</small><b>{{j.city|tr}}</b></div><div><small>גיל מינימלי</small><b>{{j.min_age}}</b></div>{% if j.max_age %}<div><small>גיל מקסימלי</small><b>{{j.max_age}}</b></div>{% endif %}<div><small>שעות</small><b><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></b></div><div><small>ימים</small><b>{{ (j.days|days) or 'לפי תיאום' }}</b></div><div><small>תדירות</small><b>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</b></div><div><small>סוג</small><b>{{j.duration|tr}}</b></div><div><small>ניסיון</small><b>{{'לא נדרש' if j.no_exp else 'נדרש'}}</b></div></div>
+<div class="facts"><div class="f-pay"><small>שכר</small><b><span class="j-num">{{ '%g'|format(j.wage) }}</span> ₪ {{ per }}</b></div><div><small>איפה עובדים</small><b>{{j.city|tr}}</b></div><div><small>גיל מינימלי</small><b>{{j.min_age}}</b></div>{% if j.max_age %}<div><small>גיל מקסימלי</small><b>{{j.max_age}}</b></div>{% endif %}<div><small>שעות</small><b><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></b></div>{% if j.job_date and j.duration == ONCE %}<div><small>תאריך</small><b>{{ j.job_date|jdate }}</b></div><div><small>תדירות</small><b>פעם אחת</b></div>{% else %}<div><small>ימים</small><b>{{ (j.days|days) or 'לפי תיאום' }}</b></div><div><small>תדירות</small><b>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</b></div>{% endif %}<div><small>סוג</small><b>{{j.duration|tr}}</b></div><div><small>ניסיון</small><b>{{'לא נדרש' if j.no_exp else 'נדרש'}}</b></div></div>
 {% if j.min_age == 14 %}<p class="mut sm">בגיל 14 מותר לעבוד רק בחופשות הרשמיות של בית הספר, ובעבודה קלה. <a href="/guides/working-age">מה החוק אומר</a></p>{% endif %}
 {% if j.account_type == 'private' %}<div class="pnote"><b>זו עבודה אצל אדם פרטי, לא בעסק.</b> לפני שהולכים: מספרים להורים לאן הולכים ומתי חוזרים, בפעם הראשונה מגיעים עם מבוגר או נפגשים במקום ציבורי, ולעולם לא משלמים כסף כדי לקבל עבודה. משהו מרגיש לא בסדר? דווחו לנו למטה.</div>{% endif %}
 <h3>מה עושים בעבודה?</h3><p style="white-space:pre-line">{{j.description}}</p>
@@ -5659,6 +5736,9 @@ EX = dict(l.split(" => ") for l in """
 """.strip().splitlines())
 
 EN = dict(l.split(" => ") for l in """
+דוג ווקר חד-פעמי => One-time dog walker
+תאריך העבודה => Job date
+פעם אחת => Once
 לגילאי 14–21 · בכל הארץ · חינם לבני נוער => Ages 14–21 · Across Israel · Free for teens
 עבודה ראשונה ליד הבית => A first job close to home
 משרות לגילאי 14–21, עם השכר, השעות והגיל המינימלי כתובים בכל משרה. => Jobs for ages 14–21, with the pay, hours and minimum age written on every listing.
