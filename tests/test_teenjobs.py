@@ -72,6 +72,15 @@ def test_youth_law_validation(mod):
         assert any("8 שעות" in e for e in mod.validate_job(_job_form(mod, start_h="9", end_h="18")))
         assert any("מינימום" in e for e in mod.validate_job(_job_form(mod, wage="20")))
 
+def test_youth_rest_day_validation(mod):
+    with mod.app.test_request_context():
+        assert any("בשבת" in e for e in mod.validate_job(_job_form(mod, day=["ה", "ש"])))
+        assert not mod.validate_job(_job_form(mod, min_age="18", day=["ה", "ש"]))           # בגירים: לא חוק עבודת הנוער
+        assert any("כניסת השבת" in e for e in mod.validate_job(_job_form(mod, day=["ו"])))   # שישי 16:00-20:00
+        assert not mod.validate_job(_job_form(mod, day=["ו"], start_h="10", end_h="15"))
+        assert any("7 שעות" in e for e in mod.validate_job(_job_form(mod, day=["ו"], start_h="8", end_h="16")))
+        assert not mod.validate_job(_job_form(mod, day=["א", "ג"]))
+
 def test_job_templates_are_legal(mod):
     with mod.app.test_request_context():
         for k, x in mod.JOB_TPL.items():
