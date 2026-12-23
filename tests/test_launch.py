@@ -56,8 +56,8 @@ def test_css_is_a_cached_file(client, mod):
     assert m and m.group(2) == mod.CSS_V and "<style>" not in b.split("</head>")[0]
     r = client().get(m.group(1))
     assert r.status_code == 200 and r.mimetype == "text/css" and "immutable" in r.headers["Cache-Control"]
-    # 13.0: Plex Sans Hebrew לטקסט, Plex Mono לעובדות, ו-Rubik רק ללוגו
-    assert "IBM+Plex+Sans+Hebrew" in b and "IBM+Plex+Mono" in b and "text=TeenJobs" in b
+    # 14.1: Plex Sans Hebrew לכל הטקסט (בלי פונט מונו), ו-Rubik רק ללוגו
+    assert "IBM+Plex+Sans+Hebrew" in b and "IBM+Plex+Mono" not in b and "text=TeenJobs" in b
 
 def test_header_buttons_have_hebrew_names(client):
     b = client().get("/").get_data(as_text=True)
