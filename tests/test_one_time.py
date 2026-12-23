@@ -54,7 +54,7 @@ def test_private_posts_one_time_job(client, make, mod, sent):
     assert j and j["duration"] == mod.ONCE and j["job_date"] == tue.isoformat()
     assert j["days"] == "ג" and j["days_per_week"] == 0
     assert j["approved"] == 0                                    # אדם פרטי לא מאומת: מחכה לאישור המנהל, כמו כל משרה
-    assert any("ממתינה לאישור" in s and "חד-פעמית בתאריך" in b for _, s, b in sent)
+    assert any("ממתינה לאישור" in s and f"חד-פעמית בתאריך {tue:%d/%m/%Y}" in b for _, s, b in sent)
     # שבת לנוער נחסמת גם כאן
     c.post("/employer/job/0", _once(mod, _next(mod, 5), title="עוד טיול עם הכלב בשבת"))
     assert not mod.q("SELECT 1 FROM jobs WHERE employer_id=? AND title=?", (uid, "עוד טיול עם הכלב בשבת"), True)

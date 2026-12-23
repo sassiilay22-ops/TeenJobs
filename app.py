@@ -616,7 +616,6 @@ def validate_job(f):
     elif s < 6 or e > 22: err.append("עד גיל 18 אסור לעבוד בין 22:00 ל-06:00.")
     tmin = TYPE_MIN_AGE.get(f.get("jtype"), 14)
     if age < tmin: err.append(f"בעבודה מסוג זה הגיל המינימלי באתר הוא {tmin}.")
-    err += once_err(f, age, s, e)
     hrs, floor = max(e - s, 0), wage_floor(max(age, 14))
     if f.get("wage_period") == "month":
         need_m = round(floor * hrs * shifts_month(dpw_of(f)))
@@ -637,6 +636,7 @@ def validate_job(f):
     elif junk(f.get("description", ""), 15) or len(f.get("description", "").split()) < 4:
         err.append("תיאור המשרה אינו ברור. תארו במילים פשוטות מה עושים בעבודה.")
     if not title_ok(f.get("title", "")): err.append("שם המשרה אינו ברור. כתבו שם אמיתי, למשל: בייביסיטר לשני ילדים.")
+    err += once_err(f, age, s, e)
     return err
 
 # ===================== עזרים =====================
@@ -671,7 +671,7 @@ def job_brief(jid):
     if not j: return ""
     return (f"משרה: {j['title']} ({j['jtype']}, {j['city']})\nעסק: {j['business']} · מספר עוסק: {j['reg_no'] or 'לא צוין'} · "
             f"{'מאומת' if j['verified'] else 'לא מאומת'}\nאימייל המעסיק: {j['email']}\nשכר: {j['wage']} · מגיל {j['min_age']} · "
-            f"{j['start_h']}:00–{j['end_h']}:00{(' · חד-פעמית בתאריך ' + str(j['job_date'])) if j['job_date'] else ''}\nתיאור: {(j['description'] or '')[:400]}\n\n"
+            f"{j['start_h']}:00–{j['end_h']}:00\nתיאור: {(j['description'] or '')[:400]}\n\n"
             f"לאישור או מחיקה בלחיצה: {site()}/admin/job/{jid}")
 
 def need(mode=None):
@@ -794,6 +794,7 @@ def jdate_f(v):
     except (TypeError, ValueError): return ""
     i = (d.weekday() + 1) % 7
     return L(f"יום {DAYS[i]}', {d:%d/%m}", f"{DAYS_EN[DAYS[i]]} {d:%d/%m}")
+app.jinja_env.globals.update(il_today=il_today, ONCE=ONCE, ONCE_AHEAD=ONCE_AHEAD, timedelta=timedelta)
 
 @app.template_filter("days")
 def days_f(s):
@@ -1070,7 +1071,6 @@ def art(key, cls="art"):
     return Markup(s.replace("<svg ", f'<svg class="{cls}" ', 1)) if s else ""
 app.jinja_env.globals["art"] = art
 app.jinja_env.globals["JOB_TPL"] = JOB_TPL
-app.jinja_env.globals.update(il_today=il_today, ONCE=ONCE, ONCE_AHEAD=ONCE_AHEAD, timedelta=timedelta)
 app.jinja_env.globals.update(vstatus=vstatus, emp_kind=emp_kind, emp_size=emp_size)
 # צילומים אמיתיים לדף הבית: כל קובץ תמונה בתיקייה static/photos מוצג (עד 3), בלי צורך בשינוי קוד
 _PH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "photos")
@@ -1186,7 +1186,7 @@ def ai_review(kind, text, search=False, facts=""):
 
 def _ai_job(jid):
     j = q("SELECT j.*, e.business, e.about, e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.id=?", (jid,), True)
-    cols = ("business", "about", "title", "jtype", "city", "min_age", "start_h", "end_h", "wage", "wage_period", "days", "duration", "job_date", "description", "requirements")
+    cols = ("business", "about", "title", "jtype", "city", "min_age", "start_h", "end_h", "wage", "wage_period", "days", "duration", "description", "requirements")
     r = ai_review("משרה", "\n".join(f"{k}: {j[k]}" for k in cols))
     if not r: return None
     v, risk, note, _ = r
@@ -1478,16 +1478,16 @@ def job_ld(j):
     except (KeyError, IndexError): start = None
     start = start or _epoch(j["created"])
     d["validThrough"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start + (STALE_DAYS + STALE_GRACE) * DAY))
+    unit = {"hour": "HOUR", "month": "MONTH"}.get(j["wage_period"] or "hour")
+    if unit: d["baseSalary"] = {"@type": "MonetaryAmount", "currency": "ILS",
+                                "value": {"@type": "QuantitativeValue", "value": j["wage"], "unitText": unit}}
+    crumbs = [("בית", site() + "/"), ("משרות", site() + "/jobs"), (j["city"], site() + urllib.parse.quote(CITY_URL[j["city"]])), (j["title"], url)]
     try: jd = j["job_date"] if j["duration"] == ONCE else None
     except (KeyError, IndexError): jd = None
     if jd:      # חד-פעמית: בתוקף עד סוף שעות העבודה ביום עצמו
         from zoneinfo import ZoneInfo
         end = datetime.combine(date.fromisoformat(str(jd)[:10]), datetime.min.time(), ZoneInfo("Asia/Jerusalem")) + timedelta(hours=min(j["end_h"] or 24, 24))
         d["validThrough"] = end.isoformat(timespec="seconds")
-    unit = {"hour": "HOUR", "month": "MONTH"}.get(j["wage_period"] or "hour")
-    if unit: d["baseSalary"] = {"@type": "MonetaryAmount", "currency": "ILS",
-                                "value": {"@type": "QuantitativeValue", "value": j["wage"], "unitText": unit}}
-    crumbs = [("בית", site() + "/"), ("משרות", site() + "/jobs"), (j["city"], site() + urllib.parse.quote(CITY_URL[j["city"]])), (j["title"], url)]
     return [d, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
         {"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate(crumbs)]}]
 
@@ -2974,7 +2974,7 @@ def job_form(jid):
         verdict = _ai_job(jx)
         if verdict == "published": flash("המשרה נבדקה, אושרה ופורסמה באתר!")
         elif verdict != "reject":      # ספק או שה-AI לא זמין – מחכה לאישור ידני, והמנהל מקבל מייל
-            mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + job_brief(jx))
+            mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + (f"משרה חד-פעמית בתאריך {od:%d/%m/%Y}\n" if od else "") + job_brief(jx))
             flash("המשרה נשלחה לבדיקה ותפורסם מיד לאחר האישור.")
         return redirect("/employer")
     cp = session.pop("copy", None) if not jid else None
