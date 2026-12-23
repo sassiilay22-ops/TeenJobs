@@ -33,7 +33,7 @@ def test_once_validation(mod):
         assert any("שבת" in e for e in mod.validate_job(_once(mod, sat)))
         assert not mod.validate_job(_once(mod, sat, min_age="18", wage="60"))                 # בגירים: לא חוק עבודת הנוער
         assert any("כניסת השבת" in e for e in mod.validate_job(_once(mod, fri)))              # שישי 17:00-18:00
-        assert not mod.validate_job(_once(mod, fri, start_h="10", end_h="12"))
+        assert not mod.validate_job(_once(mod, fri, start_h="10", end_h="12", wage="60"))
         # הבדיקות הרגילות עדיין חלות: שעות לילה ושכר מינימום לסכום הכולל
         assert any("22:00" in e for e in mod.validate_job(_once(mod, tue, min_age="16", start_h="21", end_h="23", wage="100")))
         assert any("מינימום" in e for e in mod.validate_job(_once(mod, tue, wage="10")))
@@ -68,7 +68,8 @@ def test_one_time_page_and_expiry(client, make, mod):
     mod.ex("UPDATE jobs SET duration=?, job_date=?, start_h=17, end_h=18 WHERE id=?", (mod.ONCE, tue.isoformat(), jid))
     page = client(ip="10.61.0.2").get(f"/job/{jid}").get_data(as_text=True)
     assert f"{tue:%d/%m}" in page and "פעם אחת" in page
-    ld = mod.job_ld(mod.q("SELECT j.*, e.business FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.id=?", (jid,), True))
+    with mod.app.test_request_context():
+        ld = mod.job_ld(mod.q("SELECT j.*, e.business FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.id=?", (jid,), True))
     assert ld[0]["validThrough"].startswith(tue.isoformat() + "T18:00") and ld[0]["employmentType"] == "TEMPORARY"
     # לפני התאריך נשארת, אחרי התאריך יורדת לבד (בלי מייל "עדיין רלוונטית?")
     mod.stale_jobs(); assert mod.q("SELECT active FROM jobs WHERE id=?", (jid,), True)["active"] == 1
