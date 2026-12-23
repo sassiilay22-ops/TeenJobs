@@ -2967,10 +2967,10 @@ def job_form(jid):
         cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,branch_id=?,max_age=?,approved=0"
         if jid: ex(f"UPDATE jobs SET {cols} WHERE id=?", v + (jid,)); jx = jid
         else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
+        if not jid: drop_draft()
         od = once_date(f)[0] if f.get("duration") == ONCE else None      # חד-פעמית: תאריך אחד במקום ימים בשבוע
         ex("UPDATE jobs SET job_date=?" + (", days=?, days_per_week=0" if od else "") + " WHERE id=?",
            ((od.isoformat(), DAYS[(od.weekday() + 1) % 7]) if od else (None,)) + (jx,))
-        if not jid: drop_draft()
         verdict = _ai_job(jx)
         if verdict == "published": flash("המשרה נבדקה, אושרה ופורסמה באתר!")
         elif verdict != "reject":      # ספק או שה-AI לא זמין – מחכה לאישור ידני, והמנהל מקבל מייל
@@ -5103,13 +5103,14 @@ ph.form.addEventListener('submit',e=>{if(ph.value.trim()&&!pok(ph.value)){e.prev
 const w=document.querySelector('[name=wage]');w.min='1';w.addEventListener('input',()=>{w.value=w.value.replace(/[^\\d.]/g,'')});
 const TP={{ JOB_TPL|tojson }},fm=w.form,set=(n,v)=>{const e=fm.querySelector('[name='+n+']');if(e){e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}))}};
 document.querySelectorAll('[data-tpl]').forEach(b=>b.onclick=()=>{const x=TP[b.dataset.tpl];set('title',x.title);set('jtype',x.jtype);set('min_age',x.min_age);set('start_h',x.start_h);set('end_h',x.end_h);
- set('duration',x.dur||{{ DURS[0]|tojson }});set('wage',x.wage);set('wage_period',x.period||'hour');set('days_per_week',x.dpw);set('description',x.description);set('requirements',x.requirements);
+ set('wage',x.wage);set('wage_period','hour');set('days_per_week',x.dpw);set('description',x.description);set('requirements',x.requirements);
  fm.querySelectorAll('[name=day]').forEach(c=>c.checked=x.days.includes(c.value));const ne=fm.querySelector('[name=no_exp]');if(ne)ne.checked=!!x.no_exp;
  document.querySelectorAll('[data-tpl]').forEach(o=>o.classList.toggle('on',o===b));f();fm.querySelector('[name=title]').focus()});
 const du=fm.querySelector('[name=duration]'),jd=document.getElementById('jdt'),wp=fm.querySelector('[name=wage_period]');
 function once(){const o=du.value==={{ ONCE|tojson }};fm.querySelectorAll('.jf-rec').forEach(x=>{x.style.display=o?'none':'';x.querySelectorAll('input,select').forEach(i=>i.disabled=o)});
  jd.parentNode.style.display=o?'':'none';jd.required=o;jd.disabled=!o;const mo=wp.querySelector('option[value=month]');if(mo){mo.disabled=o;if(o&&wp.value==='month')wp.value='job'}}
 du.addEventListener('change',once);once();
+document.querySelectorAll('[data-tpl]').forEach(b=>b.addEventListener('click',()=>{const x=TP[b.dataset.tpl];set('duration',x.dur||{{ DURS[0]|tojson }});if(x.period)set('wage_period',x.period)}));
 const bs=document.getElementById('brsel');if(bs)bs.addEventListener('change',()=>{const o=bs.selectedOptions[0];if(o&&o.dataset.city)set('city',o.dataset.city)});
 const tq=new URLSearchParams(location.search).get('tpl'),tb=tq&&document.querySelector('[data-tpl="'+tq+'"]');if(tb)tb.click()})();</script>{% endblock %}"""
 
@@ -5434,8 +5435,9 @@ T["job"] = """{% extends 'base' %}{% block c %}
 <div style="margin-top:12px">{% if j.verified %}<span class="tag g"><svg class="i"><use href="#i-shield"/></svg> מעסיק מאומת</span>{% elif j.ai_ok %}<span class="tag">נבדק אוטומטית, עדיין ללא אימות צוות</span>{% else %}<span class="tag o">מעסיק שטרם אומת – היזהרו ואל תמסרו מידע אישי</span>{% endif %}{% if j.account_type == 'private' %}<span class="tag"><svg class="i"><use href="#i-user"/></svg> מעסיק פרטי</span>{% endif %}{% if j.bname %}<span class="tag"><svg class="i"><use href="#i-pin"/></svg> {{ j.bname }}</span>{% endif %}
 {% if j.cnt %}<span class="stars">{{ stars(j.avg) }}</span> <span class="mut sm">{{ '%.1f (%d דירוגים)'|format(j.avg,j.cnt) }}</span>{% endif %}</div>
 <h2 class="h3">בקצרה</h2>
-<div class="facts"><div class="f-pay"><small>שכר</small><b><span class="j-num">{{ '%g'|format(j.wage) }}</span> ₪ {{ per }}</b></div><div><small>איפה עובדים</small><b>{{j.city|tr}}</b></div><div><small>גיל מינימלי</small><b>{{j.min_age}}</b></div>{% if j.max_age %}<div><small>גיל מקסימלי</small><b>{{j.max_age}}</b></div>{% endif %}<div><small>שעות</small><b><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></b></div>{% if j.job_date and j.duration == ONCE %}<div><small>תאריך</small><b>{{ j.job_date|jdate }}</b></div><div><small>תדירות</small><b>פעם אחת</b></div>{% else %}<div><small>ימים</small><b>{{ (j.days|days) or 'לפי תיאום' }}</b></div><div><small>תדירות</small><b>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</b></div>{% endif %}<div><small>סוג</small><b>{{j.duration|tr}}</b></div><div><small>ניסיון</small><b>{{'לא נדרש' if j.no_exp else 'נדרש'}}</b></div></div>
+<div class="facts"><div class="f-pay"><small>שכר</small><b><span class="j-num">{{ '%g'|format(j.wage) }}</span> ₪ {{ per }}</b></div><div><small>איפה עובדים</small><b>{{j.city|tr}}</b></div><div><small>גיל מינימלי</small><b>{{j.min_age}}</b></div>{% if j.max_age %}<div><small>גיל מקסימלי</small><b>{{j.max_age}}</b></div>{% endif %}<div><small>שעות</small><b><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></b></div><div><small>ימים</small><b>{{ (j.days|days) or 'לפי תיאום' }}</b></div><div><small>תדירות</small><b>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</b></div><div><small>סוג</small><b>{{j.duration|tr}}</b></div><div><small>ניסיון</small><b>{{'לא נדרש' if j.no_exp else 'נדרש'}}</b></div></div>
 {% if j.min_age == 14 %}<p class="mut sm">בגיל 14 מותר לעבוד רק בחופשות הרשמיות של בית הספר, ובעבודה קלה. <a href="/guides/working-age">מה החוק אומר</a></p>{% endif %}
+{% if j.job_date and j.duration == ONCE %}<p class="pnote"><b>עבודה חד-פעמית: {{ j.job_date|jdate }}.</b> העבודה היא פעם אחת בלבד, בשעות שכתובות למעלה.</p>{% endif %}
 {% if j.account_type == 'private' %}<div class="pnote"><b>זו עבודה אצל אדם פרטי, לא בעסק.</b> לפני שהולכים: מספרים להורים לאן הולכים ומתי חוזרים, בפעם הראשונה מגיעים עם מבוגר או נפגשים במקום ציבורי, ולעולם לא משלמים כסף כדי לקבל עבודה. משהו מרגיש לא בסדר? דווחו לנו למטה.</div>{% endif %}
 <h3>מה עושים בעבודה?</h3><p style="white-space:pre-line">{{j.description}}</p>
 <h3>מה מחפשים?</h3><p style="white-space:pre-line">{{j.requirements or 'ללא דרישות מיוחדות'}}</p>

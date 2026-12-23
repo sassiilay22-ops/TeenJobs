@@ -70,7 +70,7 @@ def test_one_time_page_and_expiry(client, make, mod):
     tue = _next(mod, 1)
     mod.ex("UPDATE jobs SET duration=?, job_date=?, start_h=17, end_h=18 WHERE id=?", (mod.ONCE, tue.isoformat(), jid))
     page = client(ip="10.61.0.2").get(f"/job/{jid}").get_data(as_text=True)
-    assert f"{tue:%d/%m}" in page and "פעם אחת" in page
+    assert f"{tue:%d/%m}" in page and "עבודה חד-פעמית" in page
     with mod.app.test_request_context():
         ld = mod.job_ld(mod.q("SELECT j.*, e.business FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.id=?", (jid,), True))
     assert ld[0]["validThrough"].startswith(tue.isoformat() + "T18:00") and ld[0]["employmentType"] == "TEMPORARY"
