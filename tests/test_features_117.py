@@ -106,7 +106,7 @@ def test_waking_page_and_service_worker(client):
 
 def test_friendly_404_and_robots(client):
     b = client().get("/no-such-page").get_data(as_text=True)
-    assert "mascot.webp" in b and 'href="/jobs"' in b and 'href="/surprise"' in b
+    assert 'class="err-n"' in b and 'href="/jobs"' in b and 'href="/surprise"' in b
     rb = client().get("/robots.txt").get_data(as_text=True)
     assert "Disallow: /compare" in rb and "Disallow: /waking" in rb
 
