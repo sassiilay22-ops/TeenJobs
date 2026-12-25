@@ -40,7 +40,7 @@ AI_ON = bool(ANTHROPIC_API_KEY)
 REGISTRY_RES = "f004176c-b85f-4542-8901-7b3176f9a054"   # מאגר רשם החברות הפתוח ב-data.gov.il (חינם, בלי מפתח)
 PROD = bool(os.environ.get("RENDER") or os.environ.get("PRODUCTION"))
 # מצב תחזוקה: כל האתר מציג "האתר בשיפוץ". באתר החי דולק כברירת מחדל בגרסה הזו; לפתיחה: MAINTENANCE=0 ב-Render
-MAINTENANCE = os.environ.get("MAINTENANCE", "1" if PROD else "0").strip().lower() not in ("0", "", "off", "false", "no")
+MAINTENANCE = os.environ.get("MAINTENANCE", "0").strip().lower() not in ("0", "", "off", "false", "no")
 # ---------- תשלום על פרסום עסק (PayPal: חשבון PayPal או כרטיס אשראי) ----------
 PAYPAL_CLIENT_ID = os.environ.get("PAYPAL_CLIENT_ID", "").strip()
 PAYPAL_SECRET = os.environ.get("PAYPAL_SECRET", "").strip()
@@ -257,9 +257,82 @@ def copy_tables(sc, s_pg, dc, d_pg, skip=("hits",)):
         done[t] = len(rows)
     return done
 
+# מה נוצר במסד החדש לפני ההעברה מוחזר אחריה עם מספרים חדשים. סדר: קודם מה שאחרים מצביעים עליו.
+# לכל טבלה: עמודות שמצביעות על טבלה אחרת. "id" = לטבלה יש מספר רץ משלה שמקבל מספר חדש.
+MERGE_ORDER = [("users", {}, True), ("employers", {"user_id": "users"}, False), ("branches", {"employer_id": "users"}, True),
+               ("jobs", {"employer_id": "users", "branch_id": "branches"}, True), ("apps", {"user_id": "users", "job_id": "jobs"}, True),
+               ("messages", {"app_id": "apps", "sender_id": "users"}, True), ("favs", {"user_id": "users", "job_id": "jobs"}, False),
+               ("ratings", {"user_id": "users", "job_id": "jobs"}, False), ("reports", {"job_id": "jobs", "user_id": "users"}, True),
+               ("alerts", {"user_id": "users"}, True), ("payments", {"user_id": "users"}, True), ("alert_log", {"job_id": "jobs"}, False),
+               ("free_passes", {}, False), ("settings", {}, False), ("stats", {}, False), ("drafts", {}, False)]
+
+def _read_all(cur, pg, tables):
+    out = {}
+    have = set(_db_tables(cur, pg))
+    for t, _, _ in MERGE_ORDER:
+        if t not in have: continue
+        cols = _db_cols(cur, pg, t)
+        cur.execute('SELECT %s FROM "%s"' % (",".join('"%s"' % c for c in cols), t))
+        out[t] = (cols, [dict(zip(cols, r)) for r in cur.fetchall()])
+    return out
+
+def merge_rows(saved, dc, pg):
+    """מחזיר למסד את השורות שנשמרו לפני ההעברה. משתמש עם אותו אימייל כמו במסד הישן = החשבון הישן נשאר (עם הסיסמה הישנה).
+    שורה שמצביעה על משהו שלא קיים יותר מדולגת. מחזיר כמה שורות הוחזרו מכל טבלה."""
+    ph = "%s" if pg else "?"
+    ids, done = {t: {} for t, _, _ in MERGE_ORDER}, {}
+    dcols = {t: set(_db_cols(dc, pg, t)) for t in saved}
+    for t, fks, has_id in MERGE_ORDER:
+        if t not in saved: continue
+        cols, rows = saved[t]; n = 0
+        for r in rows:
+            r = dict(r)
+            if t == "users":
+                dc.execute("SELECT id FROM users WHERE LOWER(email)=LOWER(%s)" % ph, (r["email"],)); old = dc.fetchone()
+                if old: ids["users"][r["id"]] = old[0]; continue
+            if any(r.get(c) is not None and r[c] not in ids[ref] for c, ref in fks.items()): continue
+            for c, ref in fks.items():
+                if r.get(c) is not None: r[c] = ids[ref][r[c]]
+            if t == "payments" and str(r.get("purpose") or "").startswith("boost:"):
+                j = str(r["purpose"])[6:]
+                r["purpose"] = "boost:%s" % ids["jobs"].get(int(j), j) if j.isdigit() else r["purpose"]
+            use = [c for c in cols if c in dcols[t] and not (has_id and c == "id")]
+            sql = 'INSERT INTO "%s"(%s) VALUES(%s)' % (t, ",".join('"%s"' % c for c in use), ",".join([ph] * len(use)))
+            sql += " ON CONFLICT(d, k) DO UPDATE SET n=stats.n+excluded.n" if t == "stats" else " ON CONFLICT DO NOTHING"
+            if has_id and pg: sql += " RETURNING id"
+            dc.execute(sql, tuple(r[c] for c in use))
+            if has_id:
+                got = dc.fetchone() if pg else (dc.lastrowid if dc.rowcount == 1 else None)
+                new_id = got[0] if pg and got else got
+                if new_id is None and t == "apps":      # כבר יש מועמדות של אותו משתמש לאותה משרה במסד הישן
+                    dc.execute("SELECT id FROM apps WHERE user_id=%s AND job_id=%s" % (ph, ph), (r["user_id"], r["job_id"])); e = dc.fetchone(); new_id = e and e[0]
+                if new_id is None: continue
+                ids[t][r["id"]] = new_id
+            n += 1
+        done[t] = n
+    return done
+
+def migrate(sc, s_pg, dc, d_pg):
+    """שומר את מה שיש במסד החדש, מעתיק את הישן, מחזיר את מה שנשמר, ומסמן שההעברה בוצעה.
+    הסימון מחליף גם את "דור" המסד: כל החיבורים לאתר מתנתקים, כי מספרי המשתמשים השתנו."""
+    saved = _read_all(dc, d_pg, None)
+    done = copy_tables(sc, s_pg, dc, d_pg)
+    saved = {t: v for t, v in saved.items() if t in done}      # טבלה שלא הועתקה נשארה כמו שהיא
+    back = merge_rows(saved, dc, d_pg)
+    if d_pg:
+        for t, _, has_id in MERGE_ORDER:
+            if has_id and t in saved:
+                dc.execute("SELECT setval(pg_get_serial_sequence(%s,'id'), COALESCE((SELECT MAX(id) FROM \"" + t + "\"),0)+1, false)", ('"%s"' % t,))
+    ph = "%s" if d_pg else "?"
+    for k, v in (("old_db_copied", str(int(time.time()))), ("db_gen", secrets.token_hex(8))):
+        dc.execute("DELETE FROM settings WHERE k=%s" % ph, (k,)); dc.execute("INSERT INTO settings(k, v) VALUES(%s, %s)" % (ph, ph), (k, v))
+    done.update({"new:" + k: v for k, v in back.items() if v})
+    return done
+
 def copy_from_old_db():
     """העברה חד-פעמית: כשמוגדר ב-Render המשתנה COPY_FROM_DATABASE_URL (הכתובת של המסד הישן), מעתיקים ממנו הכול
-    למסד החדש (DATABASE_URL) – אבל רק אם במסד החדש עוד אין משתמשים. המסד הישן נפתח לקריאה בלבד ולא משתנה."""
+    למסד החדש (DATABASE_URL), ואז מחזירים את מה שנוצר במסד החדש בינתיים (משתמשים, משרות, מועמדויות...) עם מספרים חדשים.
+    רץ פעם אחת בלבד (לפי סימון במסד). המסד הישן נפתח לקריאה בלבד ולא משתנה."""
     src = os.environ.get("COPY_FROM_DATABASE_URL", "").strip()
     if not (PG and src) or src == DATABASE_URL: return None
     s = d = None
@@ -267,10 +340,10 @@ def copy_from_old_db():
         s = psycopg2.connect(src, connect_timeout=20); s.set_session(readonly=True)
         d = psycopg2.connect(DATABASE_URL, connect_timeout=20); dc = d.cursor()
         dc.execute("SELECT pg_advisory_xact_lock(731409)")      # שני תהליכי השרת עולים יחד – רק אחד מעתיק
-        dc.execute("SELECT COUNT(*) FROM users")
-        if dc.fetchone()[0]:
-            print("העברת נתונים: במסד החדש כבר יש משתמשים, לא מעתיקים שוב. אפשר למחוק את COPY_FROM_DATABASE_URL."); d.rollback(); return None
-        done = copy_tables(s.cursor(), True, dc, True); d.commit()
+        dc.execute("SELECT 1 FROM settings WHERE k='old_db_copied'")
+        if dc.fetchone():
+            print("העברת נתונים: כבר בוצעה, לא מעתיקים שוב. אפשר למחוק את COPY_FROM_DATABASE_URL."); d.rollback(); return None
+        done = migrate(s.cursor(), True, dc, True); d.commit()
         print("✓ העברת נתונים הושלמה:", ", ".join("%s=%d" % kv for kv in sorted(done.items())))
         return done
     except Exception as err:
@@ -285,11 +358,28 @@ def copy_from_old_db():
             except Exception: pass
 copy_from_old_db()
 
+def _db_gen():
+    """"דור" המסד: משתנה אחרי העברת נתונים. העוגייה של החיבור חתומה גם איתו, אז חיבור מלפני ההעברה לא תקף."""
+    try:
+        if PG:
+            c = psycopg2.connect(DATABASE_URL, connect_timeout=20)
+            try: cur = c.cursor(); cur.execute("SELECT v FROM settings WHERE k='db_gen'"); r = cur.fetchone()
+            finally: c.close()
+        else:
+            c = sqlite3.connect(DB)
+            try: r = c.execute("SELECT v FROM settings WHERE k='db_gen'").fetchone()
+            finally: c.close()
+        return r[0] if r else ""
+    except Exception as err:
+        print("⚠ קריאת דור המסד נכשלה:", err); return ""
+DB_GEN = _db_gen()
+
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "14.5"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "14.6"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
+if DB_GEN: app.session_interface.salt = "cookie-session-" + DB_GEN      # אחרי העברת נתונים: כל החיבורים הישנים מתנתקים
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config.update(SEND_FILE_MAX_AGE_DEFAULT=604800, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=PROD, SESSION_COOKIE_SAMESITE="Lax",
@@ -5506,7 +5596,7 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 
 T["home"] = """{% extends 'base' %}{% block c %}
-{% macro scene(n, big=False) %}{% if n == 1 %}<div class="sc s1" data-scene="1">
+{% macro scene(n) %}{% if n == 1 %}<div class="sc s1" data-scene="1">
 <div class="sc-h"><small>היי{{ ' ' ~ me.name if me and me.name else '' }}</small><b>גלו משרות ליד הבית</b></div>
 <div class="sc-sp"><svg class="i"><use href="#i-search"/></svg> בייביסיטר, מלצרות, חנויות...</div>
 <div class="sc-ch"><span class="on">ליד הבית</span><span>למתחילים</span><span>אחה"צ</span><span>סופ"ש</span></div>
@@ -5514,23 +5604,6 @@ T["home"] = """{% extends 'base' %}{% block c %}
 {% else %}<div class="sc-job sk c1"><span class="sc-ic"><svg class="i"><use href="#i-utensils"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>
 <div class="sc-job sk c2"><span class="sc-ic"><svg class="i"><use href="#i-smile"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>
 <div class="sc-job sk c3"><span class="sc-ic"><svg class="i"><use href="#i-users"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>{% endif %}
-</div>{% elif n == 2 %}<div class="sc s2" data-scene="2">
-<div class="sc-h"><small>התאמה אישית</small><b>נמצאה משרה בשבילך</b></div>
-<div class="sc-match"><div class="ring" style="--m:92"><span>92%</span><small>התאמה</small></div>
-<ul><li><svg class="i"><use href="#i-check"/></svg> מתאים לגיל 16</li><li><svg class="i"><use href="#i-check"/></svg> 10 דקות מהבית</li><li><svg class="i"><use href="#i-check"/></svg> אחרי בית הספר</li><li><svg class="i"><use href="#i-check"/></svg> בלי ניסיון</li></ul></div>
-<div class="sc-job sk c2 big"><span class="sc-ic"><svg class="i"><use href="#i-cart"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>
-<div class="sc-tags"><span>⭐ מעסיק מאומת</span><span>🛡️ נבדק לפי החוק</span></div>
-</div>{% elif n == 3 %}<div class="sc s3" data-scene="3">
-<div class="sc-h"><small>הגשת מועמדות</small><b>עוד רגע זה שלך</b></div>
-<div class="sc-job sk c2"><span class="sc-ic"><svg class="i"><use href="#i-cart"/></svg></span><span class="sc-jt"><i class="skl w70"></i><i class="skl w45"></i></span><span class="sc-w skw"></span></div>
-<div class="sc-msg"><small>הודעה למעסיק</small><p>היי! אשמח לעבוד אצלכם אחרי בית הספר<i class="caret"></i></p></div>
-<ol class="sc-steps"><li class="ok">פרופיל <svg class="i"><use href="#i-check"/></svg></li><li class="ok">הודעה <svg class="i"><use href="#i-check"/></svg></li><li class="go">שליחה</li></ol>
-<div class="sc-bar"><i></i></div><div class="sc-done"><svg class="i"><use href="#i-check"/></svg> המועמדות נשלחה!</div>
-</div>{% else %}<div class="sc s4" data-scene="4">
-<div class="sc-h"><small>האזור שלך</small><b>הכול במקום אחד</b></div>
-<div class="sc-note"><span>🎉</span><span><b>זומנת לראיון!</b><small>המעסיק שלח לך הודעה</small></span></div>
-<div class="sc-kp"><div><b>3</b><small>מועמדויות</small></div><div class="hl"><b>1</b><small>ראיונות</small></div><div><b>5</b><small>שמורות</small></div></div>
-<div class="sc-earn"><small>הכנסה חודשית משוערת</small><b>₪ 1,152</b><div class="sc-sp2"><i style="height:40%"></i><i style="height:55%"></i><i style="height:48%"></i><i style="height:70%"></i><i style="height:62%"></i><i style="height:88%"></i></div></div>
 </div>{% endif %}{% endmacro %}
 
 <section class="ph" id="top">
@@ -5542,7 +5615,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <form class="ph-sb" action="/jobs" role="search"><label class="ph-q"><svg class="i"><use href="#i-search"/></svg><input name="q" list="kw" placeholder="איזו עבודה מעניינת אותך?" aria-label="איזו עבודה מעניינת אותך?" autocomplete="off"></label>
 <label class="ph-city"><svg class="i"><use href="#i-pin"/></svg>{{ sel('city', CITIES, '', '', 'באיזה אזור?') }}</label><button class="ph-go">חיפוש משרות</button></form>
 {% if lang!='en' %}<datalist id="kw">{% for t in TYPES %}<option value="{{t}}">{% endfor %}<option value="דוג ווקר"><option value="בייביסיטר"><option value="מורה פרטי"></datalist>{% endif %}
-<div class="ph-links"><a class="dice" href="/surprise" rel="nofollow"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="8.5" cy="8.5" r="1.6"/><circle cx="15.5" cy="15.5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="15.5" cy="8.5" r="1.6"/><circle cx="8.5" cy="15.5" r="1.6"/></svg>תפתיע אותי</a><a href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה חינם לבני נוער</a><a href="/employers">אני מגייס/ת עובדים</a></div>
+<div class="ph-links"><a class="dice" href="/surprise" rel="nofollow"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="8.5" cy="8.5" r="1.6"/><circle cx="15.5" cy="15.5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="15.5" cy="8.5" r="1.6"/><circle cx="8.5" cy="15.5" r="1.6"/></svg>תפתיע אותי</a><a href="/employers">אני מגייס/ת עובדים</a></div>
 </div>
 <div class="ph-vis"><div class="ph-slot" id="pslot"><div class="p3d" id="p3d" aria-hidden="true" inert>
 <i class="p3-e" style="--z:1"></i><i class="p3-e" style="--z:2"></i><i class="p3-e" style="--z:3"></i><i class="p3-e" style="--z:4"></i><i class="p3-e" style="--z:5"></i><i class="p3-e p3-back" style="--z:6"></i><i class="p3-k k1"></i><i class="p3-k k2"></i><i class="p3-k k3"></i>
@@ -5558,8 +5631,8 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <header class="k-head"><h2>משרות פתוחות עכשיו</h2></header>
 {% if alljobs %}<div class="fly k-jobs">{% for j in alljobs[:6] %}<div class="fly-c" data-i="{{ loop.index0 }}">{% include 'card' %}</div>{% endfor %}</div>
 <div class="k-all"><a class="btn lg" href="/jobs">לכל המשרות <svg class="i arr"><use href="#i-arrow"/></svg></a></div>
-{% else %}<div class="xempty">{{ art('empty', 'art nart') }}<b>המשרות הראשונות בדרך</b><p>כל משרה עוברת בדיקה לפני שהיא עולה לאתר. מעסיקים: פרסמו את המשרה הראשונה. בני נוער: הירשמו עכשיו, ותהיו מוכנים להגיש מועמדות.</p>
-<div class="jcta"><a class="btn" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה ראשונה</a><a class="btn white" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה לבני נוער</a></div></div>{% endif %}
+{% else %}<div class="xempty"><b>אין כרגע משרות פתוחות</b><p>משרות עולות לאתר אחרי בדיקה. אפשר להירשם ולקבל מייל כשעולה משרה באזור שלכם.</p>
+<div class="jcta"><a class="btn" href="{{ '/me#alerts' if me else '/register?role=teen' }}">הרשמה והפעלת התראה</a><a class="btn white" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה</a></div></div>{% endif %}
 </section>
 
 <section class="k-sec k-note" id="trust"><svg class="i"><use href="#i-shield"/></svg><p>כל משרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה: גיל מינימלי, שכר מינימום ושעות מותרות.</p><a class="k-more" href="/guides/youth-minimum-wage">טבלת שכר המינימום <svg class="i arr"><use href="#i-arrow"/></svg></a></section>
@@ -5573,7 +5646,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 
 {% if st.jobs >= 25 %}<section class="proof" aria-label="TeenJobs במספרים"><div class="pf">{% if st.jobs %}<div><b>{{st.jobs}}</b><span>{{ 'משרה פתוחה באתר' if st.jobs == 1 else 'משרות פתוחות באתר' }}</span></div>{% endif %}{% if st.biz %}<div><b>{{st.biz}}</b><span>{{ 'עסק הצטרף' if st.biz == 1 else 'עסקים שהצטרפו' }}</span></div>{% endif %}{% if st.users %}<div><b>{{st.users}}</b><span>נרשמו לאתר</span></div>{% endif %}{% if st.filled %}<div><b>{{st.filled}}</b><span>משרות שאוישו</span></div>{% endif %}</div></section>{% endif %}
 
-<section class="k-sec gsec"><header class="k-head"><h2>מדריכים: מה החוק אומר</h2></header><div class="ggrid">{% for s, x in guides %}<a class="gcard" href="/guides/{{s}}">{{ art(s, 'art gart') }}<b>{{x.h1}}</b><small>{{x.desc}}</small></a>{% endfor %}</div></section>
+<section class="k-sec gsec"><header class="k-head"><h2>מה החוק אומר</h2><a class="k-more" href="/guides">כל המדריכים</a></header><ul class="g-list">{% for s, x in guides %}<li><a href="/guides/{{s}}"><b>{{x.h1}}</b><small>{{x.desc}}</small></a></li>{% endfor %}</ul></section>
 
 <section class="k-sec k-cities"><h2>עבודות לפי עיר</h2><div class="k-city">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<a href="{{ CITY_URL[c] }}">{{ c|tr }}</a>{% endif %}{% endfor %}</div></section>
 
@@ -5938,6 +6011,9 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 הרשמה חינם לבני נוער => Sign up free as a teen
 תפתיע אותי => Surprise me
 הכי מתאימות לי => Best match for me
+כל המדריכים => All guides
+אין כרגע משרות פתוחות => No open jobs right now
+משרות עולות לאתר אחרי בדיקה. אפשר להירשם ולקבל מייל כשעולה משרה באזור שלכם. => Jobs go live after a check. Sign up to get an email when a job opens near you.
 הקפצה ומנוי פרו => Boosts and the Pro plan
 עובדים צעירים לסניף שלכם => Young staff for your branch
 מפרסמים משרה, ובני נוער מהאזור מגישים מועמדות. => Post a job, and teens from your area apply.
@@ -7473,6 +7549,20 @@ DS_144 = """
 .k-index a{grid-template-columns:minmax(0,1fr) auto}
 """
 
+DS_146 = """
+/* 14.6: מדריכים בדף הבית כרשימה, בלי איורים */
+.gsec .k-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.g-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px;border-top:1px solid var(--k-hair2,var(--line))}
+.g-list li{border-bottom:1px solid var(--k-hair2,var(--line))}
+.g-list a{display:flex;flex-direction:column;gap:4px;padding:16px 0;color:var(--ink)}
+.g-list b{font-size:1.125rem}
+.g-list small{color:var(--mut);line-height:1.5}
+.g-list a:hover b{color:var(--v);text-decoration:underline;text-underline-offset:3px}
+@media(max-width:700px){.g-list{grid-template-columns:1fr}}
+.xempty{max-width:none;padding:22px 0;border:0;border-top:1px solid var(--k-hair2,var(--line));border-radius:0}
+.xempty b{display:block;font-size:1.25rem;margin-bottom:6px}
+"""
+
 DS_145 = """
 /* 14.5: עוד 40 */
 /* דף כניסה/הרשמה: בלי פאנל צבעוני בצד */
@@ -7585,7 +7675,7 @@ def _css_min(s):
         code.append(c); i += 1
     flush()
     return "".join(out).strip()
-CSS = _css_min(_ds(_pal(CSS + DS_143 + DS_144 + DS_145)))
+CSS = _css_min(_ds(_pal(CSS + DS_143 + DS_144 + DS_145 + DS_146)))
 CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
 try: JS_V = hashlib.sha256(open(os.path.join(app.static_folder, "home.js"), "rb").read()).hexdigest()[:10]
 except OSError: JS_V = "1"
