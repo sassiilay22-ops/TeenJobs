@@ -375,7 +375,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "15.0"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "15.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
@@ -4017,25 +4017,20 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 
 T["home"] = """{% extends 'base' %}{% block c %}
-{% set alljobs = (hero|list) + (rest|list) %}{% set h = alljobs[0] if alljobs else none %}{% set post = '/switch/employer' if me else '/post' %}
-<section class="lp-hero full" id="top"><div class="lp-top"><div class="lp-in">
-<div class="lp-tx"><h1>העבודה הראשונה שלך <em>מתחילה כאן.</em></h1>
-<p>הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך.</p>
-<div class="lp-b"><a class="btn lg" href="/jobs"><svg class="i"><use href="#i-search"/></svg>לחיפוש עבודה</a><a class="btn lg ghost" href="{{ post }}">אני מעסיק</a></div>
-<ul class="lp-ok"><li><svg class="i"><use href="#i-check"/></svg>כל משרה נבדקת לפני פרסום</li><li><svg class="i"><use href="#i-check"/></svg>ההגשה בחינם</li><li><svg class="i"><use href="#i-check"/></svg>לגילאי 14–21</li></ul></div>
-<div class="stage" id="stg" aria-hidden="true"><span class="sg-d"></span><span class="o o-orb" style="--k:4"><img src="/static/3d/orb.webp?v=1" alt="" width="360" height="360"></span><span class="o o-clock" style="--k:5"><img src="/static/3d/clock.webp?v=1" alt="" width="327" height="360"></span>
-<div class="hc"><span class="hc-b"></span><span class="hc-b"></span><a class="hc-c {{ h.jtype|tint if h else 't-c' }}" href="{{ '/job/%d'|format(h.id) if h else '/jobs' }}" tabindex="-1">
-<span class="jb-h"><span class="jb-i"><svg class="i"><use href="#i-{{ TICON.get(h.jtype, 'briefcase') if h else 'utensils' }}"/></svg></span><span class="jb-t"><b>{{ h.title if h else 'עבודה בבית קפה' }}</b><span class="jb-b">{{ h.business if h else 'משרה לדוגמה' }}</span></span></span>
-<span class="jb-m"><span class="tag"><svg class="i"><use href="#i-pin"/></svg>{{ (h.city if h else 'חיפה')|tr }}</span><span class="tag"><svg class="i"><use href="#i-clock"/></svg><bdi dir="ltr">{{ '%02d:00–%02d:00'|format(h.start_h, h.end_h) if h else '16:00–20:00' }}</bdi></span><span class="tag">מגיל {{ h.min_age if h else 16 }}</span></span>
-<span class="jb-f"><span class="jb-w"><b class="j-num">{{ h.wage|num if h else 40 }} ₪</b> <span>{{ {'month':'לחודש','job':'לעבודה'}.get(h.wage_period if h else '','לשעה') }}</span></span><span class="jb-go">לפרטים<svg class="i i-f"><use href="#i-arrow"/></svg></span></span></a></div>
-<span class="o o-coin" style="--k:1"><img src="/static/3d/coin.webp?v=1" alt="" width="318" height="360"></span><span class="o o-pin" style="--k:2"><img src="/static/3d/pin.webp?v=1" alt="" width="248" height="360"></span><span class="o o-shield" style="--k:3"><img src="/static/3d/shield.webp?v=1" alt="" width="283" height="360"></span><span class="o o-case" style="--k:0"><img src="/static/3d/briefcase.webp?v=1" alt="" width="520" height="504" fetchpriority="high"></span></div>
-</div></div>
+{% set alljobs = (hero|list) + (rest|list) %}{% set post = '/switch/employer' if me else '/post' %}
+<section class="lp-hero full" id="top"><div class="lp-top">
+<div class="lp-tx"><h1>העבודה הראשונה שלך <span>מתחילה כאן.</span></h1>
+<p>הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך.</p></div>
 <form class="lp-sb" action="/jobs" role="search"><label class="fd lp-q"><small><svg class="i"><use href="#i-search"/></svg>מה מחפשים</small><input name="q" list="kw" placeholder="תפקיד, תחום או שם עסק" autocomplete="off" enterkeyhint="search"></label>
 <label class="fd"><small><svg class="i"><use href="#i-pin"/></svg>איפה</small>{{ sel('city', CITIES, '', '', 'כל הארץ') }}</label>
 <label class="fd"><small><svg class="i"><use href="#i-briefcase"/></svg>תחום</small>{{ sel('jtype', TYPES, '', '', 'כל התחומים') }}</label>
 <label class="fd f-age"><small><svg class="i"><use href="#i-user"/></svg>הגיל שלי</small><select name="age"><option value="">כל הגילאים</option>{% for n in range(14, 22) %}<option>{{ n }}</option>{% endfor %}</select></label>
 <button><svg class="i"><use href="#i-search"/></svg>חיפוש</button></form>
-{% if lang!='en' %}<datalist id="kw">{% for t in TYPES %}<option value="{{t}}">{% endfor %}</datalist>{% endif %}</section>
+{% if lang!='en' %}<datalist id="kw">{% for t in TYPES %}<option value="{{t}}">{% endfor %}</datalist>{% endif %}
+<p class="lp-hire">מחפשים עובדים? <a href="{{ post }}">פרסום משרה</a></p></div>
+{# רחוב אחד: כל חנות היא תחום באתר, ומעל חנות שיש בה משרה פתוחה מופיעה המשרה עצמה #}
+<div class="strt"><div class="st-w"><img src="/static/3d/street.webp?v=2" srcset="/static/3d/street-1200.webp?v=2 1200w, /static/3d/street.webp?v=2 2400w" sizes="max(100vw, 940px)" alt="" width="2400" height="840" fetchpriority="high">
+{% for ti, x in [(2, 12.6), (5, 27.2), (4, 41.1), (6, 55.2), (1, 69.2)] %}{% set ty = TYPES[ti] %}{% set jj = alljobs|selectattr('jtype', 'equalto', ty)|list|first %}<a class="shp{{ ' on' if jj }}" style="--x:{{ x }}%;--n:{{ loop.index0 }}" href="{{ '/job/%d'|format(jj.id) if jj else TYPE_URL[ty] }}"><span>{% if jj %}<b dir="auto">{{ jj.title }}</b><small>{{ jj.wage|num }} ₪ {{ {'month':'לחודש','job':'לעבודה'}.get(jj.wage_period,'לשעה') }}</small>{% else %}<b>{{ ty|tr|short }}</b>{% endif %}</span></a>{% endfor %}</div></div></section>
 
 <section class="lp-s1" id="rec"><header class="lp-h"><h2>המשרות האחרונות</h2>{% if alljobs %}<a href="/jobs"><span>לכל המשרות</span>{% if st.jobs > 6 %} ({{ st.jobs }}){% endif %}<svg class="i i-f"><use href="#i-arrow"/></svg></a>{% endif %}</header>
 {% if alljobs %}<ul class="lp-jobs">{% for j in alljobs[:6] %}<li class="rv" style="--n:{{ loop.index0 % 3 }}">{% include 'card' %}</li>{% endfor %}</ul>
@@ -4064,10 +4059,6 @@ T["home"] = """{% extends 'base' %}{% block c %}
 
 <section class="lp-em rv"><div><h2>מחפשים עובדים צעירים?</h2><p>כותבים את המשרה, אנחנו בודקים אותה מול חוק עבודת הנוער, ומועמדים מהאזור פונים אליכם ישירות באתר.</p><div class="lp-b"><a class="btn lg white" href="{{ post }}">פרסום משרה</a></div></div><img src="/static/3d/briefcase.webp?v=1" alt="" width="520" height="504" loading="lazy"></section>
 {% if not me %}<p class="lp-reg"><span>כדי להגיש מועמדות צריך חשבון. ההרשמה בחינם.</span> <a href="/register?role=teen">הרשמה</a></p>{% endif %}
-<script>(()=>{const s=document.getElementById('stg');if(!s||!matchMedia('(min-width:900px) and (hover:hover)').matches||matchMedia('(prefers-reduced-motion:reduce)').matches)return;
-const h=s.closest('.lp-hero');let x=0,y=0,q=0;const p=()=>{q=0;s.style.setProperty('--mx',x.toFixed(3));s.style.setProperty('--my',y.toFixed(3))},g=()=>{if(!q)q=requestAnimationFrame(p)};
-h.addEventListener('pointermove',e=>{x=e.clientX/innerWidth*2-1;y=e.clientY/innerHeight*2-1;g()});h.addEventListener('pointerleave',()=>{x=y=0;g()});
-new IntersectionObserver(e=>s.classList.toggle('off',!e[0].isIntersecting)).observe(s)})()</script>
 {% endblock %}"""
 T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><header class="pgh"><div><h1>מדריכים לבני נוער</h1><p class="lead">מה החוק אומר על שכר, גיל, שעות וזכויות לפני העבודה הראשונה. המידע מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p></div><img src="/static/3d/coin.webp?v=1" alt="" width="318" height="360"></header>
 <section class="lp-g one"><ul>{% for s, x in items %}<li><a href="/guides/{{s}}">{{x.h1}}</a><p>{{x.desc}}</p></li>{% endfor %}</ul></section>
@@ -4424,6 +4415,7 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 הרשמה חינם לבני נוער => Sign up free as a teen
 תפתיע אותי => Surprise me
 הכי מתאימות לי => Best match for me
+מחפשים עובדים? => Hiring?
 הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך. => New opportunities, jobs that fit your age, and your first step toward independence.
 לחיפוש עבודה => Find a job
 ההגשה בחינם => Free to apply
