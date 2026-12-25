@@ -77,4 +77,9 @@ def test_pwa(client, mod):
     assert "/me" not in js and "/chat" not in js                                                     # לא שומר דפים אישיים
     assert c.get("/offline").status_code == 200
     home = c.get("/").get_data(as_text=True)
-    assert 'rel="manifest"' in home and "serviceWorker" in home and 'content="%s"' % mod._pal("#140B09") in home
+    assert 'rel="manifest"' in home and "serviceWorker" in home and 'id="tc" content="#ffffff"' in home and data["theme_color"] == "#ffffff"      # שורת המצב בצבע התפריט
+
+
+def test_header_stays_on_scroll(client):
+    """המחלקה sc שייכת לאנימציה ישנה עם opacity:0, ואסור לשים אותה על התפריט העליון."""
+    assert "classList.toggle('sc'" not in client().get("/").get_data(as_text=True)
