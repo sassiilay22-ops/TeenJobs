@@ -99,7 +99,7 @@ def test_chat_report_reaches_admin(client, make, mod, sent):
     e = make.user(name="יעל", age=16); tuid = mod.q("SELECT id FROM users WHERE email=?", (e,), True)["id"]
     aid = mod.ex("INSERT INTO apps(job_id, user_id) VALUES(?,?)", (jid, tuid))
     t = client(ip="10.95.0.10").login(e, "teen")
-    assert "דיווח לצוות" in t.get(f"/chat/{aid}").get_data(as_text=True)
+    assert "דיווח לנו" in t.get(f"/chat/{aid}").get_data(as_text=True)
     t.post(f"/chat/{aid}/report", {"why": "ביקש תמונות"})
     assert any("דיווח על שיחה" in subj for _, subj, _ in sent)
     other = client(ip="10.95.0.11").login(make.user(name="זר", age=17), "teen")

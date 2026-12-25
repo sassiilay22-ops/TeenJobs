@@ -132,7 +132,7 @@ def test_existing_employer_keeps_working(client, make, mod):
     assert _emp(mod, uid)["account_type"] is None
     c = client(ip="10.60.0.7").login(biz, "employer")
     d = c.get("/employer").get_data(as_text=True)
-    assert d.count("עדכון קטן") == 1 and "מאומת" in d                  # תזכורת להשלים פרטים, האימות נשמר
+    assert d.count("חסרים פרטים:") == 1 and "מאומת" in d                  # תזכורת להשלים פרטים, האימות נשמר
     r = c.post("/employer/job/0", _job(mod, title="מוכר/ת בגלידריה"))
     assert r.status_code == 302 and mod.q("SELECT 1 FROM jobs WHERE employer_id=? AND title=?", (uid, "מוכר/ת בגלידריה"), True)
     c.post("/employer", {"business": "הקפה של דנה", "city": "חיפה", "reg_no": "", "about": ""})     # טופס ישן בלי הבחירה

@@ -375,7 +375,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "14.12"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "14.13"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
@@ -2855,8 +2855,8 @@ def employer():
             except ValueError: continue
             if i in mine: views[i] = int(r["n"] or 0)
     st["views"] = sum(views.values())
-    if request.args.get("boosted") == "1": flash(f"התשלום התקבל! המשרה מקודמת ל-{BOOST_DAYS} ימים.")
-    if request.args.get("pro") == "1": flash("התשלום התקבל! מנוי הפרו פעיל, וכל המשרות שלכם מקודמות.")
+    if request.args.get("boosted") == "1": flash(f"התשלום התקבל. המשרה מקודמת ל-{BOOST_DAYS} ימים.")
+    if request.args.get("pro") == "1": flash("התשלום התקבל. מנוי הפרו פעיל, וכל המשרות שלכם מקודמות.")
     st["rate"] = round(100 * st["hired"] / st["apps"]) if st["apps"] else 0
     bsel = request.args.get("branch", type=int)
     if size == "enterprise" and branches:      # רשת: המשרות מסודרות לפי סניף, ואפשר לסנן סניף אחד
@@ -2968,7 +2968,7 @@ def post_job():
         ex("INSERT INTO drafts(token, data) VALUES(?,?)", (tok, json.dumps(data, ensure_ascii=False)[:20000]))
         session["draft"] = tok; session["next"] = "/switch/employer"
         if uid: return redirect("/switch/employer")
-        flash("המשרה נשמרה! נשאר רק ליצור חשבון (חצי דקה), והיא תחכה לכם מוכנה.")
+        flash("המשרה נשמרה. כדי לפרסם אותה צריך ליצור חשבון.")
         return redirect("/register?role=employer")
     return render_template("jobform", j={}, sel_days=[], title="פרסום משרה", **ctx)
 
@@ -3014,7 +3014,7 @@ def job_form(jid):
         else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
         if not jid: drop_draft()
         verdict = _ai_job(jx)
-        if verdict == "published": flash("המשרה נבדקה, אושרה ופורסמה באתר!")
+        if verdict == "published": flash("המשרה פורסמה באתר.")
         elif verdict != "reject":      # ספק או שה-AI לא זמין – מחכה לאישור ידני, והמנהל מקבל מייל
             mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + job_brief(jx))
             flash("המשרה נשלחה לבדיקה ותפורסם מיד לאחר האישור.")
@@ -5003,16 +5003,16 @@ T["choose"] = """{% extends 'base' %}{% block c %}<h1 style="text-align:center">
 <a class="card" href="/switch/employer"><div class="ic"><svg class="i"><use href="#i-briefcase"/></svg></div><h2>אני מפרסם/ת עבודה (עסק או פרטי)</h2><p>מפרסמים משרות, מקבלים מועמדויות ומתכתבים עם המועמדים.</p></a>{% if is_admin %}<a class="card" href="/admin"><div class="ic"><svg class="i"><use href="#i-shield"/></svg></div><h2>לוח הניהול</h2></a>{% endif %}</div>{% endblock %}"""
 
 T["me"] = """{% extends 'base' %}{% block c %}
-<section class="dh eh me-h"><div class="eh-id"><span class="eh-kick">האזור האישי</span><h1>היי {{ u.name or 'שם' }}</h1><p>{% if counts[STATUSES[3]] %}יש לך {{counts[STATUSES[3]]}} עבודות פעילות. כל הכבוד!{% elif aps %}המועמדויות שלך בדרך. בינתיים, הנה עוד משרות שיכולות להתאים לך.{% else %}הצעד הראשון: להשלים פרופיל ולהגיש מועמדות למשרה הראשונה.{% endif %}</p>
-{% if missing %}<div class="todo">{% for m in missing %}<a href="#edit" data-open="edit">+ {{m|tr}}</a>{% endfor %}</div>{% endif %}</div>
-<div class="pr"><div class="rg" style="--p:{{pct}}"><span>{{pct}}%</span></div><div><b>הפרופיל שלך</b><small>{{ 'מוכן להגשות' if pct==100 else 'השלמה מגדילה את הסיכוי להתקבל' }}</small></div></div></section>
-<div class="dgrid eled"><div class="st"><small>מועמדויות</small><b>{{aps|length}}</b></div><div class="st"><small>זימונים לראיון</small><b>{{counts[STATUSES[2]]}}</b></div>
-<div class="st"><small>משרות שמורות</small><b>{{favs|length}}</b></div><div class="st hl{{ ' on' if total }}"><small>הכנסה חודשית משוערת</small><b>{{ '{:,}'.format(total) }}<small class="cur">₪</small></b></div></div>
+<section class="dh eh me-h"><div class="eh-id"><h1>היי {{ u.name or 'שם' }}</h1><p>{% if counts[STATUSES[3]] %}יש לך {{counts[STATUSES[3]]}} עבודות פעילות.{% elif aps %}המועמדויות שלך בדרך. בינתיים, הנה עוד משרות שיכולות להתאים לך.{% else %}אפשר להתחיל בהשלמת הפרופיל ובחיפוש משרה.{% endif %}</p>
+{% if missing %}<div class="todo">{% for m in missing %}<a href="#edit" data-open="edit">{{m|tr}}</a>{% endfor %}</div>{% endif %}</div>
+<div class="pr"><div class="rg" style="--p:{{pct}}"><span>{{pct}}%</span></div><div><b>הפרופיל שלך</b><small>{{ 'מוכן להגשות' if pct==100 else 'המעסיק רואה את הפרופיל כשאתם מגישים מועמדות' }}</small></div></div></section>
+{% if aps or favs %}<div class="dgrid eled"><div class="st"><small>מועמדויות</small><b>{{aps|length}}</b></div><div class="st"><small>זימונים לראיון</small><b>{{counts[STATUSES[2]]}}</b></div>
+<div class="st"><small>משרות שמורות</small><b>{{favs|length}}</b></div><div class="st hl{{ ' on' if total }}"><small>הכנסה חודשית משוערת</small><b>{{ '{:,}'.format(total) }}<small class="cur">₪</small></b></div></div>{% endif %}
 <div class="cols"><div><h2 id="apps">סטטוס המועמדויות</h2><div class="track">{% for a in aps %}{% set k = STATUSES.index(a.status) if a.status in STATUSES else 0 %}
-<div class="tr"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">· {{a.business}}</span></span><span><a class="btn ghost sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט עם המעסיק{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a> <span class="tag {{ 'g' if k==3 else 'p' if k==4 else '' }}">{{ ('נשלחה' if a.status == STATUSES[0] else a.status)|tr }}</span>{% if a.status not in (STATUSES[4], WITHDRAWN) %} <form class="wd" method="post" action="/apps/{{a.id}}/withdraw" data-qconfirm data-q="לבטל את המועמדות למשרה הזו?"><button class="btn ghost sm">ביטול</button></form>{% endif %}</span></div>
+<div class="tr"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">· {{a.business}}</span></span><span><a class="btn ghost sm" href="/chat/{{a.id}}"><svg class="i"><use href="#i-chat"/></svg> צ'אט עם המעסיק{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a> <span class="tag {{ 'g' if k==3 else 'p' if k==4 else '' }}">{{ ('נשלחה' if a.status == STATUSES[0] else a.status)|tr|replace('!', '') }}</span>{% if a.status not in (STATUSES[4], WITHDRAWN) %} <form class="wd" method="post" action="/apps/{{a.id}}/withdraw" data-qconfirm data-q="לבטל את המועמדות למשרה הזו?"><button class="btn ghost sm">ביטול</button></form>{% endif %}</span></div>
 <div class="steps5">{% for i in range(4) %}<i class="{{ 'no' if k==4 and i>0 else 'on' if i<=k else '' }}"></i>{% endfor %}</div><div class="steps5x"><span>נשלחה</span><span>נצפתה</span><span>ראיון</span><span>התקבלת</span></div></div>
 {% else %}<div class="card empty">עוד לא הגשת מועמדות. <a href="/jobs"><u>למציאת עבודה</u></a></div>{% endfor %}</div>
-<h2>משרות מומלצות בשבילך</h2>{% if rec %}<div class="grid">{% for j in rec %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty">עדיין אין משרות שמתאימות לגיל ולעיר שלך. נעדכן כשיהיו!</div>{% endif %}</div>
+<h2>משרות שמתאימות לגיל ולעיר שלך</h2>{% if rec %}<div class="grid">{% for j in rec %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="card empty">עדיין אין משרות שמתאימות לגיל ולעיר שלך.</div>{% endif %}</div>
 <aside><h2>משמרות קרובות</h2><div class="card">{% for sh in shifts %}<div class="shift"><div class="dte"><b>{{sh.d.day}}</b><small>{{ sh.heb|days }}</small></div><div><b>{{sh.a.title}}</b><div class="mut sm">{{'%02d'|format(sh.a.start_h)}}:00–{{'%02d'|format(sh.a.end_h)}}:00 · {{sh.a.business}}</div></div></div>
 {% else %}<p class="mut" style="margin:0">כשתתקבלו לעבודה, המשמרות לפי ימי העבודה במשרה יופיעו כאן.</p>{% endfor %}</div>
 <h2>מעקב הכנסות</h2><div class="earnc"><small>הערכה חודשית לפי השכר והשעות במשרות שהתקבלת אליהן</small><span class="big">₪ {{ '{:,}'.format(total) }}</span>
@@ -5043,21 +5043,21 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 <div class="jr-act">{% if live %}<button type="button" class="copyb" data-copy="/job/{{j.id}}" aria-label="העתקת הקישור למשרה"><span class="copyb-code" dir="ltr">/job/{{j.id}}</span><span class="copyb-btn"><span class="copyb-a">העתקה</span><span class="copyb-ok" aria-hidden="true">✓ הועתק</span></span></button>{% endif %}
 <a class="btn sm" href="/employer/job/{{j.id}}/applicants">מועמדים{% if j.nnew %} <span class="badge">{{j.nnew}}</span>{% endif %}</a>
 <div class="bgrp" role="group" aria-label="פעולות על המשרה"><a href="/employer/job/{{j.id}}">עריכה</a><a href="/employer/job/{{j.id}}/copy" title="משרה חדשה עם אותם פרטים">שכפול</a>{% if (pay_on or is_admin) and j.approved == 1 and j.active and pro_until <= now_ts %}<a class="boostb" href="/employer/job/{{j.id}}/boost"><svg class="i"><use href="#i-bolt"/></svg> הקפצה</a>{% endif %}<form method="post" action="/employer/job/{{j.id}}/toggle"><button>{{'השהיה' if j.active else 'הפעלה'}}</button></form></div></div></div>{% endmacro %}
-<section class="dh eh"><div class="eh-id"><span class="eh-kick">אזור העסק</span><h1>{{ emp.business if emp else 'אזור מעסיקים' }}</h1>
+<section class="dh eh"><div class="eh-id"><h1>{{ emp.business if emp else 'אזור מעסיקים' }}</h1>
 {% if emp %}<div class="klass"><span class="tag {{ 'v' if size == 'enterprise' else '' }}"><svg class="i"><use href="#i-{{ 'user' if priv else 'briefcase' }}"/></svg> {{ SIZE_LABEL[size]|tr }}</span>{% if emp.branch_count %}<span class="tag">{{ 'סניף אחד' if emp.branch_count == '1' else emp.branch_count ~ ' סניפים' }}</span>{% endif %}<span class="tag {{ {'verified':'g','pending':'o','rejected':'p'}.get(vs,'') }}">{{ VLABEL[vs]|tr }}</span><span class="tag">תוכנית: {{ PLAN_LABEL.get(emp.subscription_plan or 'free', 'חינם')|tr }}</span></div>{% endif %}
 <p>{% if not emp %}בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה.{% elif vs == 'verified' %}{% if priv %}החשבון מאומת.{% else %}העסק מאומת.{% endif %} משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% elif vs == 'rejected' %}האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה.{% else %}{% if priv %}החשבון ממתין לאימות.{% else %}העסק ממתין לאימות.{% endif %} המשרות יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
 {% if emp %}<a class="btn lg eh-new" href="{{ '/employer/job/0' if paid else '/employer/pay' }}"><span class="eh-plus" aria-hidden="true">+</span>{{ 'בקשת עזרה חדשה' if priv else 'פרסום משרה חדשה' }}</a>{% endif %}</section>
-{% if just_paid %}<div class="ok-ov" data-rm><div class="ok-card"><svg class="ck" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 8 8 14-16"/></svg><h2 style="margin:12px 0 6px">התשלום התקבל, תודה!</h2><p class="mut">שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות.</p><a class="btn" href="/employer/job/0">לפרסום המשרה הראשונה</a></div></div>{% endif %}
+{% if just_paid %}<div class="ok-ov" data-rm><div class="ok-card"><h2 style="margin:0 0 6px">התשלום התקבל</h2><p class="mut">שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות.</p><a class="btn" href="/employer/job/0">לפרסום המשרה הראשונה</a></div></div>{% endif %}
 {% if free1 %}<div class="pnote"><b>המשרה הראשונה עלינו.</b> מפרסמים בחינם, ורואים כמה מועמדים מגיעים. <a href="/pricing"><u>המחירים</u></a></div>{% endif %}
 {% if emp and pro_until > now_ts %}<div class="pnote"><b>מנוי פרו פעיל עד {{ pro_until|dmy }}.</b> כל המשרות שלכם מקודמות בראש הרשימה.</div>{% elif emp and pay_on and not priv and js %}<div class="pnote"><b>מגייסים הרבה?</b> מנוי פרו: כל המשרות שלכם בראש הרשימה למשך חודש, ופרסום ללא הגבלה. {{ '%g'|format(PRICE_PRO) }} ₪. <a href="/employer/pro"><u>לפרטים</u></a></div>{% endif %}
 {% if emp and not paid %}<div class="paybar"><div><b>{% if upgrade %}עברתם ל{{ TIER_LABEL[tier]|tr }}: משלמים רק את ההפרש{% elif js %}המשרה הראשונה הייתה עלינו. להמשך: תשלום על הפרסום{% else %}עוד צעד אחד: תשלום על הפרסום{% endif %}</b><br><span>{% if launch %}<s>{{ '%.2f'|format(list_price) }} ₪</s> {% endif %}<b>{{ '%.2f'|format(price) }} ₪</b> · תשלום חד-פעמי · PayPal או כרטיס אשראי</span></div><a class="btn lg" href="/employer/pay">לתשלום</a></div>{% endif %}
-{% if need_info %}<div class="pnote"><b>עדכון קטן:</b> ספרו לנו כמה סניפים יש לעסק ובאיזה תחום הוא, כדי שנתאים לכם את הכלים. <a href="#prof" data-open="prof"><u>להשלמת הפרטים</u></a></div>{% endif %}
+{% if need_info %}<div class="pnote"><b>חסרים פרטים:</b> כמה סניפים יש לעסק ובאיזה תחום הוא. <a href="#prof" data-open="prof"><u>להשלמת הפרטים</u></a></div>{% endif %}
 {% if emp and priv and paid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> במה צריך עזרה?</b>{% for k in PRIVATE_TPL %}<a class="qc" href="/employer/job/0?tpl={{k}}">{{ JOB_TPL[k].label|tr }}</a>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 {% if emp %}<div class="dgrid eled"><div class="st"><small>{{ 'בקשות פעילות' if priv else 'משרות באוויר' }}</small><b>{{st.live}}</b></div><div class="st"><small>מועמדים בסך הכול</small><b>{{st.apps}}</b></div>
 <div class="st hl{{ ' on' if st.new }}"><small>מועמדויות חדשות</small><b>{{st.new}}</b></div><div class="st"><small>צפיות במשרות (30 יום)</small><b>{{st.views}}</b></div><div class="st"><small>גויסו דרך האתר</small><b>{{st.hired}}</b></div>{% if size == 'enterprise' %}<div class="st"><small>סניפים פעילים</small><b>{{st.branches}}</b></div><div class="st"><small>שיעור גיוס</small><b>{{st.rate}}%</b></div>{% endif %}{% if st.pend %}<div class="st"><small>ממתינות לאישור</small><b>{{st.pend}}</b></div>{% endif %}</div>{% endif %}
 <details class="edit" id="prof" {{ 'open' if not emp or need_info }}><summary><h2>{{ 'פרטי החשבון' if emp else 'בואו נכיר' }}</h2></summary>
 <form class="card f empf" method="post" data-k="{{ kind }}"><h3 style="margin:0">מי מגייס?</h3>
-<p class="mut sm" style="margin:-6px 0 0">הבחירה קובעת אילו שאלות נשאל ואילו כלים תקבלו. אפשר לשנות אחר כך.</p>
+<p class="mut sm" style="margin:-6px 0 0">אפשר לשנות את זה אחר כך.</p>
 <div class="kind" role="radiogroup" aria-label="מי מגייס?"><label class="kc"><input type="radio" name="account_type" value="business" {{ 'checked' if not priv }}><span><svg class="i"><use href="#i-briefcase"/></svg><b>עסק</b><small>מסעדה, חנות, רשת או חברה</small>{% if pay_on %}<small class="kpr">{% for t in ('small', 'enterprise') %}{{ TIER_LABEL[t] }}: {{ 'חינם' if TP[t].free else '%.2f ₪'|format(TP[t].now) }}{{ ' · ' if loop.first }}{% endfor %} · חד-פעמי</small>{% endif %}</span></label>
 <label class="kc"><input type="radio" name="account_type" value="private" {{ 'checked' if priv }}><span><svg class="i"><use href="#i-user"/></svg><b>אדם פרטי</b><small>בייביסיטר, דוג ווקר, שיעור פרטי או עזרה בבית</small>{% if pay_on %}<small class="kpr">{{ 'חינם' if TP.private.free else '%.2f ₪ · חד-פעמי'|format(TP.private.now) }}</small>{% endif %}</span></label></div>
 <div class="grid"><div><label for="bzn"><span class="kb">שם העסק</span><span class="kp">איך להציג אתכם</span></label><input id="bzn" name="business" required maxlength="60" value="{{emp.business if emp}}" placeholder="למשל: הקפה של דנה / משפחת כהן"></div>
@@ -5106,18 +5106,18 @@ T["jobform"] = """{% extends 'base' %}{% block c %}<header class="jf-h"><h1>{{ '
 {% if not jid %}<div class="tpl"><b><svg class="i"><use href="#i-bolt"/></svg> מתחילים מהר:</b>{% for k in tpl_keys %}{% set x = JOB_TPL[k] %}<button type="button" class="qc" data-tpl="{{k}}">{{ x.label|tr }}</button>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 <aside class="jf-law"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg><p>לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</p></aside>
 {% if kind == 'private' %}<div class="pnote"><b>משרה של אדם פרטי.</b> אל תבקשו מבני הנוער מספר זהות, תמונות או כסף. את הכתובת רואים רק משתמשים מחוברים, ומספיק לכתוב את שם הרחוב.</div>{% endif %}
-<form class="card f jf" method="post"><fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">01</span>פרטי המשרה</legend><div class="grid">
+<form class="card f jf" method="post"><fieldset class="jf-sec"><legend>פרטי המשרה</legend><div class="grid">
 <div><label>שם המשרה</label><input name="title" required minlength="3" maxlength="80" value="{{j.title}}"></div>
 <div><label>עיר</label>{{ sel('city', CITIES, j.city, j.city_other) }}</div>
 {% if branches %}<div><label for="brsel">{{ 'סניף' if need_branch else 'סניף (לא חובה)' }}</label><select name="branch_id" id="brsel"><option value="">{{ 'בחרו סניף' if need_branch else 'לא משויך לסניף' }}</option>{% for b in branches %}<option value="{{b.id}}" data-city="{{b.city}}" {{ 'selected' if (j.branch_id or '')|string == b.id|string }}>{{b.name}} · {{b.city|tr}}</option>{% endfor %}</select></div>{% endif %}
 <div><label>סוג עבודה</label>{{ sel('jtype', jtypes, j.jtype, j.jtype_other) }}</div>
 <div><label>סוג משרה</label><select name="duration">{% for c in DURS %}<option {{'selected' if j.duration==c}} value="{{c}}">{{c|tr}}</option>{% endfor %}</select></div></div></fieldset>
-<fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">02</span>שכר ויצירת קשר</legend><div class="grid">
+<fieldset class="jf-sec"><legend>שכר ויצירת קשר</legend><div class="grid">
 <div><label>שכר (₪)</label><input type="number" step="0.1" min="1" max="30000" inputmode="decimal" name="wage" required value="{{j.wage}}"></div>
 <div><label>תשלום לפי</label><select name="wage_period"><option value="hour" {{'selected' if j.wage_period!='month'}}>שעה</option><option value="month" {{'selected' if j.wage_period=='month'}}>חודש</option><option value="job" {{'selected' if j.wage_period=='job'}}>עבודה (סכום כולל)</option></select></div>
-<div><label for="ph">טלפון ליצירת קשר (אופציונלי)</label><div class="telw" dir="ltr"><span class="cc"><svg class="il" viewBox="0 0 22 16" aria-hidden="true"><rect width="22" height="16" rx="2" fill="#fff"/><rect y="2" width="22" height="2.2" fill="#0038b8"/><rect y="11.8" width="22" height="2.2" fill="#0038b8"/><path d="M11 4.6 13.9 9.6H8.1zM11 11.4 8.1 6.4h5.8z" fill="none" stroke="#0038b8" stroke-width=".9"/></svg> +972</span><input id="ph" type="tel" name="phone" inputmode="numeric" autocomplete="tel-national" maxlength="13" placeholder="50-123-4567" value="{{ (j.phone|phone)[1:] if j.phone and (j.phone|phone).startswith('0') else (j.phone or '') }}"></div><small class="mut" id="phh">מספר ישראלי בלבד: נייד (<bdi dir="ltr">50-123-4567</bdi>) או קווי (<bdi dir="ltr">3-123-4567</bdi>), בלי ה-0 בהתחלה.</small></div>
-<div><label>כתובת (אופציונלי)</label><input name="address" maxlength="80" placeholder="רחוב ומספר. לבית פרטי מספיק שם הרחוב" value="{{j.address or ''}}"></div></div></fieldset>
-<fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">03</span>מתי ולמי</legend><div class="grid">
+<div><label for="ph">טלפון ליצירת קשר (לא חובה)</label><div class="telw" dir="ltr"><span class="cc"><svg class="il" viewBox="0 0 22 16" aria-hidden="true"><rect width="22" height="16" rx="2" fill="#fff"/><rect y="2" width="22" height="2.2" fill="#0038b8"/><rect y="11.8" width="22" height="2.2" fill="#0038b8"/><path d="M11 4.6 13.9 9.6H8.1zM11 11.4 8.1 6.4h5.8z" fill="none" stroke="#0038b8" stroke-width=".9"/></svg> +972</span><input id="ph" type="tel" name="phone" inputmode="numeric" autocomplete="tel-national" maxlength="13" placeholder="50-123-4567" value="{{ (j.phone|phone)[1:] if j.phone and (j.phone|phone).startswith('0') else (j.phone or '') }}"></div><small class="mut" id="phh">מספר ישראלי בלבד: נייד (<bdi dir="ltr">50-123-4567</bdi>) או קווי (<bdi dir="ltr">3-123-4567</bdi>), בלי ה-0 בהתחלה.</small></div>
+<div><label>כתובת (לא חובה)</label><input name="address" maxlength="80" placeholder="רחוב ומספר. לבית פרטי מספיק שם הרחוב" value="{{j.address or ''}}"></div></div></fieldset>
+<fieldset class="jf-sec"><legend>מתי ולמי</legend><div class="grid">
 <div><label>גיל מינימלי (14 עד 21)</label><input type="number" min="14" max="21" step="1" name="min_age" required value="{{j.min_age or 16}}"></div>
 <div><label>גיל מקסימלי (לא חובה)</label><input type="number" min="14" max="21" step="1" name="max_age" value="{{j.max_age or ''}}" placeholder="בלי הגבלה"></div>
 <div><label>משעה</label><input type="number" min="0" max="23" step="1" name="start_h" required value="{{j.start_h or 16}}"></div>
@@ -5126,7 +5126,7 @@ T["jobform"] = """{% extends 'base' %}{% block c %}<header class="jf-h"><h1>{{ '
 <div><label>ימי עבודה</label><div class="days">{% for d in DAYS %}<label class="chk"><input type="checkbox" name="day" value="{{d}}" {{'checked' if d in sel_days}}><span>{{ d|days }}</span></label>{% endfor %}</div></div>
 <div class="jf-opts"><label><input type="checkbox" name="no_exp" {{'checked' if j.no_exp}}> מתאים ללא ניסיון</label>
 <label><input type="checkbox" name="weekend" {{'checked' if j.weekend}}> סופי שבוע / חופשות</label></div></div></fieldset>
-<fieldset class="jf-sec"><legend><span class="jf-n" dir="ltr">04</span>תיאור ודרישות</legend>
+<fieldset class="jf-sec"><legend>תיאור ודרישות</legend>
 <div><label>תיאור המשרה</label><textarea name="description" required>{{j.description}}</textarea></div>
 <div><label>דרישות</label><textarea name="requirements">{{j.requirements}}</textarea></div></fieldset>
 <div class="jf-ft"><small class="mut" id="ah"></small><button class="btn">{{ 'המשך: יצירת חשבון ←' if guest else 'שמירה ופרסום' }}</button></div></form>
@@ -5479,10 +5479,10 @@ T["job"] = """{% extends 'base' %}{% block c %}
 {% for r in rv %}<div class="card" style="margin-top:10px"><span class="stars">{{stars(r.stars)}}</span> <b>{{r.name}}</b><p class="mut">{{r.comment}}</p></div>{% endfor %}
 <details class="rep" style="margin-top:20px"><summary><svg class="i"><use href="#i-flag"/></svg> המשרה נראית לא אמיתית או חשודה? דווחו לנו</summary>{% if me %}<form class="f card" method="post" action="/report/{{j.id}}">
 <select name="reason" required aria-label="מה הבעיה?"><option value="">מה הבעיה?</option><option>העסק לא נראה אמיתי</option><option>מבקשים ממני כסף או פרטים אישיים</option><option>השכר או השעות לא חוקיים</option><option>העבודה לא מתאימה לבני נוער</option><option>תוכן פוגעני</option><option>{{ OTHER|tr }}</option></select>
-<textarea name="details" placeholder="פרטים נוספים (לא חובה)" aria-label="פרטים נוספים (לא חובה)"></textarea><button class="btn sm danger" style="justify-self:start">שליחת דיווח</button><small class="mut">הדיווח נשלח ישר לצוות האתר. משרה של עסק לא מאומת יורדת מהאתר מיד עד שנבדוק אותה.</small></form>
+<textarea name="details" placeholder="פרטים נוספים (לא חובה)" aria-label="פרטים נוספים (לא חובה)"></textarea><button class="btn sm danger" style="justify-self:start">שליחת דיווח</button><small class="mut">הדיווח מגיע אלינו. משרה של עסק לא מאומת יורדת מהאתר עד שנבדוק אותה.</small></form>
 {% else %}<p class="mut"><a href="/login?next=/job/{{j.id}}"><u>התחברו</u></a> כדי לדווח. כך אנחנו מונעים דיווחי סרק.</p>{% endif %}</details></div>
 <aside class="card side" id="apply"><div class="wage side-wage"><b class="j-num">{{ '%g'|format(j.wage) }}</b> <small>₪ {{ per }}</small></div>
-{% set fs = fit(j) %}{% if fs is not none %}<p class="fitp"><span class="fit {{ 'hi' if fs >= 75 else 'md' if fs >= 50 else 'lo' }}">{{ 'מתאים לך מאוד' if fs >= 75 else 'מתאים לך' if fs >= 50 else 'פחות מתאים' }}</span> <small class="mut">לפי הגיל, העיר והניסיון בפרופיל שלך</small></p>{% endif %}
+
 {% if j.wage_period != 'month' %}{% set hrs = [j.end_h - j.start_h, 1]|max %}{% set n0 = j.days_per_week if j.days_per_week and j.days_per_week > 0 else 2 %}
 <details class="calc"><summary>כמה ארוויח בחודש?</summary>
 <label for="cr">משמרות בשבוע: <output id="cn" for="cr">{{n0}}</output></label>
@@ -5530,9 +5530,9 @@ T["chat"] = """{% extends 'base' %}{% block c %}<div class="chatw">
 <p class="chatn"><svg class="i"><use href="#i-lock"/></svg> השיחה נשמרת באתר. אל תשלחו תעודת זהות, פרטי בנק או כתובת מגורים. ראיון עבודה עושים במקום העבודה או במקום ציבורי, ובידיעת ההורים. משהו מרגיש לא בסדר? <a href="/support"><u>דווחו לנו</u></a></p>
 <div class="chatl" id="cl" data-last="{{ msgs[-1].id if msgs else 0 }}" aria-live="polite">{% for m in msgs %}<div class="msg {{ 'me' if m.sender_id == uid else 'them' }}"><p>{{m.body}}</p><small>{{m.t|hm}}</small></div>
 {% else %}<p class="mut chate" id="ce">{{ 'עוד אין הודעות. אפשר לשאול על המשמרות, על הראיון או על כל מה שלא כתוב במשרה.' if teen_side else 'עוד אין הודעות. אפשר להזמין לראיון או לשאול שאלה.' }}</p>{% endfor %}<span id="end"></span></div>
-{% if uid and not teen_side and a.tname is defined %}<div class="qrep" aria-label="תשובות מוכנות">{% for lbl, txt in [("הזמנה לראיון", "היי " ~ (a.tname or "") ~ ", תודה על המועמדות! נשמח להזמין אותך לראיון קצר אצלנו. מתי נוח לך השבוע? אפשר לבוא עם הורה."), ("שאלה על זמינות", "היי " ~ (a.tname or "") ~ ", תודה על המועמדות. באילו ימים ושעות נוח לך לעבוד?"), ("התקבלת", "היי " ~ (a.tname or "") ~ ", שמחים לבשר שהתקבלת! נעדכן כאן על המשמרת הראשונה."), ("תודה, לא הפעם", "היי " ~ (a.tname or "") ~ ", תודה רבה על המועמדות והזמן. הפעם בחרנו במועמד/ת אחר/ת, ומאחלים לך הצלחה בחיפוש!")] %}<button type="button" class="qc" data-fill="{{txt}}">{{lbl}}</button>{% endfor %}</div>{% endif %}
+{% if uid and not teen_side and a.tname is defined %}<div class="qrep" aria-label="תשובות מוכנות">{% for lbl, txt in [("הזמנה לראיון", "היי " ~ (a.tname or "") ~ ", תודה על המועמדות. נשמח להזמין אותך לראיון קצר אצלנו. מתי נוח לך השבוע? אפשר לבוא עם הורה."), ("שאלה על זמינות", "היי " ~ (a.tname or "") ~ ", תודה על המועמדות. באילו ימים ושעות נוח לך לעבוד?"), ("התקבלת", "היי " ~ (a.tname or "") ~ ", שמחים לבשר שהתקבלת. נעדכן כאן על המשמרת הראשונה."), ("תודה, לא הפעם", "היי " ~ (a.tname or "") ~ ", תודה רבה על המועמדות והזמן. הפעם בחרנו במועמד/ת אחר/ת, ומאחלים לך הצלחה בחיפוש.")] %}<button type="button" class="qc" data-fill="{{txt}}">{{lbl}}</button>{% endfor %}</div>{% endif %}
 {% if uid %}<form class="chatf" method="post" id="cf"><textarea name="body" maxlength="1000" required aria-label="הודעה" placeholder="כתבו הודעה…" rows="2"></textarea><button class="btn">שליחה</button></form>
-<details class="chatrep"><summary class="mut sm">משהו בשיחה לא בסדר? דיווח לצוות</summary><form method="post" action="{{ request.path }}/report" class="f"><textarea name="why" maxlength="500" rows="2" placeholder="מה קרה? (לא חובה)" aria-label="סיבת הדיווח"></textarea><button class="btn sm danger">שליחת דיווח</button></form></details>
+<details class="chatrep"><summary class="mut sm">משהו בשיחה לא בסדר? דיווח לנו</summary><form method="post" action="{{ request.path }}/report" class="f"><textarea name="why" maxlength="500" rows="2" placeholder="מה קרה? (לא חובה)" aria-label="סיבת הדיווח"></textarea><button class="btn sm danger">שליחת דיווח</button></form></details>
 {% else %}<p class="mut">צפייה של מנהל בלבד.</p>{% endif %}</div>
 <script>(()=>{const l=document.getElementById('cl'),f=document.getElementById('cf');l.scrollTop=l.scrollHeight;
 document.querySelectorAll('[data-fill]').forEach(b=>b.addEventListener('click',()=>{const t=f&&f.querySelector('textarea');if(!t)return;t.value=b.dataset.fill;t.focus();t.setSelectionRange(t.value.length,t.value.length)}));
@@ -5821,12 +5821,12 @@ EN = dict(l.split(" => ") for l in """
 עברתם ל => You moved to
 משלמים רק את ההפרש => you only pay the difference
 עוד צעד אחד: תשלום על הפרסום => One more step: pay for posting
-עדכון קטן: => Quick update:
-ספרו לנו כמה סניפים יש לעסק ובאיזה תחום הוא, כדי שנתאים לכם את הכלים. => Tell us how many branches your business has and what field it's in, so we can fit the tools to you.
+חסרים פרטים: => Missing details:
+כמה סניפים יש לעסק ובאיזה תחום הוא. => How many branches the business has and what field it's in.
 להשלמת הפרטים => Complete your details
 במה צריך עזרה? => What do you need help with?
 בקשות פעילות => Active requests
-הבחירה קובעת אילו שאלות נשאל ואילו כלים תקבלו. אפשר לשנות אחר כך. => Your choice decides which questions we ask and which tools you get. You can change it later.
+אפשר לשנות את זה אחר כך. => You can change this later.
 שם העסק => Business name
 למשל: הקפה של דנה / משפחת כהן => e.g. Dana's Café / The Cohen family
 מזרז את האימות. אנחנו בודקים אותו מול רשם החברות. => Speeds up verification. We check it against the Registrar of Companies.
@@ -6198,8 +6198,8 @@ TeenJobs במספרים => TeenJobs in numbers
 לפרטים => Details
 המשרה הראשונה הייתה עלינו. להמשך: תשלום על הפרסום => Your first job was on us. To continue: pay for listing
 המשרה הראשונה הייתה עלינו. כדי לפרסם עוד משרות צריך להשלים את התשלום על פרסום העסק. => Your first job was on us. To post more jobs, complete the business listing payment.
-התשלום התקבל! המשרה מקודמת ל-7 ימים. => Payment received! The job is promoted for 7 days.
-התשלום התקבל! מנוי הפרו פעיל, וכל המשרות שלכם מקודמות. => Payment received! The Pro plan is active and all your jobs are promoted.
+התשלום התקבל. המשרה מקודמת ל-7 ימים. => Payment received. The job is promoted for 7 days.
+התשלום התקבל. מנוי הפרו פעיל, וכל המשרות שלכם מקודמות. => Payment received. The Pro plan is active and all your jobs are promoted.
 המשרה מקודמת ל-7 ימים. => The job is promoted for 7 days.
 אפשר להקפיץ רק משרה פעילה שכבר פורסמה באתר. => You can only boost an active job that is already published.
 אפשר להקפיץ רק משרה פעילה שפורסמה באתר. => You can only boost an active job that is published.
@@ -6253,10 +6253,10 @@ TeenJobs במספרים => TeenJobs in numbers
 הזמנה לראיון => Invite to interview
 שאלה על זמינות => Ask about availability
 תודה, לא הפעם => Thanks, not this time
-, תודה על המועמדות! נשמח להזמין אותך לראיון קצר אצלנו. מתי נוח לך השבוע? אפשר לבוא עם הורה. => , thanks for applying! We'd like to invite you to a short interview. When suits you this week? You're welcome to bring a parent.
+, תודה על המועמדות. נשמח להזמין אותך לראיון קצר אצלנו. מתי נוח לך השבוע? אפשר לבוא עם הורה. => , thanks for applying. We'd like to invite you to a short interview. When suits you this week? You're welcome to bring a parent.
 , תודה על המועמדות. באילו ימים ושעות נוח לך לעבוד? => , thanks for applying. Which days and hours work for you?
-, שמחים לבשר שהתקבלת! נעדכן כאן על המשמרת הראשונה. => , we're happy to tell you you got the job! We'll update you here about your first shift.
-, תודה רבה על המועמדות והזמן. הפעם בחרנו במועמד/ת אחר/ת, ומאחלים לך הצלחה בחיפוש! => , thank you for applying and for your time. This time we chose another candidate, and we wish you luck with your search!
+, שמחים לבשר שהתקבלת. נעדכן כאן על המשמרת הראשונה. => , we're happy to tell you you got the job. We'll update you here about your first shift.
+, תודה רבה על המועמדות והזמן. הפעם בחרנו במועמד/ת אחר/ת, ומאחלים לך הצלחה בחיפוש. => , thank you for applying and for your time. This time we chose another candidate, and we wish you luck with your search!
 אפשר לצמצם => Narrow it down
 משרות שמתאימות לך => Jobs that fit you
 % התאמה => % match
@@ -6595,7 +6595,7 @@ Claude מחובר ובודק משרות => Claude is connected and reviewing job
 ו- => and
 התיאור של העסק אינו ברור. כתבו במילים פשוטות מה העסק עושה, או השאירו את השדה ריק. => The business description is unclear. Describe in simple words what the business does, or leave the field empty.
 מספר העוסק/ח"פ אינו תקין. כתבו את המספר האמיתי, או את המילה "פרטי" אם אתם אדם פרטי. => The business ID is not valid. Enter the real number, or the word "private" if you are a private person.
-כתובת (אופציונלי) => Address (optional)
+כתובת (לא חובה) => Address (optional)
 רחוב ומספר. לבית פרטי מספיק שם הרחוב => Street and number. For a private home the street name is enough
 גיל מינימלי (14 עד 21) => Minimum age (14 to 21)
 ימי עבודה => Work days
@@ -6605,7 +6605,7 @@ Claude מחובר ובודק משרות => Claude is connected and reviewing job
 האתר מיועד לגילאי 14–21, ולכן הגיל המינימלי למשרה לא יכול לעלות על 21. => This site is for ages 14–21, so the minimum age for a job cannot be above 21.
 לא אושרה => Not approved
 מפורסמת => Published
-המשרה נבדקה, אושרה ופורסמה באתר! => The job was checked, approved and published on the site!
+המשרה פורסמה באתר. => The job is live on the site.
 תיאור המשרה אינו ברור. תארו במילים פשוטות מה עושים בעבודה. => The job description is unclear. Describe in simple words what the job involves.
 שם המשרה אינו ברור. כתבו שם אמיתי, למשל: בייביסיטר לשני ילדים. => The job title is unclear. Write a real title, for example: Babysitter for two kids.
 שם העסק אינו ברור. כתבו את השם האמיתי של העסק או של העבודה. => The business name is unclear. Write the real name of the business or the job.
@@ -6680,7 +6680,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 שעה => Hour
 חודש => Month
 עבודה (סכום כולל) => Per job (total amount)
-טלפון ליצירת קשר (אופציונלי) => Contact phone (optional)
+טלפון ליצירת קשר (לא חובה) => Contact phone (optional)
 ימים => Days
 דרישות => Requirements
 עדכון => Update
@@ -7188,7 +7188,7 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 Google לא אישר את כתובת האימייל. נסו שוב, או התחברו עם אימייל וסיסמה. => Google did not confirm the email address. Try again, or use email and password.
 נסו להתחבר עם Google שוב. => Please sign in with Google again.
 שמרתם הרבה משרות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר. => You saved many jobs from this connection in the last hour. Please try again later.
-המשרה נשמרה! נשאר רק ליצור חשבון (חצי דקה), והיא תחכה לכם מוכנה. => Your job is saved! Just create an account (30 seconds) and it will be waiting for you.
+המשרה נשמרה. כדי לפרסם אותה צריך ליצור חשבון. => Your job is saved. Create an account to publish it.
 המשרה שלכם שמורה. עוד צעד אחד: כמה פרטים על העסק, ומיד אחר כך המשרה מחכה לפרסום. => Your job is saved. One more step: a few details about your business, and then the job is ready to publish.
 ממלאים את המשרה עכשיו, ונרשמים רק בסוף. כבר יש לכם חשבון? => Fill in the job now and sign up only at the end. Already have an account?
 המשך: יצירת חשבון ← => Next: create an account
@@ -7215,7 +7215,7 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 מתחת לגיל 18: ההורים שלי יודעים שאני משתמש/ת באתר. => Under 18: my parents know I use this site.
 יש לך תשלום קודם שעדיין בבדיקה מול PayPal. אל תשלמו שוב. נעדכן במייל ברגע שיאושר. => A previous payment is still being checked with PayPal. Do not pay again. We will email you once it is confirmed.
 יש לך תשלום קודם שעדיין בבדיקה מול PayPal. לא חייבנו אותך שוב. => A previous payment is still being checked with PayPal. You were not charged again.
-משהו בשיחה לא בסדר? דיווח לצוות => Something wrong in this chat? Report it to our team
+משהו בשיחה לא בסדר? דיווח לנו => Something wrong in this chat? Report it to us
 מה קרה? (לא חובה) => What happened? (optional)
 סיבת הדיווח => Report reason
 שליחת דיווח => Send report
@@ -7228,7 +7228,7 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 משהו השתבש מול PayPal. לא חויבתם. נסו שוב. => Something went wrong with PayPal. You were not charged. Try again.
 התשלום מתבצע אצל PayPal. אם העסק לא יאושר לפרסום על ידי הצוות, נחזיר את התשלום במלואו. => Payment is processed by PayPal. If the team does not approve your business, we will refund you in full.
 פרסום עסק => Business listing
-התשלום התקבל, תודה! => Payment received, thank you!
+התשלום התקבל => Payment received
 שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות. => We emailed you a confirmation. You can now post jobs.
 לפרסום המשרה הראשונה => Post your first job
 עוד צעד אחד: תשלום על פרסום העסק => One more step: pay for your business listing
@@ -7317,12 +7317,12 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 עבודות קיץ => Summer jobs
 חיפוש משרות => Job search
 ברוכים הבאים => welcome
-עבודות פעילות. כל הכבוד! => active jobs. Nice work!
+עבודות פעילות. => active jobs.
 המועמדויות שלך בדרך. בינתיים, הנה עוד משרות שיכולות להתאים לך. => Your applications are on their way. Meanwhile, here are more jobs that might fit you.
-הצעד הראשון: להשלים פרופיל ולהגיש מועמדות למשרה הראשונה. => First step: complete your profile and apply to your first job.
+אפשר להתחיל בהשלמת הפרופיל ובחיפוש משרה. => Start by completing your profile and looking for a job.
 הפרופיל שלך => Your profile
 מוכן להגשות => Ready to apply
-השלמה מגדילה את הסיכוי להתקבל => A complete profile boosts your chances
+המעסיק רואה את הפרופיל כשאתם מגישים מועמדות => Employers see your profile when you apply
 זימונים לראיון => Interview invites
 הכנסה חודשית משוערת => Estimated monthly income
 סטטוס המועמדויות => Application status
@@ -7330,8 +7330,8 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 ראיון => Interview
 התקבלת => Hired
 למציאת עבודה => Find a job
-משרות מומלצות בשבילך => Recommended for you
-עדיין אין משרות שמתאימות לגיל ולעיר שלך. נעדכן כשיהיו! => No jobs match your age and city yet. We'll let you know when there are!
+משרות שמתאימות לגיל ולעיר שלך => Jobs that fit your age and city
+עדיין אין משרות שמתאימות לגיל ולעיר שלך. => No jobs match your age and city yet.
 משמרות קרובות => Upcoming shifts
 כשתתקבלו לעבודה, המשמרות לפי ימי העבודה במשרה יופיעו כאן. => Once you're hired, your shifts will show up here based on the job's work days.
 מעקב הכנסות => Earnings tracker
@@ -7410,7 +7410,7 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 העבודה לא מתאימה לבני נוער => The job isn't suitable for teens
 תוכן פוגעני => Offensive content
 פרטים נוספים (לא חובה) => More details (optional)
-הדיווח נשלח ישר לצוות האתר. משרה של עסק לא מאומת יורדת מהאתר מיד עד שנבדוק אותה. => Reports go straight to the site team. A job from an unverified business is taken down right away until we check it.
+הדיווח מגיע אלינו. משרה של עסק לא מאומת יורדת מהאתר עד שנבדוק אותה. => Reports come to us. A job from an unverified business is taken down until we check it.
 כדי לדווח. כך אנחנו מונעים דיווחי סרק. => to report. This keeps out fake reports.
 טלפון ליצירת קשר => Contact phone
 לא טוב => Not good
@@ -7970,7 +7970,13 @@ DS_1412 = """
 .ft-c{display:block;color:var(--mut);font-weight:500}
 """
 
-CSS = _css_min(_ds(_pal(CSS + DS_143 + DS_144 + DS_145 + DS_146 + DS_147 + DS_148 + DS_149 + DS_1412)))
+DS_1413 = """
+/* 14.13: בלי אפקט זכוכית */
+:root *{-webkit-backdrop-filter:none !important;backdrop-filter:none !important}
+:root .ok-card h2{margin-top:0}
+"""
+
+CSS = _css_min(_ds(_pal(CSS + DS_143 + DS_144 + DS_145 + DS_146 + DS_147 + DS_148 + DS_149 + DS_1412 + DS_1413)))
 CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
 try: JS_V = hashlib.sha256(open(os.path.join(app.static_folder, "home.js"), "rb").read()).hexdigest()[:10]
 except OSError: JS_V = "1"
