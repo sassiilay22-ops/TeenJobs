@@ -32,3 +32,20 @@ def test_every_page_loads(client, make, mod, role, lang):
         r = c.get(url)
         if r.status_code >= 500: bad.append((url, r.status_code))
     assert not bad, bad
+
+def test_dashboards_have_side_menu_in_both_languages(client, make, mod):
+    """15.0: תפריט הצד מופיע באזור של כל תפקיד, מתורגם באנגלית, והעמוד הנוכחי מסומן."""
+    biz, uid = make.employer(); make.job(uid); teen = make.user(age=16)
+    for who, mode, url, he, en in ((teen, "teen", "/me", "המועמדויות שלי", "My applications"), (biz, "employer", "/employer", "המשרות שלי", "My jobs")):
+        for lang, yes, no in (("he", he, en), ("en", en, he)):
+            c = client(ip="10.8.%d.%d" % (len(mode), len(lang))).lang(lang); c.login(who, mode)
+            side = c.get(url).get_data(as_text=True).split('class="side"')[1].split("</nav>")[0]
+            assert yes in side and no not in side, (url, lang)
+            assert 'aria-current=page' in side
+
+def test_every_3d_image_exists(mod):
+    """כל תמונה שהעיצוב מפנה אליה באמת נמצאת בתיקייה."""
+    import os
+    root = os.path.dirname(os.path.abspath(mod.__file__)); src = open(os.path.join(root, "app.py"), encoding="utf-8").read() + mod.CSS
+    names = set(re.findall(r"/static/3d/([\w-]+\.webp)", src)); assert len(names) >= 8
+    assert not [n for n in names if not os.path.exists(os.path.join(root, "static", "3d", n))]
