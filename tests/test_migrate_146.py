@@ -56,6 +56,6 @@ def test_migrate_keeps_old_data_and_adds_new_rows(mod):
     assert one("SELECT 1 FROM settings WHERE k='old_db_copied'") and one("SELECT v FROM settings WHERE k='db_gen'")[0]
     assert done["new:users"] == 2 and done["new:jobs"] == 1
 
-def test_site_is_open_by_default(mod, client):
-    assert mod.MAINTENANCE is False
+def test_site_is_open_by_default_outside_production(mod, client):
+    assert mod.MAINTENANCE is False          # באתר החי (PROD) ברירת המחדל היא מצב שיפוץ
     assert "האתר בשיפוץ" not in client().get("/").get_data(as_text=True)

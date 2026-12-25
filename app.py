@@ -40,7 +40,7 @@ AI_ON = bool(ANTHROPIC_API_KEY)
 REGISTRY_RES = "f004176c-b85f-4542-8901-7b3176f9a054"   # מאגר רשם החברות הפתוח ב-data.gov.il (חינם, בלי מפתח)
 PROD = bool(os.environ.get("RENDER") or os.environ.get("PRODUCTION"))
 # מצב תחזוקה: כל האתר מציג "האתר בשיפוץ". באתר החי דולק כברירת מחדל בגרסה הזו; לפתיחה: MAINTENANCE=0 ב-Render
-MAINTENANCE = os.environ.get("MAINTENANCE", "0").strip().lower() not in ("0", "", "off", "false", "no")
+MAINTENANCE = os.environ.get("MAINTENANCE", "1" if PROD else "0").strip().lower() not in ("0", "", "off", "false", "no")
 # ---------- תשלום על פרסום עסק (PayPal: חשבון PayPal או כרטיס אשראי) ----------
 PAYPAL_CLIENT_ID = os.environ.get("PAYPAL_CLIENT_ID", "").strip()
 PAYPAL_SECRET = os.environ.get("PAYPAL_SECRET", "").strip()
@@ -375,7 +375,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "14.6"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "14.6.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
