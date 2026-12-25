@@ -42,8 +42,8 @@ def test_english_has_no_leftover_hebrew_on_guides(client):
 def test_home_experience(client, make, mod):
     _, uid = make.employer(); make.job(uid, title="מלצרות בבית קפה")
     c = client(); b = c.get("/").get_data(as_text=True)
-    for part in ('class="ph-card"', 'id="p3d"', 'id="p3vv"', 'class="ph-pin"', 'data-scene="1"', 'id="rec"', 'class="fly k-jobs"', 'id="trust"', 'class="k-sec k-note"',
-                 'class="k-index"', 'href="/employers"', 'class="k-end"', 'src="/static/home.js?v=', 'href="/jobs"', 'action="/jobs"'):
+    for part in ('class="w-hero"', 'class="w-sb"', 'id="rec"', 'class="fly k-jobs"', 'id="trust"', 'class="wc wc-big"',
+                 'class="k-index w-tiles"', 'href="/employers"', 'class="k-end w-end"', 'src="/static/home.js?v=', 'href="/jobs"', 'action="/jobs"'):
         assert part in b, part
     assert "/guides/youth-minimum-wage" in b                                      # 14.1: דף הבית מפנה לטבלת השכר במדריך
     for gone in ('class="ph-stats"', 'class="tape"', 'class="fin-p"', '👋', '🎉'):  # 12.0: בלי פסי סטטיסטיקה, סרט רץ, חלקיקים ואימוג'י
