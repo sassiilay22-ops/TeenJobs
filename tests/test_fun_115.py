@@ -37,5 +37,5 @@ def test_background_save_still_needs_login_and_csrf(client, make):
 
 def test_home_has_dice_link(client):
     b = client().get("/").get_data(as_text=True)
-    assert 'href="/surprise"' in b and "תפתיע אותי" in b
-    assert "Surprise me" in client().lang("en").get("/").get_data(as_text=True)
+    assert 'href="/surprise"' in b and "משרה אקראית" in b
+    assert "Random job" in client().lang("en").get("/").get_data(as_text=True)

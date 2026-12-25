@@ -375,7 +375,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "14.6.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "14.7"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
@@ -5597,7 +5597,7 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 T["home"] = """{% extends 'base' %}{% block c %}
 {% macro scene(n) %}{% if n == 1 %}<div class="sc s1" data-scene="1">
-<div class="sc-h"><small>היי{{ ' ' ~ me.name if me and me.name else '' }}</small><b>גלו משרות ליד הבית</b></div>
+<div class="sc-h"><small>TeenJobs</small><b>משרות ליד הבית</b></div>
 <div class="sc-sp"><svg class="i"><use href="#i-search"/></svg> בייביסיטר, מלצרות, חנויות...</div>
 <div class="sc-ch"><span class="on">ליד הבית</span><span>למתחילים</span><span>אחה"צ</span><span>סופ"ש</span></div>
 {% set ph = hero[:3] %}{% if ph %}{% for j in ph %}<div class="sc-job c{{ loop.index }}"><span class="sc-ic"><svg class="i"><use href="#i-{{ TICON.get(j.jtype, 'briefcase') }}"/></svg></span><span class="sc-jt"><b>{{ j.title }}</b><small>{{ j.city|tr }} · מגיל {{ j.min_age }}</small></span><span class="sc-w">{{ '%g'|format(j.wage) }} ₪</span></div>{% endfor %}
@@ -5609,13 +5609,13 @@ T["home"] = """{% extends 'base' %}{% block c %}
 <section class="ph" id="top">
 <div class="ph-pin"><div class="ph-card">
 <div class="ph-tx">
-{% if me %}<span class="ph-kick k-kick">היי {{ me.name or me.email.split('@')[0] }}, טוב לראות אותך שוב</span>{% endif %}
+{% if me %}<span class="ph-kick k-kick">שלום {{ me.name or me.email.split('@')[0] }}</span>{% endif %}
 <h1>עבודה ראשונה ליד הבית</h1>
 <p class="ph-lead">משרות לגילאי 14–21, עם השכר, השעות והגיל המינימלי כתובים בכל משרה.</p>
-<form class="ph-sb" action="/jobs" role="search"><label class="ph-q"><svg class="i"><use href="#i-search"/></svg><input name="q" list="kw" placeholder="איזו עבודה מעניינת אותך?" aria-label="איזו עבודה מעניינת אותך?" autocomplete="off"></label>
-<label class="ph-city"><svg class="i"><use href="#i-pin"/></svg>{{ sel('city', CITIES, '', '', 'באיזה אזור?') }}</label><button class="ph-go">חיפוש משרות</button></form>
+<form class="ph-sb" action="/jobs" role="search"><label class="ph-q"><svg class="i"><use href="#i-search"/></svg><input name="q" list="kw" placeholder="תפקיד, תחום או שם עסק" aria-label="תפקיד, תחום או שם עסק" autocomplete="off"></label>
+<label class="ph-city"><svg class="i"><use href="#i-pin"/></svg>{{ sel('city', CITIES, '', '', 'כל הארץ') }}</label><button class="ph-go">חיפוש משרות</button></form>
 {% if lang!='en' %}<datalist id="kw">{% for t in TYPES %}<option value="{{t}}">{% endfor %}<option value="דוג ווקר"><option value="בייביסיטר"><option value="מורה פרטי"></datalist>{% endif %}
-<div class="ph-links"><a class="dice" href="/surprise" rel="nofollow"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="8.5" cy="8.5" r="1.6"/><circle cx="15.5" cy="15.5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="15.5" cy="8.5" r="1.6"/><circle cx="8.5" cy="15.5" r="1.6"/></svg>תפתיע אותי</a><a href="/employers">אני מגייס/ת עובדים</a></div>
+<div class="ph-links"><a class="dice" href="/surprise" rel="nofollow">משרה אקראית</a><a href="/employers">אני מגייס/ת עובדים</a></div>
 </div>
 <div class="ph-vis"><div class="ph-slot" id="pslot"><div class="p3d" id="p3d" aria-hidden="true" inert>
 <i class="p3-e" style="--z:1"></i><i class="p3-e" style="--z:2"></i><i class="p3-e" style="--z:3"></i><i class="p3-e" style="--z:4"></i><i class="p3-e" style="--z:5"></i><i class="p3-e p3-back" style="--z:6"></i><i class="p3-k k1"></i><i class="p3-k k2"></i><i class="p3-k k3"></i>
@@ -5628,14 +5628,15 @@ T["home"] = """{% extends 'base' %}{% block c %}
 </section>
 {% set alljobs = (hero|list) + (rest|list) %}
 <section class="k-sec" id="rec">
-<header class="k-head"><h2>משרות פתוחות עכשיו</h2></header>
+<header class="k-head"><h2>המשרות האחרונות</h2>{% if st.jobs > 6 %}<span class="k-count">{{ st.jobs }} באתר</span>{% endif %}{% if alljobs %}<a class="k-more" href="/jobs">לכל המשרות</a>{% endif %}</header>
 {% if alljobs %}<div class="fly k-jobs">{% for j in alljobs[:6] %}<div class="fly-c" data-i="{{ loop.index0 }}">{% include 'card' %}</div>{% endfor %}</div>
-<div class="k-all"><a class="btn lg" href="/jobs">לכל המשרות <svg class="i arr"><use href="#i-arrow"/></svg></a></div>
 {% else %}<div class="xempty"><b>אין כרגע משרות פתוחות</b><p>משרות עולות לאתר אחרי בדיקה. אפשר להירשם ולקבל מייל כשעולה משרה באזור שלכם.</p>
 <div class="jcta"><a class="btn" href="{{ '/me#alerts' if me else '/register?role=teen' }}">הרשמה והפעלת התראה</a><a class="btn white" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה</a></div></div>{% endif %}
 </section>
 
-<section class="k-sec k-note" id="trust"><svg class="i"><use href="#i-shield"/></svg><p>כל משרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה: גיל מינימלי, שכר מינימום ושעות מותרות.</p><a class="k-more" href="/guides/youth-minimum-wage">טבלת שכר המינימום <svg class="i arr"><use href="#i-arrow"/></svg></a></section>
+<section class="k-sec k-note" id="trust"><h2>שכר מינימום לנוער, לשעה</h2>
+<dl class="k-wage"><div><dt>עד גיל 16</dt><dd><bdi dir="ltr">{{ '%.2f'|format(YOUTH[15]) }}</bdi> ₪</dd></div><div><dt>גיל 16</dt><dd><bdi dir="ltr">{{ '%.2f'|format(YOUTH[16]) }}</bdi> ₪</dd></div><div><dt>גיל 17</dt><dd><bdi dir="ltr">{{ '%.2f'|format(YOUTH[17]) }}</bdi> ₪</dd></div></dl>
+<p>מ-1 באפריל 2026. משרה שמשלמת פחות מזה לא מתפרסמת באתר.</p><a class="k-more" href="/guides/youth-minimum-wage">הטבלה המלאה</a></section>
 {% if PHOTOS %}
 <section class="k-sec k-photos">{% for p in PHOTOS[:3] %}<figure><img src="/static/photos/{{ p }}" alt="" loading="lazy" decoding="async"></figure>{% endfor %}</section>{% endif %}
 
@@ -5650,9 +5651,8 @@ T["home"] = """{% extends 'base' %}{% block c %}
 
 <section class="k-sec k-cities"><h2>עבודות לפי עיר</h2><div class="k-city">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<a href="{{ CITY_URL[c] }}">{{ c|tr }}</a>{% endif %}{% endfor %}</div></section>
 
-<section class="k-end"><div class="k-end-tx"><h2>הרשמה לבני נוער</h2><p>ההרשמה חינמית ולוקחת דקה: שם, אימייל וסיסמה.</p>
-<div class="k-cta"><a class="btn k-on" href="{{ '/switch/teen' if me else '/register?role=teen' }}">מתחילים עכשיו</a><a class="btn k-ghost" href="{{ '/switch/employer' if me else '/post' }}">אני מעסיק/ה</a></div></div>
-<img class="k-masc" src="/static/mascot.webp?v=2" alt="" width="560" height="489" loading="lazy"></section>
+<section class="k-end"><div class="k-end-tx"><h2>הרשמה לבני נוער</h2><p>ההרשמה חינמית. צריך שם, אימייל וסיסמה, ואז אפשר להגיש מועמדות ולקבל התראות על משרות חדשות.</p>
+<div class="k-cta"><a class="btn k-on" href="{{ '/switch/teen' if me else '/register?role=teen' }}">הרשמה</a><a class="btn k-ghost" href="{{ '/switch/employer' if me else '/post' }}">פרסום משרה</a></div></div></section>
 <script src="/static/home.js?v={{ JS_V }}" defer></script>
 {% endblock %}"""
 
@@ -6011,6 +6011,16 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 הרשמה חינם לבני נוער => Sign up free as a teen
 תפתיע אותי => Surprise me
 הכי מתאימות לי => Best match for me
+המשרות האחרונות => Latest jobs
+משרות ליד הבית => Jobs near home
+תפקיד, תחום או שם עסק => Role, field or business name
+משרה אקראית => Random job
+באתר => on the site
+שכר מינימום לנוער, לשעה => Youth minimum wage, per hour
+עד גיל 16 => Under 16
+מ-1 באפריל 2026. משרה שמשלמת פחות מזה לא מתפרסמת באתר. => From 1 April 2026. A job that pays less is not published.
+הטבלה המלאה => Full table
+ההרשמה חינמית. צריך שם, אימייל וסיסמה, ואז אפשר להגיש מועמדות ולקבל התראות על משרות חדשות. => Sign-up is free. You need a name, email and password, then you can apply and get alerts for new jobs.
 כל המדריכים => All guides
 אין כרגע משרות פתוחות => No open jobs right now
 משרות עולות לאתר אחרי בדיקה. אפשר להירשם ולקבל מייל כשעולה משרה באזור שלכם. => Jobs go live after a check. Sign up to get an email when a job opens near you.
@@ -7549,6 +7559,23 @@ DS_144 = """
 .k-index a{grid-template-columns:minmax(0,1fr) auto}
 """
 
+DS_147 = """
+/* 14.7: פחות סימנים של תבנית בדף הבית */
+html:not(.x3d) .fly .fly-c,html:not(.x3d) .fly.in .fly-c{opacity:1;transform:none;transition:none}
+#rec .k-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px}
+#rec .k-head .k-more{margin-inline-start:auto}
+.k-count{color:var(--mut);font-variant-numeric:tabular-nums}
+:root .k-note{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px 40px}
+.k-note h2{margin:0;font-size:1.125rem;font-weight:700}
+:root .k-wage{display:flex;flex-wrap:wrap;gap:6px 32px;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+:root .k-wage div{display:flex;align-items:baseline;gap:10px;padding:0;border:0;background:none}
+.k-wage dt{color:var(--mut);font-size:.9375rem}
+.k-wage dd{margin:0;font-weight:700;font-size:1.25rem;font-variant-numeric:tabular-nums}
+:root .k-note p{grid-column:1/3;flex:none;margin:0;font-size:.9375rem;color:var(--mut)}
+.k-note .k-more{grid-column:3;grid-row:1/3}
+@media(max-width:760px){:root .k-note{grid-template-columns:minmax(0,1fr)}:root .k-note p,.k-note .k-more{grid-column:auto;grid-row:auto}}
+"""
+
 DS_146 = """
 /* 14.6: מדריכים בדף הבית כרשימה, בלי איורים */
 .gsec .k-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
@@ -7675,7 +7702,7 @@ def _css_min(s):
         code.append(c); i += 1
     flush()
     return "".join(out).strip()
-CSS = _css_min(_ds(_pal(CSS + DS_143 + DS_144 + DS_145 + DS_146)))
+CSS = _css_min(_ds(_pal(CSS + DS_143 + DS_144 + DS_145 + DS_146 + DS_147)))
 CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
 try: JS_V = hashlib.sha256(open(os.path.join(app.static_folder, "home.js"), "rb").read()).hexdigest()[:10]
 except OSError: JS_V = "1"

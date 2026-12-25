@@ -13,7 +13,7 @@
   const rtl = (R.dir || document.body.dir) !== 'ltr';
   let full = false, vh = innerHeight, dirty = true;
 
-  const jr = $('.jr'), fly = $('.fly'), hcat = $('.hcat'), hcTrack = $('#hcat'), bz = $('.bz-stage');
+  const jr = $('.jr'), fly = null /* 14.7: בלי כניסה מדורגת של כרטיסים */, hcat = $('.hcat'), hcTrack = $('#hcat'), bz = $('.bz-stage');
 
   function measure() {
     vh = innerHeight;
