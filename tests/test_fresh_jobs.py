@@ -41,6 +41,24 @@ def test_old_jobs_from_before_update_start_fresh(make, mod, sent):
     assert not _to(sent, biz, "עדיין רלוונטית") and _j(mod, jid)["renewed"] and _j(mod, jid)["active"] == 1
 
 
+def test_keep_requires_current_job_identity(client, make, mod, sent):
+    biz, _, jid = _job(make, mod, "משרה עם קישור חידוש")
+    _run(mod, mod.stale_jobs, 31)
+    link = re.search(r"/job/keep/\S+", _to(sent, biz, "עדיין רלוונטית")[0]).group(0)
+    c = client()
+    mod.ex("UPDATE jobs SET active=0 WHERE id=?", (jid,))
+    before = dict(_j(mod, jid))
+
+    legacy = mod._keep_ser().dumps(jid)
+    assert c.get(f"/job/keep/{legacy}").location == "/employer"
+    assert dict(_j(mod, jid)) == before
+
+    # A signed link with a stale identity must leave the current row untouched.
+    mod.ex("UPDATE jobs SET renewal_nonce=? WHERE id=?", ("different-identity", jid))
+    assert c.get(link).location == "/"
+    assert dict(_j(mod, jid)) == before
+
+
 def test_unanswered_application_reminders(client, make, mod, sent):
     biz, uid, jid = _job(make, mod, "פיצה ליד הים")
     e = make.user(name="עומר", age=16)
