@@ -1643,10 +1643,13 @@ def mail_html(subject, text):
         for ln in para.split("\n"):
             ln = ln.strip()
             if not ln: continue
-            m = re.match(r"(.*?)\s*:?\s*(https?://\S+)\s*$", ln)
+            # Only the final token can contain a link that runs to the end of the line.
+            token = ln.rsplit(None, 1)[-1]
+            m = re.search(r"https?://(?=\S)", token)
             if m:      # שורה שמסתיימת בקישור → כפתור
-                label = (m.group(1).strip(" :") or ("לכניסה" if rtl else "Open"))
-                rows.append(f'<tr><td align="center" style="padding:14px 0 6px"><a href="{escape(m.group(2))}" style="display:inline-block;background:#FF5C7A;color:#1A1530;'
+                url = token[m.start():]
+                label = ln[:-len(url)].rstrip().removesuffix(":").rstrip().strip(" :") or ("לכניסה" if rtl else "Open")
+                rows.append(f'<tr><td align="center" style="padding:14px 0 6px"><a href="{escape(url)}" style="display:inline-block;background:#FF5C7A;color:#1A1530;'
                             f'text-decoration:none;font-weight:800;font-size:16px;padding:13px 26px;border-radius:12px;border:2px solid #1A1530">{escape(label)}</a></td></tr>')
                 continue
             code = re.search(r"(?<!\d)(\d{6})(?!\d)", ln) if re.search("קוד|code", ln, re.I) else None
