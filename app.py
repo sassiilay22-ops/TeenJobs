@@ -1780,7 +1780,11 @@ def failed(k, em=""):
     if em: hit("failem:" + em)
 
 # כתובות האתר המותרות. Render מגדיר לבד את RENDER_EXTERNAL_HOSTNAME; דומיין נוסף אפשר להוסיף ב-ALLOWED_HOSTS (מופרד בפסיקים).
-_HOSTS = [h.strip().lower() for h in [urllib.parse.urlsplit(PUBLIC_URL).hostname or "", os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")]
+try:
+    _PUBLIC_HOST = urllib.parse.urlsplit(PUBLIC_URL).hostname or ""
+except ValueError:
+    _PUBLIC_HOST = ""
+_HOSTS = [h.strip().lower() for h in [_PUBLIC_HOST, os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")]
           + os.environ.get("ALLOWED_HOSTS", "").split(",") if h and h.strip()]
 
 def site():
@@ -2618,9 +2622,11 @@ def jobs_tick():
 def agent_tick():
     """נקרא מ-/health (ש-UptimeRobot בודק כל 5 דקות): פעם ב-24 שעות מפעיל את הסוכן. רק באתר החי."""
     if not PROD or _AGENT["running"]: return
+    base = daily_agent.canonical_site(PUBLIC_URL)
+    if not base: return
     try:
         if time.time() - float(get_setting("agent_last") or 0) < 86400: return
-        put_setting("agent_last", str(time.time())); run_agent(site())
+        put_setting("agent_last", str(time.time())); run_agent(base)
     except Exception as err: print("⚠ הפעלת הסוכן נכשלה:", err)
 
 def biz_paid(uid, e=None):
@@ -3473,7 +3479,11 @@ def admin_action(f):
         flash(f"✔ החיבור ל-PayPal תקין ({mode}, Client ID שמתחיל ב-{cid}), והחשבון מוכן לקבל תשלום. אפשר לנסות תשלום בדיקה בדף התשלום.")
         return True
     if act == "agent_run":
-        flash("⏳ הסוכן התחיל לבדוק את האתר. זה לוקח בערך דקה – אחר כך רעננו את הדף." if run_agent(site()) else "הסוכן כבר בודק עכשיו. רעננו את הדף בעוד דקה.")
+        base = daily_agent.canonical_site(PUBLIC_URL)
+        if not base:
+            flash("כדי להפעיל את הסוכן יש להגדיר כתובת אתר תקינה ב-PUBLIC_URL.")
+        else:
+            flash("⏳ הסוכן התחיל לבדוק את האתר. זה לוקח בערך דקה – אחר כך רעננו את הדף." if run_agent(base) else "הסוכן כבר בודק עכשיו. רעננו את הדף בעוד דקה.")
         return True
     if act in ("free_tier_on", "free_tier_off"):
         t = f.get("tier", "")
