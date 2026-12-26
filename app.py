@@ -379,7 +379,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "18.0"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "18.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -4333,9 +4333,9 @@ T["home"] = """{% extends 'base' %}{% block c %}
 {% set alljobs = (hero|list) + (rest|list) %}{% set post = '/switch/employer' if me else '/post' %}{% set PER = {'month':'לחודש','job':'לעבודה'} %}
 {# 18.0: גדי יעל שהעיניים שלו עוקבות אחרי הסמן. ברקע מפת הגבהים (static/topo.js) #}
 <section class="lp-hero full" id="top"><div class="lp-top">
-<div class="lp-tx"><h1>העבודה הראשונה שלך <span>מתחילה כאן.</span></h1>
-<p><span>הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך.</span></p></div>
-<div class="ibx" id="ibx" role="img" aria-label="גדי יעל פרוותי שמחזיק סיכת מפה ומביט לעבר הסמן"><img src="/static/ibex-560.webp?v=1" srcset="/static/ibex-560.webp?v=1 560w, /static/ibex-1040.webp?v=1 1040w" sizes="(max-width:900px) 300px, 500px" width="1040" height="1094" alt="" fetchpriority="high"><i class="ey"><b></b></i><i class="ey r"><b></b></i></div>
+<div class="lp-tx"><h1>העבודה הראשונה שלך <span>מתחילה כאן</span></h1>
+<p><span>הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך</span></p></div>
+<div class="ibw"><div class="ibx" id="ibx" role="img" aria-label="גדי יעל פרוותי שמחזיק סיכת מפה ומביט לעבר הסמן"><img src="/static/ibex-560.webp?v=1" srcset="/static/ibex-560.webp?v=1 560w, /static/ibex-1040.webp?v=1 1040w" sizes="(max-width:900px) 300px, 500px" width="1040" height="1094" alt="" fetchpriority="high"><i class="ey"><b></b></i><i class="ey r"><b></b></i></div></div>
 <form class="lp-sb" action="/jobs" role="search"><label class="fd lp-q"><small>מה מחפשים</small><input name="q" maxlength="80" list="kw" placeholder="תפקיד, תחום או שם עסק" autocomplete="off" enterkeyhint="search"></label>
 <label class="fd"><small>איפה</small>{{ sel('city', CITIES, '', '', 'כל הארץ') }}</label>
 <label class="fd"><small>תחום</small>{{ sel('jtype', TYPES, '', '', 'כל התחומים') }}</label>
@@ -4825,7 +4825,7 @@ Cloudflare: רשת ההגנה ש-Render עובד דרכה. כל כניסה לא�
 עצירת התנועה => Pause motion
 הפעלת התנועה => Play motion
 מחפשים עובדים? => Hiring?
-הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך. => New opportunities, jobs that fit your age, and your first step toward independence.
+הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך => New opportunities, jobs that fit your age, and your first step toward independence
 לחיפוש עבודה => Find a job
 ההגשה בחינם => Free to apply
 לגילאי 14–21 => For ages 14–21
@@ -5160,7 +5160,6 @@ TeenJobs במספרים => TeenJobs in numbers
 % התאמה => % match
 לפי הגיל, העיר והניסיון בפרופיל שלך => Based on the age, city and experience in your profile
 אני מגייס/ת עובדים ← => I'm hiring →
-העבודה הראשונה שלך מתחילה כאן. => Your first job starts here.
 העבודה הראשונה שלך כבר מחכה => Your first job is already waiting
 תחומי עבודה, מבייביסיטר ועד מלצרות => job categories, from babysitting to waiting tables
 מהמשרות נבדקות מול חוק עבודת הנוער לפני פרסום => of jobs are checked against youth labor law before going live
@@ -6186,7 +6185,7 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 מספר עוסק => Business no.
 הפלטפורמה לעבודה של בני נוער בישראל => The job platform for teens in Israel
 העבודה הבאה שלך => Your next job
-מתחילה כאן. => starts here.
+מתחילה כאן => starts here
 מחפשים עבודה שמתאימה לחיים שלכם? התחילו להרוויח כסף, לצבור ניסיון ולעשות את הצעד הראשון שלכם לעצמאות. => Looking for a job that fits your life? Start earning money, gain experience and take your first step toward independence.
 אני מחפש עבודה => I'm looking for a job
 אני מעסיק עובדים => I'm hiring
