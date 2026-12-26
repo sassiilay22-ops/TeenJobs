@@ -7,6 +7,9 @@
 """
 import sys
 import json
+import string
+import subprocess
+from pathlib import Path
 import time
 import urllib.request
 import urllib.error
@@ -17,6 +20,8 @@ from datetime import datetime, timezone
 
 MAX_PAGES = 45
 TIMEOUT = 15
+MAX_BODY_BYTES = 1_500_000
+MAX_REDIRECTS = 10
 SLOW = 4.0          # שניות: עמוד שנטען לאט מזה מסומן
 USER_AGENT = "TeenJobs-DailyHealthAgent/2.0"
 
@@ -47,16 +52,58 @@ class PageParser(HTMLParser):
         if self.in_title: self.title += data
 
 
+class _ManualRedirects(urllib.request.HTTPRedirectHandler):
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Return the response to the caller without urllib draining its body.
+        return fp
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def _http_fetch(url):
+    url = urllib.parse.quote(url, safe=":/?&=%#")          # כתובות בעברית (למשל /jobs/type/בייביסיטר)
+    headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xml,*/*"}
+    opener = urllib.request.build_opener(_ManualRedirects())
+    try:
+        for hop in range(MAX_REDIRECTS + 1):
+            if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+                return 0, "", b"", "Only HTTP(S) URLs are supported"
+            req = urllib.request.Request(url, headers=headers)
+            with opener.open(req, timeout=TIMEOUT) as r:
+                ctype = r.headers.get("Content-Type", "")
+                if r.status not in (301, 302, 303, 307, 308):
+                    return r.status, ctype, r.read(MAX_BODY_BYTES), None
+                location = r.headers.get("Location", r.headers.get("URI"))
+                if not location:
+                    return r.status, ctype, b"", "Redirect has no location"
+                if hop == MAX_REDIRECTS:
+                    return r.status, ctype, b"", "Too many redirects"
+                # HTTP headers use Latin-1 to represent their original bytes.
+                location = urllib.parse.quote(location, encoding="latin-1", safe=string.punctuation)
+                url = urllib.parse.urljoin(req.full_url, location)
+    except urllib.error.HTTPError as err:
+        with err:
+            return err.code, (err.headers.get("Content-Type", "") if err.headers else ""), b"", str(err)
+    except Exception as err:
+        return 0, "", b"", str(err)
+
+
 def http_fetch(url):
     """מחזיר (קוד, סוג תוכן, גוף, שגיאה)."""
-    url = urllib.parse.quote(url, safe=":/?&=%#")          # כתובות בעברית (למשל /jobs/type/בייביסיטר)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xml,*/*"})
+    # Socket timeouts do not bound the whole transfer. A killable child lets
+    # the same deadline cover DNS, headers, all redirects, and the final body.
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return r.status, r.headers.get("Content-Type", ""), r.read(1_500_000), None
-    except urllib.error.HTTPError as err:
-        return err.code, (err.headers.get("Content-Type", "") if err.headers else ""), b"", str(err)
-    except Exception as err:
+        result = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).resolve()), "--fetch"],
+            input=url.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=TIMEOUT, check=True,
+        )
+        metadata, _, body = result.stdout.partition(b"\n")
+        status, ctype, error = json.loads(metadata)
+        return status, ctype, body, error
+    except subprocess.TimeoutExpired:
+        return 0, "", b"", "Fetch deadline exceeded"
+    except (OSError, ValueError, subprocess.CalledProcessError) as err:
         return 0, "", b"", str(err)
 
 
@@ -188,6 +235,11 @@ def summarize(r):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--fetch"]:
+        status, ctype, body, error = _http_fetch(sys.stdin.buffer.read().decode("utf-8"))
+        sys.stdout.buffer.write(json.dumps([status, ctype, error]).encode("ascii") + b"\n")
+        sys.stdout.buffer.write(body)
+        raise SystemExit(0)
     if len(sys.argv) < 2: raise SystemExit("שימוש: python daily_agent.py https://כתובת-האתר")
     rep = Agent(sys.argv[1]).run()
     print(json.dumps(rep, ensure_ascii=False, indent=1))
