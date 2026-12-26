@@ -133,7 +133,7 @@ def branch_max(e): return BRANCH_MAX.get(e["branch_count"] or "1", 1) if e and e
 
 # ===================== שכבת נתונים =====================
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, pw TEXT, name TEXT,
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE, pw TEXT, name TEXT,
   age INTEGER, city TEXT, skills TEXT, experience TEXT, bio TEXT);
 CREATE TABLE IF NOT EXISTS employers(user_id INTEGER PRIMARY KEY, business TEXT, city TEXT,
   about TEXT, reg_no TEXT, verified INTEGER DEFAULT 0, ai_note TEXT, ai_ok INTEGER DEFAULT 0);
@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS stats(d TEXT, k TEXT, n INTEGER DEFAULT 0, PRIMARY KE
 CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY, employer_id INTEGER NOT NULL, name TEXT NOT NULL, city TEXT, address TEXT, phone TEXT,
   active INTEGER DEFAULT 1, created TEXT DEFAULT CURRENT_TIMESTAMP);
 """
-SCHEMA_PG = (SCHEMA.replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
+SCHEMA_PG = (SCHEMA.replace(" AUTOINCREMENT", "").replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
              .replace("TEXT DEFAULT CURRENT_TIMESTAMP", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
              .replace(" REAL", " DOUBLE PRECISION"))
 # אינדקסים לשאילתות הנפוצות (רשימת משרות, משרות של מעסיק, מועמדים, דירוגים, דיווחים). IF NOT EXISTS: בטוח להריץ בכל הפעלה
@@ -209,6 +209,31 @@ EMP_BACKFILL = ["UPDATE employers SET account_type=CASE WHEN LOWER(TRIM(COALESCE
                 "UPDATE employers SET paid=1, paid_tier=NULL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='grandfather_94')",
                 "INSERT INTO settings(k, v) SELECT 'grandfather_94', '1' WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='grandfather_94')"]
 
+def _reserve_payment_ids(cur):
+    # גם אחרי מחיקת חשבון, המספר שלו נשאר בבעלות התשלומים שנשמרו.
+    cur.execute("""INSERT INTO sqlite_sequence(name,seq)
+                   SELECT 'users',0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='users')""")
+    cur.execute("""UPDATE sqlite_sequence SET seq=MAX(seq, COALESCE((SELECT MAX(user_id) FROM payments), 0))
+                   WHERE name='users'""")
+
+
+def _sqlite_user_ids(c):
+    c.execute("BEGIN IMMEDIATE")
+    ddl = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()[0]
+    if "AUTOINCREMENT" not in ddl.upper():
+        # SQLite לא מאפשר להוסיף AUTOINCREMENT ב-ALTER. שומרים גם עמודות שנוספו בעדכונים.
+        columns = ddl[ddl.index("("):].replace("id INTEGER PRIMARY KEY", "id INTEGER PRIMARY KEY AUTOINCREMENT", 1)
+        if "AUTOINCREMENT" not in columns: raise RuntimeError("Unexpected SQLite users schema")
+        c.execute("CREATE TABLE users_new " + columns)
+        c.execute("INSERT INTO users_new SELECT * FROM users")
+        c.execute("DROP TABLE users")
+        c.execute("ALTER TABLE users_new RENAME TO users")
+        _reserve_payment_ids(c)
+        # ניתוק חיבורים ישנים, כולל חיבורים שנוצרו לפני בדיקת הסיסמה.
+        c.execute("DELETE FROM settings WHERE k='db_gen'")
+    c.execute("INSERT OR IGNORE INTO settings(k,v) VALUES('db_gen',?)", (secrets.token_hex(16),))
+
+
 def init_db():
     if PG:
         c = psycopg2.connect(DATABASE_URL); cur = c.cursor(); cur.execute(SCHEMA_PG)
@@ -223,6 +248,7 @@ def init_db():
         c.commit(); c.close()
     else:
         c = sqlite3.connect(DB); c.executescript(SCHEMA)
+        _sqlite_user_ids(c)
         for _t, _col in (("jobs", "approved INTEGER DEFAULT 1"), ("jobs", "phone TEXT"), ("jobs", "address TEXT"),("jobs", "ai_verdict TEXT"), ("jobs", "ai_note TEXT"), ("employers", "ai_note TEXT"), ("employers", "ai_ok INTEGER DEFAULT 0"), ("users", "banned INTEGER DEFAULT 0"), ("employers", "paid INTEGER DEFAULT 1")) + tuple(EMP_COLS):
             try: c.execute("ALTER TABLE %s ADD COLUMN %s" % (_t, _col))
             except sqlite3.OperationalError: pass
@@ -255,6 +281,7 @@ def copy_tables(sc, s_pg, dc, d_pg, skip=("hits",)):
         if d_pg and "id" in cols:      # שהמספור של שורות חדשות ימשיך מהמספר הגבוה ביותר שהועתק
             dc.execute("SELECT setval(pg_get_serial_sequence(%s,'id'), COALESCE((SELECT MAX(id) FROM \"" + t + "\"),0)+1, false)", ('"%s"' % t,))
         done[t] = len(rows)
+    if not d_pg and "payments" in done: _reserve_payment_ids(dc)
     return done
 
 # מה נוצר במסד החדש לפני ההעברה מוחזר אחריה עם מספרים חדשים. סדר: קודם מה שאחרים מצביעים עליו.
@@ -371,6 +398,7 @@ def _db_gen():
             finally: c.close()
         return r[0] if r else ""
     except Exception as err:
+        if not PG: raise
         print("⚠ קריאת דור המסד נכשלה:", err); return ""
 DB_GEN = _db_gen()
 
