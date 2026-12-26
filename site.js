@@ -2,10 +2,11 @@
 window.TJ=1;const $=s=>document.querySelector(s);
 
 const tc=()=>{$('#tc').content=getComputedStyle(document.body).backgroundColor};tc();
-$('#thm').onclick=()=>{const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.classList.add('nt');d.dataset.theme=n;tc();requestAnimationFrame(()=>requestAnimationFrame(()=>d.classList.remove('nt')));try{localStorage.setItem('th',n)}catch(e){}};
+const thl=()=>{const b=$('#thm'),k=document.documentElement.dataset.theme==='dark',en=document.documentElement.lang=='en',t=k?(en?'Switch to light mode':'מעבר למצב בהיר'):(en?'Switch to dark mode':'מעבר למצב כהה');b.setAttribute('aria-label',t);b.dataset.tip=t};thl();
+$('#thm').onclick=()=>{const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.classList.add('nt');d.dataset.theme=n;tc();thl();requestAnimationFrame(()=>requestAnimationFrame(()=>d.classList.remove('nt')));try{localStorage.setItem('th',n)}catch(e){}};
 $('#bg').onclick=()=>{const o=$('#lk').classList.toggle('open');$('#bg').setAttribute('aria-expanded',o)};
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if($('#lk').classList.contains('open')){$('#lk').classList.remove('open');$('#bg').setAttribute('aria-expanded','false');$('#bg').focus()}const u=$('.user.open');if(u){u.classList.remove('open');const b=u.querySelector('.ubtn');b.setAttribute('aria-expanded','false');b.focus()}});
-let lid=0;document.querySelectorAll('label:not([for])').forEach(l=>{if(l.querySelector('input,select,textarea'))return;let c=null;for(let n=l.nextElementSibling;n&&!c;n=n.nextElementSibling){if(n.tagName==='LABEL')break;c=n.matches('input:not([type=hidden]),select,textarea')?n:n.querySelector('input:not([type=hidden]),select,textarea')}if(c){if(!c.id)c.id='fld'+(++lid);l.htmlFor=c.id}});
+let lid=0;document.querySelectorAll('label:not([for])').forEach(l=>{if(l.querySelector('input,select,textarea'))return;let c=null;for(let n=l.nextElementSibling;n&&!c;n=n.nextElementSibling){if(n.tagName==='LABEL')break;c=n.matches('input:not([type=hidden]),select,textarea')?n:n.querySelector('input:not([type=hidden]),select,textarea')}if(c&&/^(checkbox|radio)$/.test(c.type)){l.id=l.id||'lb'+(++lid);const g=l.nextElementSibling;if(!g.hasAttribute('aria-label')){g.setAttribute('role','group');g.setAttribute('aria-labelledby',l.id)}}else if(c){if(!c.id)c.id='fld'+(++lid);l.htmlFor=c.id}});
 document.addEventListener('click',e=>{const u=$('.user');if(u&&!u.contains(e.target))u.classList.remove('open')});
 /* 11.3: כל הלחיצות מטופלות כאן ולא בתוך ה-HTML, כדי שמדיניות האבטחה (CSP) תוכל לחסום כל קוד שלא אנחנו כתבנו */
 document.addEventListener('click',e=>{const t=e.target.closest('[data-confirm],[data-rm],[data-open],[data-print],[data-pwt],[data-addhidden],[data-menu]');if(!t)return;const d=t.dataset;
@@ -31,6 +32,8 @@ paint()})();
 document.addEventListener('change',e=>{if(e.target.matches('[data-autosubmit]'))e.target.form.submit()});
 document.addEventListener('input',e=>{const i=e.target;if(!i.matches('[data-otp]'))return;i.value=i.value.replace(/[^0-9]/g,'').slice(0,6);if(i.value.length==6&&!i.dataset.s){i.dataset.s=1;i.form.requestSubmit()}});
 document.querySelectorAll('select[data-other]').forEach(s=>{const i=s.nextElementSibling,f=u=>{const o=s.selectedOptions[0],on=!!(o&&o.dataset.o);i.hidden=!on;i.required=on;if(on&&u)i.focus()};s.addEventListener('change',()=>f(1));f(0)});
+/* מונה תווים: מופיע רק כשמתקרבים לסוף */
+document.addEventListener('input',e=>{const t=e.target,m=t.maxLength;if(t.tagName!='TEXTAREA'||m<1)return;let c=t.nextElementSibling;if(!c||!c.classList.contains('cnt')){if(t.value.length<m*.8)return;c=document.createElement('small');c.className='mut cnt';c.setAttribute('role','status');t.after(c)}c.textContent=t.value.length<m*.8?'':t.value.length+' / '+m});
 const fl=$('#fl');if(fl&&innerWidth<900)fl.open=false;
 /* 15.0: תפריט שמתחזק בגלילה, חשיפת אזורים, ושלד טעינה בזמן חיפוש */
 {const n=$('#nv'),f=()=>n.classList.toggle('lift',scrollY>12);f();addEventListener('scroll',f,{passive:true})}

@@ -56,7 +56,9 @@ def test_parent_email_flow(client, make, mod, sent):
     emp.post(f"/employer/app/{aid}", {"status": mod.STATUSES[2]})
     m = [(s, b) for to, s, b in sent if to == "mom@t.test"]; assert m and "ראיון" in m[0][0] and "פיצה בדיקה" in m[0][1]
     tok = m[0][1].split("/parent/stop/")[1].split()[0]
-    client().get("/parent/stop/" + tok)
+    x = client(); x.get("/parent/stop/" + tok)
+    assert mod.q("SELECT parent_email FROM users WHERE id=?", (tid,), True)["parent_email"] == "mom@t.test"      # רק הלחיצה מסירה
+    x.post("/parent/stop/" + tok)
     assert mod.q("SELECT parent_email FROM users WHERE id=?", (tid,), True)["parent_email"] is None
     r = teen.post("/me", {"name": "יעל", "age": "16", "city": "חיפה", "skills": "", "experience": "", "bio": "", "parent_email": "לא מייל"})
     assert mod.q("SELECT parent_email FROM users WHERE id=?", (tid,), True)["parent_email"] is None

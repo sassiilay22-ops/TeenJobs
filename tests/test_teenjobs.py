@@ -153,7 +153,9 @@ def test_job_alerts(client, make, mod, sent):
     link = re.search(r"/alerts/off/(\S+)", [x[2] for x in sent if x[0] == match][0]).group(1)
     sent.clear(); client().login("", admin=True).post(f"/admin/job/{jid}", {"act": "approve", "id": str(jid)}); time.sleep(.3)
     assert not [x for x in sent if "משרה חדשה" in x[1]]                       # לא שולחים פעמיים
-    client().get("/alerts/off/" + link)
+    x = client(); assert x.get("/alerts/off/" + link).status_code == 200                # פתיחת הקישור (למשל ע"י סורק מיילים) לא מבטלת כלום
+    assert mod.q("SELECT 1 FROM alerts a JOIN users u ON u.id=a.user_id WHERE u.email=?", (match,), True)
+    x.post("/alerts/off/" + link)
     assert not mod.q("SELECT 1 FROM alerts a JOIN users u ON u.id=a.user_id WHERE u.email=?", (match,), True)
 
 def test_alert_limits(client, make, mod):

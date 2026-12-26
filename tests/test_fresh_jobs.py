@@ -27,7 +27,8 @@ def test_old_job_asks_then_hides_then_keep_link_restores(client, make, mod, sent
     _run(mod, mod.stale_jobs, 39); assert _j(mod, jid)["active"] == 0                           # לא ענה: ירדה
     assert _to(sent, biz, "הורדה מהאתר")
     link = re.search(r"/job/keep/\S+", ask[0]).group(0)
-    assert client().get(link).status_code == 302                                               # בלי להתחבר
+    x = client(); assert x.get(link).status_code == 200 and _j(mod, jid)["active"] == 0             # פתיחת הקישור לבד לא מחזירה
+    assert x.post(link).status_code == 302                                               # בלי להתחבר
     j = _j(mod, jid); assert j["active"] == 1 and j["stale_sent"] is None and j["renewed"] >= time.time() - 60
     mod.ex("UPDATE jobs SET active=0 WHERE id=?", (jid,))
     client().get("/job/keep/garbage"); assert _j(mod, jid)["active"] == 0                     # קישור מזויף לא עושה כלום

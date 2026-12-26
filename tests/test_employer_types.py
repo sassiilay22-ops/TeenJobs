@@ -56,7 +56,7 @@ def test_private_registration_flow(client, make, mod):
 
 def test_business_registration_and_reclassify(client, make, mod):
     c, uid = _new_employer(make, mod, client, "10.60.0.2")
-    assert c.post("/employer", _biz(category="")).status_code == 302 and not _emp(mod, uid)    # בלי תחום – לא נשמר
+    assert c.post("/employer", _biz(category="")).status_code == 400 and not _emp(mod, uid)    # בלי תחום – לא נשמר
     c.post("/employer", _biz(branches="2-3"))
     e = _emp(mod, uid)
     assert (e["account_type"], e["business_size"], e["branch_count"], e["category"]) == ("business", "small", "2-3", "מסעדה / בית קפה")
