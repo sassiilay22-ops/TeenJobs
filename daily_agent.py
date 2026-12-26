@@ -12,6 +12,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
+from collections import deque
 from html.parser import HTMLParser
 from datetime import datetime, timezone
 
@@ -27,9 +28,10 @@ SEV_RANK = {"critical": 0, "warning": 1, "info": 2}
 
 
 class PageParser(HTMLParser):
-    def __init__(self):
+    def __init__(self, discover):
         super().__init__(convert_charrefs=True)
-        self.title, self.in_title, self.description, self.robots, self.links = "", False, "", "", []
+        self.title, self.in_title, self.description, self.robots = "", False, "", ""
+        self.discover = discover
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs); tag = tag.lower()
@@ -38,7 +40,8 @@ class PageParser(HTMLParser):
             name = (a.get("name") or "").lower()
             if name == "description": self.description = (a.get("content") or "").strip()
             elif name == "robots": self.robots = (a.get("content") or "").lower()
-        elif tag == "a" and a.get("href"): self.links.append(a["href"].strip())
+        elif tag == "a" and self.discover and a.get("href"):
+            if not self.discover(a["href"].strip()): self.discover = None
 
     def handle_endtag(self, tag):
         if tag.lower() == "title": self.in_title = False
@@ -102,47 +105,52 @@ class Agent:
         if st != 200: self.issue("warning", "robots.txt חסר", f"התקבל {st}", "/robots.txt")
         elif b"sitemap" not in body.lower(): self.issue("info", "robots.txt בלי מפת אתר", "חסרה שורת Sitemap.", "/robots.txt")
 
-    def read_sitemap(self):
+    def read_sitemap(self, limit):
         st, _, body, err, _ = self.get("/sitemap.xml")
         if st != 200:
-            self.issue("warning", "מפת האתר לא זמינה", f"התקבל {st or 'שגיאת רשת'}", "/sitemap.xml"); return []
+            self.issue("warning", "מפת האתר לא זמינה", f"התקבל {st or 'שגיאת רשת'}", "/sitemap.xml"); return {}
         try:
-            out = []
+            paths, has_urls = {}, False
             for el in ET.fromstring(body).iter():
                 if el.tag.rsplit("}", 1)[-1] == "loc" and el.text:
                     u = urllib.parse.urljoin(self.site + "/", el.text.strip())
-                    if self._internal(u) and not self._skip(self._path(u)): out.append(self._path(u))
-                    elif not self._internal(u):
+                    if not self._internal(u):
                         self.issue("warning", "מפת האתר מצביעה לכתובת אחרת", el.text.strip()[:120], "/sitemap.xml")
-            if not out: self.issue("warning", "מפת האתר ריקה", "לא נמצאו כתובות.", "/sitemap.xml")
-            return out
+                    elif not has_urls or len(paths) < limit:
+                        path = self._path(u)
+                        if not self._skip(path):
+                            has_urls = True
+                            if path != "/" and len(paths) < limit: paths[path] = None
+            if not has_urls: self.issue("warning", "מפת האתר ריקה", "לא נמצאו כתובות.", "/sitemap.xml")
+            return paths
         except Exception as err:
-            self.issue("warning", "לא ניתן לקרוא את מפת האתר", str(err)[:200], "/sitemap.xml"); return []
+            self.issue("warning", "לא ניתן לקרוא את מפת האתר", str(err)[:200], "/sitemap.xml")
 
-    def scan(self, path):
+    def scan(self, path, enqueue):
         st, ctype, body, err, dt = self.get(path)
         self.pages += 1
-        if st == 404: self.issue("warning", "קישור שבור (404)", "עמוד שמקושר באתר לא קיים.", path); return []
+        if st == 404: self.issue("warning", "קישור שבור (404)", "עמוד שמקושר באתר לא קיים.", path); return
         if st != 200:
-            self.issue("critical" if st == 0 or st >= 500 else "warning", f"עמוד לא נטען ({st or 'שגיאת רשת'})", (err or "")[:200], path); return []
+            self.issue("critical" if st == 0 or st >= 500 else "warning", f"עמוד לא נטען ({st or 'שגיאת רשת'})", (err or "")[:200], path); return
         if dt > SLOW: self.issue("info", "עמוד איטי", f"נטען ב-{dt:.1f} שניות.", path)
-        if "html" not in ctype.lower(): return []
-        p = PageParser()
+        if "html" not in ctype.lower(): return
+
+        def discover(h):
+            if not h.startswith(("mailto:", "tel:", "javascript:", "data:", "#")):
+                u = urllib.parse.urljoin(self.site + path, h)
+                if self._internal(u):
+                    q = self._path(u)
+                    if not self._skip(q): return enqueue(q)
+            return True
+
+        p = PageParser(discover if enqueue else None)
         try: p.feed(body.decode("utf-8", errors="replace"))
-        except Exception: return []
+        except Exception: return
         title = " ".join(p.title.split())
         if not title: self.issue("warning", "חסרה כותרת לעמוד", "אין <title>.", path)
         else: self.titles.setdefault(title, []).append(path)
         if len(p.description) < 40 and "noindex" not in p.robots:
             self.issue("info", "תיאור לגוגל חסר או קצר", "meta description קצר מ-40 תווים.", path)
-        found = []
-        for h in p.links:
-            if h.startswith(("mailto:", "tel:", "javascript:", "data:", "#")): continue
-            u = urllib.parse.urljoin(self.site + path, h)
-            if self._internal(u):
-                q = self._path(u)
-                if not self._skip(q) and q not in found: found.append(q)
-        return found
 
     def extra(self):
         """מקום לבדיקות נוספות (האתר מוסיף כאן בדיקות של מסד הנתונים)."""
@@ -152,13 +160,23 @@ class Agent:
     def run(self):
         started = time.time()
         self.check_basics()
-        queue, seen = ["/"] + self.read_sitemap(), set()
-        while queue and self.pages < MAX_PAGES:
-            path = queue.pop(0)
-            if path in seen or self._skip(path): continue
-            seen.add(path)
-            for f in self.scan(path):
-                if f not in seen and f not in queue: queue.append(f)
+        remaining = MAX_PAGES - self.pages
+        paths = self.read_sitemap(max(0, remaining - 1))
+        queue = deque(["/"] if remaining > 0 else [])
+        queue.extend(paths)
+        scheduled = set(queue)
+
+        def enqueue(path):
+            # Keep only the FIFO prefix that this run can actually fetch.
+            if path not in scheduled:
+                scheduled.add(path)
+                queue.append(path)
+            return self.pages + len(queue) < MAX_PAGES
+
+        while queue:
+            path = queue.popleft()
+            # The page about to be scanned also consumes a slot.
+            self.scan(path, enqueue if self.pages + 1 + len(queue) < MAX_PAGES else None)
         for title, paths in self.titles.items():
             if len(paths) > 2: self.issue("info", "כותרת כפולה", f"אותה כותרת ב-{len(paths)} עמודים: {title[:60]}", paths[0])
         stats = self.extra() or {}
