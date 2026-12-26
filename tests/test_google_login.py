@@ -55,6 +55,20 @@ def test_existing_email_logs_in_and_links(client, make, mod, google):
     with c.c.session_transaction() as s: assert s.get("uid")
 
 
+def test_admin_google_login_requires_mailbox_challenge(client, make, mod, sent, google, monkeypatch):
+    email = make.user()
+    monkeypatch.setattr(mod, "ADMINS", {email})
+    monkeypatch.setattr(mod, "DEV_MODE", False)
+    c = client(ip="10.98.0.6")
+    assert google(c, email, sub="g-admin").headers["Location"] == "/verify"
+    with c.c.session_transaction() as s: assert not s.get("uid")
+    to, subject, _ = sent[-1]
+    assert to == email
+    code = re.search(r"\d{6}$", subject).group()
+    assert c.post("/verify", {"code": code}).headers["Location"] == "/admin"
+    assert c.get("/admin/pay-preview").status_code == 200
+
+
 def test_rejects_bad_state_nonce_and_unverified(client, mod, google):
     c = client(ip="10.98.0.3")
     assert google(c, "x1@t.test", nonce_ok=False).headers["Location"].endswith("/login")

@@ -63,6 +63,59 @@ def test_long_admin_code_works_and_alerts(mod, client, sent, monkeypatch):
     assert any("כניסה ללוח הניהול" in m[1] for m in sent)
 
 
+def test_admin_mailbox_required_for_dashboard_and_chat(mod, client, sent, make, monkeypatch):
+    email = "mailbox-admin@t.test"
+    monkeypatch.setattr(mod, "ADMINS", {email})
+    monkeypatch.setattr(mod, "LOGIN_CODE", False)
+    monkeypatch.setattr(mod, "DEV_MODE", False)
+    _, eid = make.employer()
+    jid = make.job(eid)
+    teen = make.user()
+    tid = mod.q("SELECT id FROM users WHERE email=?", (teen,), True)["id"]
+    aid = mod.ex("INSERT INTO apps(user_id,job_id,message) VALUES(?,?,?)", (tid, jid, "שלום"))
+    chat = f"/chat/{aid}"
+    c = client(ip="10.77.0.3")
+    r = c.post("/register", {"email": email.upper(), "name": "דניאל", "pw": "password1", "agree": "1"})
+    assert r.headers["Location"] == "/verify"
+    with c.c.session_transaction() as s:
+        assert not s.get("uid")
+
+    legacy = client(ip="10.77.0.4").login(email)
+    assert legacy.get("/admin/pay-preview").status_code == 404
+    assert legacy.get(chat).status_code == 404
+    assert 'name="code"' in legacy.get("/admin").get_data(as_text=True)
+    assert legacy.get("/login").status_code == 200
+    assert legacy.post("/login", {"email": email, "pw": "password1"}).headers["Location"] == "/verify"
+
+    to, subject, _ = sent[-1]
+    assert to == email
+    code = re.search(r"\d{6}$", subject).group()
+    assert legacy.post("/verify", {"code": code}).headers["Location"] == "/admin"
+    assert legacy.get("/admin/pay-preview").status_code == 200
+    assert legacy.get(chat).status_code == 200
+    assert 'name="code"' not in legacy.get("/admin").get_data(as_text=True)
+
+
+def test_admin_requires_delivery_and_rejects_an_ordinary_code(mod, client, sent, make, monkeypatch):
+    email = make.user()
+    c = client(ip="10.77.0.5")
+    assert c.post("/login", {"email": email, "pw": "password1"}).headers["Location"] == "/verify"
+    code = re.search(r"\d{6}$", sent[-1][1]).group()
+    monkeypatch.setattr(mod, "ADMINS", {email})
+    assert c.post("/verify", {"code": code}).status_code == 200
+
+    sent.clear()
+    fresh = client(ip="10.77.0.6")
+    fresh.post("/login", {"email": email, "pw": "password1"})
+    assert not sent  # No delivery provider: the admin code must not use the development mail path.
+    monkeypatch.setattr(mod, "DEV_MODE", False)
+    monkeypatch.setattr(mod, "send_mail", lambda *args: False)
+    fresh.post("/login", {"email": email, "pw": "password1"})
+    with fresh.c.session_transaction() as s:
+        assert not s.get("uid") and not s.get("pending")
+    assert fresh.get("/admin/pay-preview").headers["Location"].startswith("/login")
+
+
 def test_security_txt(client):
     r = client().get("/.well-known/security.txt")
     assert r.status_code == 200 and "Contact:" in r.get_data(as_text=True) and "Expires:" in r.get_data(as_text=True)
