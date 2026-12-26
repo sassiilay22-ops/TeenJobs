@@ -361,7 +361,10 @@ footer{padding:44px 20px calc(110px + env(safe-area-inset-bottom))}.ft{grid-temp
 @media(max-width:380px){.nav{padding-inline:12px;gap:4px}.logo{gap:8px;font-size:1.125rem}.nav-r{gap:0}.nav .ib{width:38px}.nav .nav-r .btn.sm{padding:0 10px;font-size:.875rem}}
 @media(max-width:345px){.nav-r .btn.sm{display:none}}
 @media(max-width:359px){.lng{font-size:.8125rem}.ib{width:38px}.logo{gap:8px;font-size:1.125rem}}
-@media print{#topo{display:none}.nav,footer,.tabbar,.cmpbar,.side{display:none}}
+/* כריסמס (static/xmas.js) */
+#snow{position:fixed;inset:0;z-index:-1;width:100%;height:100%;pointer-events:none}.hat{position:absolute;top:-17px;right:-11px;width:34px;rotate:14deg;overflow:visible}.mark:has(.hat)::after{display:none}
+.xl{position:absolute;top:100%;inset-inline:0;height:52px;overflow:hidden;pointer-events:none;transition:opacity .25s}.xl svg{display:block}.nav:has(+.adminbar) .xl{top:calc(100% + 38px)}.nav.lift .xl,.nav:has(.links.open) .xl{opacity:0}.xw{fill:none;stroke:#5FA294;stroke-width:1.5}.xc{fill:#5FA294}.xb{fill:currentColor;animation:xb 4s ease-in-out infinite}@keyframes xb{50%{opacity:.4}}.still .xb{animation:none}
+@media print{#topo,#snow,.xl{display:none}.nav,footer,.tabbar,.cmpbar,.side{display:none}}
 /* 17.0 */
 .pgr{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin:28px 0 8px}.pgr a{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid var(--line2);border-radius:6px;background:var(--sf);font-weight:500}.pgr a:hover{border-color:var(--blue);color:var(--blue-t)}.pgr span{color:var(--mut)}
 .ac-h{font-size:1.25rem;margin-top:36px}
