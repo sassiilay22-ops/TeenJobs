@@ -16,8 +16,11 @@ Flask + PostgreSQL (Neon) + Resend. מיועד להרצה ב-Render.
 | `RESEND_API_KEY` | מפתח API מ-Resend לשליחת קודי אימות |
 | `EMAIL_FROM` | למשל `TeenJob <noreply@your-domain.co.il>` (דורש דומיין מאומת ב-Resend) |
 | `BRAND` | (לא חובה) שם האתר |
+| `TRUSTED_PROXY_PEERS` | Optional comma-separated IPs or CIDRs of trusted immediate proxies. Empty by default. |
 
 אסור לשים סודות בקוד או ב-GitHub – רק במשתני הסביבה.
+
+Before deploying behind a proxy, verify the immediate peer addresses and that the proxy sets the rightmost `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host` values itself, removing client values for headers it does not set. Allowlist only those proxy peers and restrict backend access to them. Without this setting, the app ignores these headers: clients behind a shared peer can share IP limits, and forwarded scheme and host no longer determine generated URLs. Set `PUBLIC_URL` to the canonical HTTPS origin for external links.
 
 ## הרצה מקומית לבדיקה
 `pip install -r requirements.txt && python app.py` (משתמש ב-SQLite, וקודי האימות מודפסים בטרמינל).
