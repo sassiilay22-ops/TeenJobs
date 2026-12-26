@@ -18,7 +18,7 @@ BRAND = os.environ.get("BRAND", "TeenJobs")
 SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", "")
 A11Y_NAME = os.environ.get("A11Y_NAME", "").strip()      # רכז/ת הנגישות (מוצג בהצהרת הנגישות)
 A11Y_PHONE = os.environ.get("A11Y_PHONE", "").strip()
-ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL", "") or "sassi.ilay22@gmail.com").strip().lower()   # המנהל: מקבל את כל ההתראות, ומי שמתחבר עם האימייל הזה נכנס לניהול בלי קוד
+ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL", "") or "sassi.ilay22@gmail.com").strip().lower()   # כתובת המנהל לקבלת התראות
 OWNER_EMAIL = "sassi.ilay22@gmail.com"     # בעל האתר: תמיד מנהל, גם אם ב-Render הוגדר ADMIN_EMAIL אחר
 ADMINS = {e.strip().lower() for e in (OWNER_EMAIL + "," + ADMIN_EMAIL + "," + os.environ.get("ADMIN_EMAILS", "")).split(",") if e.strip()}   # אפשר להוסיף עוד מנהלים, מופרדים בפסיק
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "")
@@ -693,9 +693,10 @@ def is_admin(u=None):
     u: שורת המשתמש אם כבר נטענה (חוסך שאילתה)."""
     if session.get("admin"): return True
     uid = session.get("uid")
-    if not uid: return False
-    if u is None: u = q("SELECT email FROM users WHERE id=?", (uid,), True)
-    return bool(u and (u["email"] or "").lower() in ADMINS)
+    verified_email = session.get("admin_email")
+    if not uid or verified_email not in ADMINS: return False
+    if u is None: u = q("SELECT email, pw, banned FROM users WHERE id=?", (uid,), True)
+    return bool(u and not u["banned"] and (u["email"] or "").lower() == verified_email and not _pw_stale(u))
 
 def need_admin(fn):
     @wraps(fn)
@@ -1703,20 +1704,35 @@ def mail_async(to, subject, text):
     """התראה שנשלחת ברקע, כדי לא לעכב את הדף."""
     if to: threading.Thread(target=send_mail, args=(to, subject, text), daemon=True).start()
 
+# Distinguish delivered admin challenges from ordinary codes, including codes logged in development.
+ADMIN_OTP_PREFIX = "admin:"
+
 def send_code(uid):
     u = q("SELECT email FROM users WHERE id=?", (uid,), True)
+    admin_email = u["email"].lower() in ADMINS
+    if admin_email and DEV_MODE:
+        flash("שליחת קוד אימות למנהל אינה זמינה. פנו לתמיכה.")
+        return
     if hits_count("code:%d" % uid, 3600) >= 6:      # מונע הצפה של תיבת דואר (גם של מישהו אחר) ושריפת מכסת המיילים
         session["pending"] = uid; flash("שלחנו כבר כמה קודים בשעה האחרונה. בדקו את המייל (גם בספאם), או נסו שוב בעוד שעה."); return
     hit("code:%d" % uid)
     code = f"{secrets.randbelow(10**6):06d}"
     old = q("SELECT h, exp FROM otps WHERE uid=?", (uid,), True)
     h = generate_password_hash(code)
-    if old and old["exp"] > time.time(): h += "\n" + old["h"].split("\n")[0]     # הקוד הקודם עדיין תקף (מיילים מגיעים לפעמים באיחור)
+    subject = tr(f"{BRAND} – קוד הכניסה שלך: {code}")
+    body = tr(f"שלום!\nקוד האימות שלך ל-{BRAND} הוא: {code}\nהקוד תקף ל-10 דקות. אם לא ביקשת להתחבר – התעלמו מההודעה.")
+    if admin_email:
+        if not send_mail(u["email"], subject, body):
+            flash("לא הצלחנו לשלוח את הקוד לאימייל. נסו שוב בעוד רגע או פנו לתמיכה.")
+            return
+        h = ADMIN_OTP_PREFIX + h
+    if old and old["exp"] > time.time():
+        previous = old["h"].split("\n")[0]
+        if previous.startswith(ADMIN_OTP_PREFIX) == admin_email: h += "\n" + previous
     ex("INSERT INTO otps(uid,h,exp,tries,sent) VALUES(?,?,?,0,?) ON CONFLICT(uid) DO UPDATE SET h=excluded.h, exp=excluded.exp, tries=0, sent=excluded.sent",
        (uid, h, time.time() + 600, time.time()))
     session["pending"] = uid
-    if send_mail(u["email"], tr(f"{BRAND} – קוד הכניסה שלך: {code}"),
-                 tr(f"שלום!\nקוד האימות שלך ל-{BRAND} הוא: {code}\nהקוד תקף ל-10 דקות. אם לא ביקשת להתחבר – התעלמו מההודעה.")): return
+    if admin_email or send_mail(u["email"], subject, body): return
     if not DEV_MODE or PROD: flash("לא הצלחנו לשלוח את הקוד לאימייל. נסו שוב בעוד רגע או פנו לתמיכה.")
     if DEV_MODE and not PROD: print(f" [מצב פיתוח] קוד האימות עבור {u['email']}: {code}")      # רק בהרצה מקומית. בשרת הקוד לא נכתב ללוג
 
@@ -1745,7 +1761,8 @@ def register():
 def login():
     nx = request.args.get("next", "")
     if nx.startswith("/") and not nx.startswith("//"): session["next"] = nx      # אחרי הכניסה חוזרים לדף שביקשו (למשל קישור מהמייל)
-    if request.method == "GET" and session.get("uid") and q("SELECT 1 FROM users WHERE id=?", (session["uid"],), True):
+    current = q("SELECT email, pw, banned FROM users WHERE id=?", (session["uid"],), True) if request.method == "GET" and session.get("uid") else None
+    if current and (current["email"].lower() not in ADMINS or is_admin(current)):
         n2 = session.pop("next", "")      # כבר מחובר → לא מציגים שוב את מסך ההתחברות
         return redirect(n2 if n2.startswith(("/admin", "/job/", "/switch/", "/employer", "/me")) else "/choose")
     if request.method == "POST":
@@ -1830,14 +1847,19 @@ def google_new():
     role = request.form.get("role") or (session.get("next") or "").replace("/switch/", "")
     return render_template("gnew", g=g, err=err, field=field, role=role, v_name=request.form.get("name", g["name"]), title="השלמת ההרשמה"), (400 if err else 200)
 
-def finish_login(uid):
+def finish_login(uid, verified_admin_email=None):
     """מכניס את המשתמש ומחזיר לאן להמשיך (משותף לכניסה עם קוד ובלי קוד)."""
     session.pop("pending", None)
+    u = q("SELECT email, pw FROM users WHERE id=?", (uid,), True)
+    email = (u["email"] or "").lower() if u else ""
+    if email in ADMINS and verified_admin_email != email:
+        send_code(uid); return redirect("/verify")
+    session.pop("admin_email", None)
+    if email in ADMINS: session["admin_email"] = email
     session["uid"] = uid; session["t"] = secrets.token_hex(16); session.permanent = True
     session.pop("mode", None); nx = session.pop("next", "")
-    u = q("SELECT email, pw FROM users WHERE id=?", (uid,), True)
     if u: session["pv"] = (u["pw"] or "")[-10:]
-    if not nx and u and (u["email"] or "").lower() in ADMINS: nx = "/admin"     # המנהל נוחת ישר בלוח הניהול
+    if not nx and email in ADMINS: nx = "/admin"     # המנהל נוחת ישר בלוח הניהול
     if nx.startswith("/job/"): session["mode"] = "teen"          # חזרו למשרה כדי להגיש מועמדות
     return redirect(nx if nx.startswith(("/admin", "/job/", "/switch/")) else "/choose")
 
@@ -1847,19 +1869,22 @@ def verify():
     if not uid and session.get("uid"): return redirect(session.pop("next", "") or "/choose")      # כבר מחובר
     o = uid and q("SELECT * FROM otps WHERE uid=?", (uid,), True)
     if not o: return redirect("/login")
+    mail = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
+    admin_email = mail.lower() in ADMINS
     if request.method == "POST":
         if time.time() > o["exp"] or o["tries"] >= 5:
             ex("DELETE FROM otps WHERE uid=?", (uid,)); session.pop("pending", None)
             flash("הקוד פג תוקף. התחברו מחדש."); return redirect("/login")
         typed = re.sub(r"\D", "", request.form.get("code", ""))      # מתעלמים מרווחים ומתווים שנדבקו בהעתקה
-        good = [x for x in o["h"].split("\n") if x and len(typed) == 6 and check_password_hash(x, typed)]
+        good = [x for x in o["h"].split("\n") if x and len(typed) == 6
+                and x.startswith(ADMIN_OTP_PREFIX) == admin_email
+                and check_password_hash(x.removeprefix(ADMIN_OTP_PREFIX), typed)]
         if good:
             # לא מוחקים מיד: אם הטופס נשלח פעמיים (מילוי אוטומטי + לחיצה), גם השליחה השנייה תכניס ולא תחזיר למסך ההתחברות
             ex("UPDATE otps SET h=?, exp=?, tries=0 WHERE uid=?", (good[0], min(o["exp"], time.time() + 60), uid))
-            return finish_login(uid)
+            return finish_login(uid, verified_admin_email=mail.lower() if admin_email else None)
         ex("UPDATE otps SET tries=tries+1 WHERE uid=?", (uid,)); flash("קוד שגוי.")
-    mail = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
-    return render_template("verify", dev=DEV_MODE, email=mail[0] + "***" + mail[mail.index("@"):])
+    return render_template("verify", dev=DEV_MODE and not admin_email, email=mail[0] + "***" + mail[mail.index("@"):])
 
 @app.route("/resend", methods=["POST"])
 def resend():
