@@ -68,6 +68,30 @@ def test_withdraw(client, make):
     assert A.q("SELECT status FROM apps WHERE id=?", (aid,), True)["status"] == A.WITHDRAWN          # המעסיק לא יכול לשנות
 
 
+def test_employer_status_respects_withdrawn_row_with_stale_read(client, make, monkeypatch, sent):
+    biz, uid = make.employer()
+    jid = make.job(uid)
+    teen = make.user()
+    applicant = client().login(teen, "teen")
+    employer = client().login(biz, "employer")
+    applicant.post(f"/apply/{jid}")
+    lookup = "SELECT a.*, j.employer_id FROM apps a JOIN jobs j ON j.id=a.job_id WHERE a.id=?"
+    q = A.q
+    aid = q("SELECT id FROM apps WHERE job_id=?", (jid,), True)["id"]
+    snapshot = q(lookup, (aid,), True)
+    A.ex("UPDATE users SET parent_email=? WHERE id=?", ("parent@t.test", snapshot["user_id"]))
+    applicant.post(f"/apps/{aid}/withdraw")
+    sent.clear()
+
+    # Keep the database current while the employer sees an earlier snapshot.
+    monkeypatch.setattr(A, "q", lambda sql, a=(), one=False: snapshot if sql == lookup else q(sql, a, one))
+    result = employer.post(f"/employer/app/{aid}", {"status": A.STATUSES[3]})
+
+    assert result.location == f"/employer/job/{jid}/applicants"
+    assert q("SELECT status FROM apps WHERE id=?", (aid,), True)["status"] == A.WITHDRAWN
+    assert not sent
+
+
 def test_pwa(client, mod):
     c = client()
     m = c.get("/manifest.webmanifest"); data = json.loads(m.get_data(as_text=True))

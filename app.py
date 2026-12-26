@@ -3323,8 +3323,11 @@ def app_status(aid):
     if a["employer_id"] != session["uid"]: abort(403)
     status = request.form.get("status")
     if status not in STATUSES: abort(400)
-    if a["status"] == WITHDRAWN: flash("המועמד/ת ביטל/ה את המועמדות, ולכן אי אפשר לשנות את הסטטוס."); return redirect(f"/employer/job/{a['job_id']}/applicants")
-    ex("UPDATE apps SET status=? WHERE id=?", (status, aid))
+    if a["status"] == WITHDRAWN or ex_n(
+        "UPDATE apps SET status=? WHERE id=? AND (status IS NULL OR status<>?)", (status, aid, WITHDRAWN)
+    ) != 1:
+        flash("המועמד/ת ביטל/ה את המועמדות, ולכן אי אפשר לשנות את הסטטוס.")
+        return redirect(f"/employer/job/{a['job_id']}/applicants")
     if status != a["status"] and hits_count("appst:%d" % aid, 86400) < 4:      # עד 4 מיילים ביום על אותה מועמדות, גם אם המעסיק משנה הלוך ושוב
         hit("appst:%d" % aid)
         t = q("SELECT u.email, j.title FROM users u, jobs j WHERE u.id=? AND j.id=?", (a["user_id"], a["job_id"]), True)
