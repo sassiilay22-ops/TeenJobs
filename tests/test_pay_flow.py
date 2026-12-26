@@ -88,3 +88,48 @@ def test_requests_ask_for_full_details(mod, monkeypatch):
     monkeypatch.setattr(mod, "_pp_http", lambda method, path, data=None, headers=None, **k: seen.update(headers or {}) or {})
     mod.pp("POST", "/v2/checkout/orders/X/capture", {}, req_id="capture-X")
     assert seen["Prefer"] == "return=representation" and seen["PayPal-Request-Id"] == "capture-X"
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+def test_old_payment_preserves_publishing_boundary(client, make, paypal, monkeypatch, sent, quoted):
+    from decimal import Decimal
+
+    mod, st = paypal
+    c, uid = _new_small_business(make, mod, client, "10.80.1.%d" % (1 + quoted))
+    oid = c.post("/pay/create").get_json()["id"]
+    if not quoted:
+        mod.ex("UPDATE payments SET quoted_tier=NULL, quoted_price=NULL WHERE order_id=?", (oid,))
+    monkeypatch.setattr(mod, "price_now", lambda tier="small": Decimal("500.00"))
+    c.post("/employer", dict(account_type="business", business="פלאפל השכונה", city="חיפה", category="מסעדה / בית קפה", branches="11+"))
+
+    response = c.post("/pay/capture", {"orderID": oid})
+    p = mod.q("SELECT * FROM payments WHERE order_id=?", (oid,), True)
+    e = mod.q("SELECT paid, paid_tier FROM employers WHERE user_id=?", (uid,), True)
+    assert p["capture_id"] == "CAP-" + oid
+    assert "/employer/pay" in c.get("/employer/job/0").headers.get("Location", "")
+    if quoted:
+        assert response.get_json() == {"ok": True}
+        assert (p["status"], e["paid"], e["paid_tier"]) == ("COMPLETED", 1, "small")
+    else:
+        assert response.status_code == 409
+        assert (p["status"], e["paid"], e["paid_tier"]) == ("REVIEW", 0, None)
+        assert any("תשלום לבדיקה" in subject and oid in body for _, subject, body in sent)
+        assert c.post("/pay/capture", {"orderID": oid}).status_code == 409
+        assert c.post("/pay/create").status_code == 409
+        assert sum(path.endswith("/capture") for _, path in st["calls"]) == 1
+        client().login("", admin=True).post("/admin", {"act": "refunded", "id": p["id"]})
+        assert mod.q("SELECT status FROM payments WHERE id=?", (p["id"],), True)["status"] == "REFUNDED"
+
+
+def test_refunded_credit_cannot_fund_outstanding_upgrade(client, make, paypal, sent):
+    mod, _ = paypal
+    c, uid = _new_small_business(make, mod, client, "10.80.1.3")
+    base = c.post("/pay/create").get_json()["id"]
+    assert c.post("/pay/capture", {"orderID": base}).get_json() == {"ok": True}
+    c.post("/employer", dict(account_type="business", business="פלאפל השכונה", city="חיפה", category="מסעדה / בית קפה", branches="11+"))
+    upgrade = c.post("/pay/create").get_json()["id"]
+    pid = mod.q("SELECT id FROM payments WHERE order_id=?", (base,), True)["id"]
+    client().login("", admin=True).post("/admin", {"act": "refunded", "id": pid})
+    assert c.post("/pay/capture", {"orderID": upgrade}).status_code == 409
+    assert mod.q("SELECT status FROM payments WHERE order_id=?", (upgrade,), True)["status"] == "REVIEW"
+    assert "/employer/pay" in c.get("/employer/job/0").headers.get("Location", "")
