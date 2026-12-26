@@ -1,6 +1,8 @@
 # מריץ את הבדיקות האוטומטיות בכל Push ובכל Pull Request. התוצאה מופיעה ב-GitHub בלשונית Actions (✓ ירוק או ✗ אדום).
 name: Tests
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -9,5 +11,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - run: pip install -r requirements.txt pytest
       - run: pytest -q tests

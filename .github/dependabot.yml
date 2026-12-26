@@ -1,0 +1,11 @@
+# פעם בחודש GitHub פותח Pull Request אחד עם עדכונים (גם אבטחה) לספריות. הבדיקות רצות עליו לבד לפני שמאשרים.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule: {interval: monthly}
+    groups: {python: {patterns: ["*"]}}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}
+    groups: {actions: {patterns: ["*"]}}

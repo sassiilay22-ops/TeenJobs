@@ -21,7 +21,7 @@ def test_guest_fills_job_then_registers_and_publishes(client, mod, monkeypatch):
     assert "ונרשמים רק בסוף" in page and "המשך: יצירת חשבון" in page
     r = c.post("/post", _job(mod)); assert r.status_code == 302 and "/register?role=employer" in r.headers["Location"]
     assert mod.q("SELECT COUNT(*) c FROM jobs WHERE title=?", (JOB["title"],), True)["c"] == 0           # עוד לא פורסמה
-    r = c.post("/register", {"name": "רונית", "email": "manager1@t.test", "pw": "password1", "role": "employer", "agree": "1"})
+    r = c.post("/register", {"name": "רונית", "email": "manager1@t.test", "pw": "kelev-gesher-7", "role": "employer", "agree": "1"})
     loc = r.headers["Location"]
     while loc.startswith("/switch") or loc == "/choose":
         loc = c.get(loc).headers.get("Location", "")

@@ -87,10 +87,10 @@ def test_refund_mark_and_reminders(client, make, paypal, sent):
 
 def test_register_requires_terms_consent(client, mod):
     c = client(ip="10.95.0.9")
-    r = c.post("/register", {"name": "נועה", "email": "consent@t.test", "pw": "password1", "role": "teen"})
+    r = c.post("/register", {"name": "נועה", "email": "consent@t.test", "pw": "kelev-gesher-7", "role": "teen"})
     assert r.status_code == 400 and "לאשר את תנאי השימוש" in r.get_data(as_text=True) and not mod.q("SELECT 1 FROM users WHERE email='consent@t.test'", (), True)
     assert 'name="agree"' in c.get("/register").get_data(as_text=True)
-    c.post("/register", {"name": "נועה", "email": "consent@t.test", "pw": "password1", "role": "teen", "agree": "1"})
+    c.post("/register", {"name": "נועה", "email": "consent@t.test", "pw": "kelev-gesher-7", "role": "teen", "agree": "1"})
     assert mod.q("SELECT terms_at FROM users WHERE email='consent@t.test'", (), True)["terms_at"]
 
 

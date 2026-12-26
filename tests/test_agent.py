@@ -54,6 +54,6 @@ def test_health_runs_agent_once_a_day_only_live(client, mod, monkeypatch):
     monkeypatch.setattr(mod, "run_agent", lambda base, *a, **k: calls.append(base) or True)
     mod.put_setting("agent_last", "0")
     assert client().get("/health").get_data(as_text=True) == "ok" and not calls      # לא באתר החי – לא רץ
-    monkeypatch.setattr(mod, "PROD", True)
-    client().get("/health"); client().get("/health")
+    monkeypatch.setattr(mod, "PROD", True); monkeypatch.setattr(mod, "warm", lambda: None); mod._TICK = 0
+    client().get("/health"); mod._TICK = 0; client().get("/health")
     assert len(calls) == 1                                                            # פעם אחת ב-24 שעות

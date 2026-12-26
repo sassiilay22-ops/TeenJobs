@@ -20,7 +20,7 @@ def test_same_password_keeps_session(client, make):
 def test_login_after_reset_works(mod, client, make):
     e = make.user()
     c = client(ip="10.9.0.1")
-    r = c.post("/login", {"email": e, "pw": "password1"})
+    r = c.post("/login", {"email": e, "pw": "kelev-gesher-7"})
     assert r.status_code == 302
 
 
@@ -28,7 +28,7 @@ def test_email_locked_across_many_ips(mod, client, make):
     e = make.user()
     for i in range(30):
         client(ip=f"10.50.{i}.1").post("/login", {"email": e, "pw": "wrong-pass"})
-    r = client(ip="10.60.0.1").post("/login", {"email": e, "pw": "password1"})
+    r = client(ip="10.60.0.1").post("/login", {"email": e, "pw": "kelev-gesher-7"})
     assert r.status_code == 429
 
 

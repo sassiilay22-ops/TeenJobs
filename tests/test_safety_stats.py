@@ -84,10 +84,11 @@ def test_guest_cache_keeps_own_csrf_token(client, make, mod, monkeypatch):
     a, b = client(ip="10.99.4.1"), client(ip="10.99.4.2")
     with b.c.session_transaction() as s: s["t"] = "other-token"
     p1 = a.get("/jobs").get_data(as_text=True)
-    e, uid = make.employer(); make.job(uid, title="משרה שנוספה עכשיו")
     p2 = b.get("/jobs").get_data(as_text=True)
-    assert "משרה שנוספה עכשיו" not in p2                      # הוגש מהזיכרון
+    assert mod._PC                                            # הוגש מהזיכרון
     assert "other-token" in p2 and "'tok'" not in p2          # עם האסימון של הגולש השני
+    e, uid = make.employer(); make.job(uid, title="משרה שנוספה עכשיו")
+    assert "משרה שנוספה עכשיו" in b.get("/jobs").get_data(as_text=True)                # משרה חדשה מוחקת את הדפים השמורים מיד
     assert "משרה שנוספה עכשיו" in client().login(e).get("/jobs").get_data(as_text=True)   # מחוברים תמיד מקבלים דף חדש
     mod._PC.clear()
 

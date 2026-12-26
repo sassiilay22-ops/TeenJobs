@@ -60,7 +60,7 @@ def make():
         @staticmethod
         def user(name="נועה", age=16, city="חיפה", email=None):
             e = email or uniq("teen")
-            A.ex("INSERT INTO users(email,pw,name,age,city) VALUES(?,?,?,?,?)", (e, A.generate_password_hash("password1"), name, age, city)); return e
+            A.ex("INSERT INTO users(email,pw,name,age,city) VALUES(?,?,?,?,?)", (e, A.generate_password_hash("kelev-gesher-7"), name, age, city)); return e
         @staticmethod
         def employer(business="הקפה של דנה", verified=1, email=None):
             e = M.user(name="דנה", age=None, email=email or uniq("biz"))

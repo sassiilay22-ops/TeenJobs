@@ -52,11 +52,11 @@ def test_account_delete_removes_everything(client, make, mod):
     c.post(f"/apply/{jid}", {"message": "היי, אשמח לעבוד אצלכם"}); c.post(f"/fav/{jid}"); c.post("/alerts", {"city": "חיפה", "jtype": ""})
     c.post("/account", {"pw": "wrong-password"})
     assert mod.q("SELECT 1 FROM users WHERE id=?", (u,), True)
-    c.post("/account", {"pw": "password1"})
+    c.post("/account", {"pw": "kelev-gesher-7"})
     for t, col in (("users", "id"), ("apps", "user_id"), ("favs", "user_id"), ("alerts", "user_id"), ("otps", "uid")):
         assert not mod.q(f"SELECT 1 FROM {t} WHERE {col}=?", (u,), True), t
     # מעסיק שמוחק חשבון: המשרות שלו והמועמדויות אליהן נמחקות
-    client().login(biz, "employer").post("/account", {"pw": "password1"})
+    client().login(biz, "employer").post("/account", {"pw": "kelev-gesher-7"})
     assert not mod.q("SELECT 1 FROM jobs WHERE id=?", (jid,), True)
     assert not mod.q("SELECT 1 FROM employers WHERE user_id=?", (uid,), True)
 

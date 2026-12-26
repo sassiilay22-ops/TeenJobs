@@ -5,6 +5,8 @@ on:
   schedule:
     - cron: "0 5 * * *"      # כל יום ב-05:00 UTC (07:00/08:00 בישראל)
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -17,8 +19,9 @@ jobs:
         run: |
           set -e
           check() {
-            code=$(curl -sS -o page.html -w "%{http_code}" --retry 3 --retry-delay 5 --retry-all-errors --max-time 60 "$SITE$1")
+            code=$(curl -sS -D head.txt -o page.html -w "%{http_code}" --retry 3 --retry-delay 5 --retry-all-errors --max-time 60 "$SITE$1")
             if [ "$code" != "200" ]; then echo "::error::$1 returned $code"; exit 1; fi
+            if grep -qi "^x-maintenance:" head.txt; then echo "OK $1 (maintenance mode)"; return 0; fi
             if [ -n "$2" ] && ! grep -q "$2" page.html; then echo "::error::$1 is missing '$2'"; exit 1; fi
             echo "OK $1"
           }

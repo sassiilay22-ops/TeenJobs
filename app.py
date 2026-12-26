@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # TeenJobs – פלטפורמת עבודה לבני נוער (Flask). גרסת Production: Render + PostgreSQL (Neon) + Resend.
 # הגדרות דרך משתני סביבה – ראו README.md
-import os, sqlite3, time, secrets, io, re, json, math, hashlib, base64, threading, functools, urllib.request, urllib.parse, urllib.error
+import os, sqlite3, time, secrets, io, re, json, math, hashlib, hmac, ipaddress, base64, threading, functools, urllib.request, urllib.parse, urllib.error
 from datetime import timedelta, date, datetime
 from decimal import Decimal
 from functools import wraps
@@ -211,10 +211,14 @@ EMP_BACKFILL = ["UPDATE employers SET account_type=CASE WHEN LOWER(TRIM(COALESCE
 
 def init_db():
     if PG:
-        c = psycopg2.connect(DATABASE_URL); cur = c.cursor(); cur.execute(SCHEMA_PG)
+        # כל הפקודות נשלחות יחד בפנייה אחת. קודם כל אחת הייתה הלוך-חזור נפרד למסד (בערך 60), וזה האט כל עלייה של השרת
+        c = psycopg2.connect(DATABASE_URL, connect_timeout=20); real = c.cursor(); cmds = []
+        class cur: execute = staticmethod(lambda x: cmds.append(x.strip().rstrip(";")))
+        cur.execute(SCHEMA_PG)
         cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS approved INTEGER DEFAULT 1"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS phone TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS address TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_verdict TEXT"); cur.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_note TEXT"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS ai_ok INTEGER DEFAULT 0"); cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned INTEGER DEFAULT 0"); cur.execute("ALTER TABLE employers ADD COLUMN IF NOT EXISTS paid INTEGER DEFAULT 1"); cur.execute("ALTER TABLE employers ALTER COLUMN paid SET DEFAULT 0")
         for _t, _col in EMP_COLS: cur.execute("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s" % (_t, _col))
         for s in INDEXES + EMP_BACKFILL: cur.execute(s)
+        real.execute(";\n".join(cmds)); cur = real
         if "supabase" in DATABASE_URL:
             # ב-Supabase כל טבלה ב-public חשופה גם דרך ה-API שלהם. נעילת RLS בלי הרשאות חוסמת את הדרך הזו לגמרי;
             # האתר עצמו מתחבר כבעלים של הטבלאות ולכן לא מושפע.
@@ -375,14 +379,26 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "16.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "17.0"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
-app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
+def _fallback_key():
+    """בלי SECRET_KEY: המפתח נגזר מכתובת המסד (שיש בה סיסמה). אם גם היא ריקה באתר חי – מפתח אקראי בקובץ, כי מפתח שאפשר לנחש מאפשר לזייף התחברות."""
+    if DATABASE_URL or not PROD: return hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
+    p = os.path.join(os.path.dirname(os.path.abspath(DB)), ".secret_key")
+    try:
+        with open(p, "x") as f: f.write(secrets.token_hex(32))
+    except FileExistsError: time.sleep(.3)      # העותק השני של השרת בדיוק כותב אותו
+    with open(p) as f: return f.read().strip()
+app.secret_key = os.environ.get("SECRET_KEY") or _fallback_key()
+def _tag(kind, v):
+    """חתימה קצרה של ערך סודי. כך אפשר לזכור בעוגייה "איזו סיסמה הייתה" בלי לשים בה שום חלק מהסיסמה המוצפנת."""
+    return hmac.new(app.secret_key.encode(), (kind + ":" + (v or "")).encode(), hashlib.sha256).hexdigest()[:24]
 if DB_GEN: app.session_interface.salt = "cookie-session-" + DB_GEN      # אחרי העברת נתונים: כל החיבורים הישנים מתנתקים
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.config.update(SEND_FILE_MAX_AGE_DEFAULT=604800, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=PROD, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_NAME="__Host-tj" if PROD else "session",      # __Host-: הדפדפן מסרב לעוגייה שהגיעה מתת-דומיין אחר או בלי HTTPS
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
                   MAX_CONTENT_LENGTH=512 * 1024)      # אין באתר העלאת קבצים, אז טופס גדול מחצי מגה הוא ניסיון להעמיס על השרת
 
@@ -395,7 +411,7 @@ def _pool():
         with _POOL_LOCK:
             if _POOL["p"] is None:
                 import psycopg2.pool
-                _POOL["p"] = psycopg2.pool.ThreadedConnectionPool(1, int(os.environ.get("DB_POOL_MAX") or 12), DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor,
+                _POOL["p"] = psycopg2.pool.ThreadedConnectionPool(1, int(os.environ.get("DB_POOL_MAX") or 12), DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor, connect_timeout=10,
                                                                   keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
     return _POOL["p"]
 
@@ -456,12 +472,49 @@ def q(sql, a=(), one=False):
 
 def ex_n(sql, a=()):
     """כמו ex, אבל מחזיר כמה שורות השתנו (לעדכונים שחייבים לקרות פעם אחת בלבד)."""
-    c = _run(sql, a); db().commit(); return c.rowcount
+    c = _run(sql, a); db().commit(); pub_note(sql); return c.rowcount
 
 def ex(sql, a=()):
     if PG and sql.lstrip().startswith("INSERT INTO") and sql.split()[2].split("(")[0] in ("users", "jobs", "apps", "reports"):
-        c = _run(sql + " RETURNING id", a); i = c.fetchone()["id"]; db().commit(); return i
-    c = _run(sql, a); db().commit(); return None if PG else c.lastrowid
+        c = _run(sql + " RETURNING id", a); i = c.fetchone(); db().commit(); pub_note(sql); return i["id"] if i else None      # None = השורה כבר קיימת (ON CONFLICT)
+    c = _run(sql, a); db().commit(); pub_note(sql); return None if PG or c.rowcount < 1 else c.lastrowid
+
+# ---------- זיכרון קצר לנתונים ציבוריים ----------
+# רשימת המשרות זהה לכולם, אז לא שואלים את המסד (שיושב במחשב אחר) בכל דף. כל שינוי במשרות, בעסקים או בדירוגים מנקה את הזיכרון מיד,
+# והעותק השני של השרת מגלה את השינוי תוך כמה שניות לפי מספר גרסה במסד. נתונים אישיים אף פעם לא נשמרים כאן.
+QC_TTL = int(os.environ.get("CACHE_TTL") or 60) if PROD else 0
+_QC, _PUB = {}, {"v": 0, "db": None, "t": 0.0, "busy": False}
+_PUB_RX = re.compile(r"\s*(?:INSERT INTO|UPDATE|DELETE FROM)\s+(?:jobs|employers|ratings|branches)\b", re.I)
+def qc(sql, a=(), one=False):
+    """כמו q, לשאילתות ציבוריות בלבד."""
+    if not QC_TTL: return q(sql, a, one)
+    k, now, got = (sql, tuple(a)), time.time(), None
+    got = _QC.get(k); v = _PUB["v"]
+    if not got or got[0] != v or now - got[1] > QC_TTL:
+        got = (v, now, q(sql, a))
+        if len(_QC) > 300: _QC.clear()
+        _QC[k] = got
+    return (got[2][0] if got[2] else None) if one else got[2]
+
+def pub_note(sql):
+    if _PUB_RX.match(sql): pub_bump()
+def pub_bump():
+    _PUB["v"] += 1
+    if not QC_TTL: return
+    _PUB["db"] = secrets.token_hex(6)
+    _run("INSERT INTO settings(k, v) VALUES('pub_ver', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (_PUB["db"],)); db().commit()
+def pub_sync():
+    """פעם ב-5 שניות לכל היותר, ברקע: האם העותק השני של השרת שינה משהו?"""
+    if not QC_TTL or _PUB["busy"] or time.time() - _PUB["t"] < 5: return
+    _PUB["busy"] = True
+    def go():
+        try:
+            with app.app_context(): x = q("SELECT v FROM settings WHERE k='pub_ver'", (), True)
+            x = x["v"] if x else None
+            if x != _PUB["db"]: _PUB["db"] = x; _PUB["v"] += 1
+        except Exception as err: print("⚠ בדיקת עדכונים נכשלה:", type(err).__name__)
+        finally: _PUB["t"] = time.time(); _PUB["busy"] = False
+    threading.Thread(target=go, daemon=True).start()
 
 JOB_SQL = """SELECT j.*, e.business, e.verified, e.ai_ok, e.account_type, e.pro_until, br.name bname,
  (SELECT AVG(stars) FROM ratings WHERE job_id=j.id) avg,
@@ -656,7 +709,7 @@ def validate_job(f):
         return ["יש למלא מספרים תקינים בגיל, שכר ושעות."]
     if age < 14: err.append("גיל העסקה מינימלי בישראל הוא 14.")
     mx = (f.get("max_age") or "").strip()
-    if mx and (not mx.isdigit() or not (14 <= int(mx) <= 21) or int(mx) < age):
+    if mx and (not re.fullmatch("[0-9]{1,3}", mx) or not (14 <= int(mx) <= 21) or int(mx) < age):
         err.append("הגיל המקסימלי צריך להיות בין 14 ל-21, ולא פחות מהגיל המינימלי.")
     if age > 21: err.append("האתר מיועד לגילאי 14–21, ולכן הגיל המינימלי למשרה לא יכול לעלות על 21.")
     if not (0 <= s < e <= 24): err.append("שעות העבודה אינן תקינות.")
@@ -688,13 +741,24 @@ def validate_job(f):
     return err
 
 # ===================== עזרים =====================
-def is_admin(u=None):
-    """מנהל = מי שהתחבר (עם קוד אימות למייל) מאחת מכתובות המנהל, או מי שהזין את קוד הניהול.
-    u: שורת המשתמש אם כבר נטענה (חוסך שאילתה)."""
-    if session.get("admin"): return True
+_FAV_SQL = "(SELECT %s FROM favs WHERE user_id=u.id) favs_s" % ("string_agg(job_id::text, ',')" if PG else "GROUP_CONCAT(job_id)")
+def cur_user():
+    """המשתמש המחובר (עם רשימת המשרות ששמר). נטען פעם אחת לכל בקשה, במקום 3–4 שאילתות נפרדות."""
     uid = session.get("uid")
-    if not uid: return False
-    if u is None: u = q("SELECT email FROM users WHERE id=?", (uid,), True)
+    if not uid: return None
+    c = request.environ.get("tj.user")
+    if c is None or c[0] != uid: c = request.environ["tj.user"] = (uid, q("SELECT u.*, " + _FAV_SQL + " FROM users u WHERE u.id=?", (uid,), True))
+    return c[1]
+
+ADMIN_HOURS = 4      # כניסה לניהול עם קוד תקפה 4 שעות
+def is_admin(u=None):
+    """מנהל = מי שהתחבר מאחת מכתובות המנהל *והוכיח שהאימייל שלו* (קוד במייל או Google), או מי שהזין את קוד הניהול.
+    האימייל לבדו לא מספיק: בהרשמה אפשר לכתוב כל כתובת. החלפת ADMIN_CODE ב-Render מנתקת את כל מי שנכנס עם הקוד הקודם."""
+    if session.get("admin"):
+        if not PROD or (session.get("ac") == _tag("admin", ADMIN_CODE) and time.time() - float(session.get("aat") or 0) < ADMIN_HOURS * 3600): return True
+        session.pop("admin", None)
+    if not session.get("uid") or not session.get("av"): return False
+    u = u or cur_user()
     return bool(u and (u["email"] or "").lower() in ADMINS)
 
 def need_admin(fn):
@@ -733,11 +797,6 @@ def need(mode=None):
         def w(*a, **k):
             if not session.get("uid"):
                 return redirect("/login?next=" + request.path)
-            u = q("SELECT banned, pw FROM users WHERE id=?", (session["uid"],), True)
-            if u and _pw_stale(u):
-                session.clear(); flash("הסיסמה של החשבון הוחלפה. התחברו מחדש."); return redirect("/login?next=" + request.path)
-            if (u or {"banned": 1})["banned"]:
-                session.clear(); flash("החשבון הזה נחסם."); return redirect("/")
             if not session.get("mode"): return redirect("/choose")
             if mode and session["mode"] != mode:
                 flash("הפעולה הזו זמינה במצב אחר – אפשר להחליף מצב בכל רגע מהתפריט."); return redirect("/choose")
@@ -746,24 +805,75 @@ def need(mode=None):
     return deco
 
 def _pw_stale(u):
-    """אחרי החלפת סיסמה, כל חיבור ישן (למשל בטלפון שאבד) מתנתק. בחיבור זוכרים קצה של הסיסמה המוצפנת."""
-    tail = (u["pw"] or "")[-10:]
-    if "pv" not in session: session["pv"] = tail; return False      # חיבור מלפני השינוי: מתחילים לעקוב ממנו והלאה
-    return session["pv"] != tail
+    """אחרי החלפת סיסמה, כל חיבור ישן (למשל בטלפון שאבד) מתנתק. בחיבור זוכרים חתימה של הסיסמה, לא חלק ממנה."""
+    t = _tag("pw", u["pw"])
+    if "pv" not in session: session["pv"] = t; return False
+    return not hmac.compare_digest(str(session["pv"]), t)
+
+def drop_session():
+    l = session.get("lang"); session.clear(); session["t"] = secrets.token_hex(16)
+    if l: session["lang"] = l
 
 @app.context_processor
 def inject():
-    me = q("SELECT * FROM users WHERE id=?", (session.get("uid"),), True) if session.get("uid") else None
-    if me and _pw_stale(me):
-        l = session.get("lang"); session.clear(); me = None; session["t"] = secrets.token_hex(16)
-        if l: session["lang"] = l
-    favs = {r["job_id"] for r in q("SELECT job_id FROM favs WHERE user_id=?", (session["uid"],))} if session.get("uid") else set()
+    me = cur_user()
+    favs = {int(x) for x in str(me["favs_s"] or "").split(",") if x} if me else set()
     adm = is_admin(me)
     ast = dict(q("SELECT (SELECT COUNT(*) FROM jobs WHERE approved=0) pend, (SELECT COUNT(DISTINCT job_id) FROM reports) reps", one=True)) if adm else {}
     return dict(WITHDRAWN=WITHDRAWN, DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
-                STATUSES=STATUSES, CSS=CSS, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
+                STATUSES=STATUSES, JS_V=JS_V, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)),
                 fit=(lambda j: fit_score(me, j)) if me and session.get("mode") == "teen" else (lambda j: None))
+
+# ---------- שמירה זמנית של דפים לאורחים ----------
+# אורחים (לא מחוברים) רואים את אותו דף בדיוק, אז שומרים אותו בזיכרון לדקה במקום לבנות אותו מחדש בכל כניסה.
+# האסימון של הטפסים שונה בכל דפדפן, ולכן נשמר מקום ריק ובכל הגשה מכניסים את האסימון של הגולש הנוכחי.
+CACHE_TTL = int(os.environ.get("CACHE_TTL") or 60) if PROD else 0
+CACHE_STALE = 600      # דף בן יותר מדקה עדיין מוגש מיד, וברקע נבנה חדש במקומו. שינוי במשרות מוחק את כל הדפים השמורים מיד
+_PC, _PC_BUSY = {}, set()
+def _pc_put(key, html, tok):
+    if len(_PC) > 400:
+        for x in sorted(_PC, key=lambda z: _PC[z][0])[:150]: _PC.pop(x, None)
+    _PC[key] = (time.time(), html.replace(tok, "@@T@@"), _PUB["v"])
+def _pc_refresh(key, fn, a, k, url, base, lang):
+    try:
+        with app.test_request_context(url, base_url=base):
+            session["t"] = tok = secrets.token_hex(16)
+            if lang: session["lang"] = lang
+            r = fn(*a, **k)
+            if isinstance(r, str): _pc_put(key, r, tok)
+    except Exception as err: _PC.pop(key, None); print("⚠ רענון דף ברקע נכשל:", type(err).__name__)
+    finally: _PC_BUSY.discard(key)
+def page_cache(fn):
+    @functools.wraps(fn)
+    def wrap(*a, **k):
+        if not CACHE_TTL or session.get("uid") or session.get("admin") or session.get("_flashes") or session.get("draft"):
+            return fn(*a, **k)
+        # רק הפרמטרים שמשנים את הדף נכנסים למפתח, כדי שקישורים עם utm וכד' לא ייצרו עותקים מיותרים
+        qs = tuple(sorted((x, v) for x, v in request.args.items() if v and x in FILTER_KEYS + ("city_other", "jtype_other", "sort", "page"))) if request.path.startswith("/jobs") else ()
+        key = (request.path, qs, bool(request.args) if request.path == "/jobs" else 0, session.get("lang") or "he"); got = _PC.get(key)
+        if got and got[2] == _PUB["v"]:
+            age = time.time() - got[0]
+            if age < CACHE_STALE:
+                if age > CACHE_TTL and key not in _PC_BUSY:
+                    _PC_BUSY.add(key)
+                    threading.Thread(target=_pc_refresh, args=(key, fn, a, k, request.full_path, request.host_url, session.get("lang")), daemon=True).start()
+                return got[1].replace("@@T@@", session["t"])
+        r = fn(*a, **k)
+        if isinstance(r, str) and not session.get("_flashes"): _pc_put(key, r, session["t"])
+        return r
+    return wrap
+
+_WARM = {"t": 0.0}
+def warm():
+    """נקרא מ-/health (שנבדק כל 5 דקות): מכין מראש את דף הבית ורשימת המשרות, כך שגם המבקר הראשון מקבל דף מוכן."""
+    if not PROD or MAINTENANCE or time.time() - _WARM["t"] < 120: return
+    _WARM["t"] = time.time()
+    def go():
+        for u in ("/", "/jobs"):
+            try: app.test_client().get(u, base_url=_SITE["url"] or "https://localhost", headers={"User-Agent": "uptime-warm"})
+            except Exception as err: print("⚠ חימום הדף נכשל:", type(err).__name__)
+    threading.Thread(target=go, daemon=True).start()
 
 # ===================== אבטחה, שפה וברקוד =====================
 # ---------- SEO: כותרת ותיאור לכל דף (מה שגוגל מציג בתוצאות החיפוש) ----------
@@ -869,13 +979,27 @@ def favicon():          # אייקון TJ (מה ש-Google והדפדפן מצי�
     r = send_from_directory(os.path.join(app.root_path, "static"), "favicon.ico", mimetype="image/x-icon")
     r.headers["Cache-Control"] = "public, max-age=86400"; return r
 
+_LOGO = {}
 @app.route("/logo.png")
 def logo():
-    r = app.response_class(base64.b64decode(LOGO_B64), mimetype="image/png")
+    _LOGO.setdefault("b", base64.b64decode(LOGO_B64)) if not _LOGO else None
+    r = app.response_class(_LOGO["b"], mimetype="image/png")
     r.headers["Cache-Control"] = "public, max-age=604800"; return r
 
-_MAINT_OPEN = ("/health", "/static/", "/sw.js", "/robots.txt", "/favicon.ico", "/offline", "/waking", "/manifest")
+_MAINT_OPEN = ("/health", "/static/", "/sw.js", "/robots.txt", "/favicon.ico", "/offline", "/waking", "/manifest", "/.well-known/")
 _BOT_RE = re.compile(r"bot|crawl|spider|slurp|facebookexternalhit|preview", re.I)
+
+# קבצים וכתובות שזהים לכולם: בלי עוגייה ובלי שאילתות, כדי שהדפדפן יוכל לשמור אותם
+_NO_SESS = ("/static/", "/s/", "/sw.js", "/manifest.webmanifest", "/health", "/robots.txt", "/favicon.ico", "/logo.png", "/apple-touch-icon", "/offline", "/waking", "/.well-known/", "/sitemap.xml")
+_FLOOD, FLOOD_MAX = {}, 600
+@app.before_request
+def _flood():
+    """מישהו ששולח מאות בקשות בדקה (סריקה, ניחוש, הצפה) נעצר כאן, לפני המסד. שליחת טופס נספרת כ-10. נדיב, כי כיתה שלמה יכולה לשבת מאחורי כתובת אחת."""
+    if not PROD or request.path.startswith(("/static/", "/s/", "/health")): return None
+    m = int(time.time() // 60)
+    if _FLOOD.get("m") != m or len(_FLOOD) > 50000: _FLOOD.clear(); _FLOOD["m"] = m
+    k = ip(); n = _FLOOD[k] = _FLOOD.get(k, 0) + (10 if request.method == "POST" else 1)
+    if n > FLOOD_MAX: return app.response_class("Too many requests. Try again in a minute.", 429, {"Retry-After": "60"}, mimetype="text/plain")
 
 @app.before_request
 def _maintenance():
@@ -896,19 +1020,42 @@ MAINT_HTML = """<!doctype html><html lang="he" dir="rtl"><head><meta charset="ut
 def _csrf():                       # הגנת CSRF לכל טופס POST
     if any(isinstance(v, int) and not 0 <= v < 2 ** 31 for v in (request.view_args or {}).values()): abort(404)
     if not _SITE["url"]: _SITE["url"] = site()      # לזכור את כתובת האתר בשביל המיילים (רק כתובת מותרת)
+    if request.path.startswith(_NO_SESS): return None
     if "t" not in session: session["t"] = secrets.token_hex(16)
-    if request.method == "POST" and not secrets.compare_digest(request.form.get("_t", "").encode(), session["t"].encode()):
+    if request.method == "POST" and (request.headers.get("Sec-Fetch-Site") == "cross-site" or not secrets.compare_digest(request.form.get("_t", "").encode(), session["t"].encode())):
         flash("הדף פג תוקף – נסו שוב.")
         ref = request.referrer or ""      # חוזרים רק לדף באתר שלנו, לא לאתר חיצוני ששלח את הטופס
         return redirect(ref if ref.startswith(request.host_url) else "/")
+
+SESSION_MAX = 7 * 86400      # גם מי שגולש כל יום מתחבר מחדש פעם בשבוע, כדי שעוגייה שנגנבה לא תעבוד לתמיד
+@app.before_request
+def _guard():
+    """רץ לפני כל דף: תו NUL (סימן היכר של כלי פריצה, ו-Postgres נופל ממנו), חשבון חסום או מחוק, סיסמה שהוחלפה וחיבור ישן מדי."""
+    if request.path.startswith(_NO_SESS): return None
+    if "\0" in request.path or any("\0" in v for d in (request.args, request.form) for vs in d.lists() for v in [vs[0], *vs[1]]): abort(400)
+    if not session.get("uid"): return None
+    if time.time() - float(session.setdefault("lt", time.time())) > SESSION_MAX: drop_session(); return None
+    u = cur_user()
+    if u is None: drop_session(); return None
+    if u["banned"]: drop_session(); flash("החשבון הזה נחסם."); return redirect("/")
+    if _pw_stale(u):
+        drop_session(); flash("הסיסמה של החשבון הוחלפה. התחברו מחדש.")
+        if request.method == "POST": return redirect("/login")
+
+def safe_path(p):
+    """כתובת פנימית בלבד. "//evil.com" וגם "/\\evil.com" נראות לדפדפן כמו אתר אחר."""
+    p = p or ""
+    return p if len(p) < 300 and re.match(r"/(?![/\\])", p) and not re.search(r"[\x00-\x1f\\]", p) else ""
 
 @app.after_request
 def _headers(r):                   # כותרות אבטחה
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "same-origin"
-    r.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), usb=(), interest-cohort=()"
+    r.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), bluetooth=(), midi=(), display-capture=(), interest-cohort=(), browsing-topics=()"
     if PROD and request.is_secure:      # הדפדפן ייכנס לאתר רק ב-HTTPS מאובטח (שנה). בלי includeSubDomains, כדי לא להשפיע על דומיינים אחרים
         r.headers["Strict-Transport-Security"] = "max-age=31536000"
+    r.headers["X-Permitted-Cross-Domain-Policies"] = "none"
+    r.headers["Origin-Agent-Cluster"] = "?1"
     r.headers["X-Frame-Options"] = "SAMEORIGIN"                 # דפדפנים ישנים שלא מכירים frame-ancestors
     r.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"      # חלון PayPal עדיין נפתח, אבל אתר זר לא יכול לשלוט בחלון שלנו
     pp = " https://*.paypal.com https://*.paypalobjects.com" if request.path in ("/employer/pay", "/admin/pay-preview") else ""     # PayPal נטען רק בדף התשלום
@@ -918,11 +1065,20 @@ def _headers(r):                   # כותרות אבטחה
     if r.mimetype == "text/html" and not r.direct_passthrough:
         body = r.get_data(as_text=True)
         if "<script" in body: r.set_data(body.replace("<script>", f'<script nonce="{n}">').replace("<script src=", f'<script nonce="{n}" src='))
+        r.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if r.status_code == 200: r.headers["Speculation-Rules"] = '"/s/spec.json"'      # הדפדפן מביא מראש את הדף שעומדים ללחוץ עליו
     r.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         f"font-src https://fonts.gstatic.com; script-src 'self' 'nonce-{n}' 'unsafe-inline'{pp}; img-src 'self' data:{pp}; connect-src 'self'{pp}; "
-        f"frame-src 'self'{pp}; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'{pp}")
-    if (session.get("uid") or session.get("admin")) and request.path != "/logo.png" and not request.path.startswith(("/static/", "/s/")): r.headers["Cache-Control"] = "no-store"
-    try: count_view(r); stat_flush()
+        f"frame-src 'self'{pp}; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'{pp}; worker-src 'self'; manifest-src 'self'; media-src 'none'" + ("; upgrade-insecure-requests" if PROD else ""))
+    if r.status_code in (302, 303): r.headers["Clear-Site-Data"] = '"prefetchCache"'      # כניסה, יציאה או החלפת שפה: דף שהובא מראש כבר לא נכון
+    if request.path.startswith("/static/") and request.args.get("v") and r.status_code in (200, 304): r.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    if request.path.startswith(_NO_SESS): return r
+    if session.get("uid") or session.get("admin"): r.headers["Cache-Control"] = "no-store"
+    elif r.mimetype == "text/html": r.headers.setdefault("Cache-Control", "private, no-cache")
+    try:
+        count_view(r); pub_sync()
+        if not PROD: stat_flush()
+        elif time.time() - _ST["t"] >= 60: threading.Thread(target=_flush_bg, daemon=True).start()      # ברקע: שאף גולש לא יחכה לכתיבת המונים
     except Exception as err: print("⚠ מונה צפיות:", err)
     return r
 
@@ -939,6 +1095,7 @@ def make_qr(u):
     return t[t.index("<svg"):]
 
 @app.route("/biz")
+@page_cache
 def biz_page():
     """דף קצר להראות למנהל סניף בטלפון או לשלוח בוואטסאפ: מה זה, למה כדאי, וכפתור אחד."""
     url = site() + "/biz"
@@ -1060,12 +1217,14 @@ def guide_items():
     return [(s, g[lg]) for s, g in GUIDES.items()]
 
 @app.route("/guides")
+@page_cache
 def guides():
     return render_template("guides", items=guide_items(), title=L("מדריכים לבני נוער: שכר, שעות וזכויות בעבודה", "Guides for teens: pay, hours and rights at work"),
                            desc=L("שכר מינימום לנוער, מאיזה גיל מותר לעבוד, כמה שעות מותר ועבודה בחופש הגדול: מדריכים קצרים לפי חוק עבודת הנוער.",
                                   "Youth minimum wage, working age, allowed hours and summer jobs: short guides based on the youth employment law."))
 
 @app.route("/guides/<slug>")
+@page_cache
 def guide(slug):
     G = GUIDES.get(slug) or abort(404)
     lg = "en" if session.get("lang") == "en" else "he"; gd = G[lg]
@@ -1106,11 +1265,11 @@ def sitemap():
     live = "FROM jobs WHERE active=1 AND approved=1"
     urls = [("/", ""), ("/jobs", ""), ("/map", ""), ("/employers", ""), ("/biz", ""), ("/post", ""), ("/faq", ""), ("/guides", ""), ("/pricing", "")] + [("/guides/" + s, "2026-11-28") for s in GUIDES]
     urls += [("/terms", ""), ("/privacy", ""), ("/support", ""), ("/accessibility", "")]
-    urls += [(CITY_URL[r["city"]], "") for r in q("SELECT DISTINCT city " + live) if r["city"] in CITY_URL]
-    urls += [(TYPE_URL[r["jtype"]], "") for r in q("SELECT DISTINCT jtype " + live) if r["jtype"] in TYPE_URL]
-    urls += [(CITY_URL[r["city"]] + "/" + TYPE_URL[r["jtype"]].rsplit("/", 1)[1], "") for r in q("SELECT DISTINCT city, jtype " + live)
+    urls += [(CITY_URL[r["city"]], "") for r in qc("SELECT DISTINCT city " + live) if r["city"] in CITY_URL]
+    urls += [(TYPE_URL[r["jtype"]], "") for r in qc("SELECT DISTINCT jtype " + live) if r["jtype"] in TYPE_URL]
+    urls += [(CITY_URL[r["city"]] + "/" + TYPE_URL[r["jtype"]].rsplit("/", 1)[1], "") for r in qc("SELECT DISTINCT city, jtype " + live)
              if r["city"] in CITY_URL and r["jtype"] in TYPE_URL]      # עיר + תחום, למשל "מלצרות בחיפה"
-    urls += [("/job/%d" % r["id"], str(r["created"])[:10]) for r in q("SELECT id, created " + live + " ORDER BY id DESC LIMIT 5000")]
+    urls += [("/job/%d" % r["id"], str(r["created"])[:10]) for r in qc("SELECT id, created " + live + " ORDER BY id DESC LIMIT 5000")]
     base = site()
     xml = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for p, d in urls:
@@ -1118,13 +1277,16 @@ def sitemap():
     xml.append("</urlset>")
     return app.response_class("\n".join(xml), mimetype="application/xml")
 
+_TICK = 0.0 if PROD else -1e18
 @app.route("/health")
 def health():
-    agent_tick(); pay_tick(); jobs_tick()
+    global _TICK
+    if time.time() - _TICK > 55:      # הבדיקות שואלות את המסד, אז לא בכל פנייה
+        _TICK = time.time(); agent_tick(); pay_tick(); jobs_tick(); warm()
     return "ok"      # לבדיקת זמינות (UptimeRobot)
 
 for _n in ("faq", "employers"):
-    app.add_url_rule("/" + _n, _n, (lambda n: lambda: render_template(n))(_n))
+    app.add_url_rule("/" + _n, _n, page_cache((lambda n: lambda: render_template(n))(_n)))
 @app.route("/support", methods=["GET", "POST"])
 def support():
     """טופס פנייה: נשלח במייל לתמיכה (או למנהל). עם הגבלת קצב ושדה מלכודת לבוטים."""
@@ -1143,13 +1305,14 @@ def support():
     return render_template("legal", page="support")
 
 @app.route("/accessibility")
+@page_cache
 def accessibility():
     return render_template("a11y", title=L("הצהרת נגישות", "Accessibility statement"),
                            desc=L("הצהרת הנגישות של TeenJobs: ההתאמות שבוצעו באתר, ואיך לפנות אלינו אם נתקלתם בבעיית נגישות.",
                                   "TeenJobs accessibility statement: the adjustments made on the site, and how to contact us about an accessibility issue."))
 
 for _n in ("terms", "privacy"):
-    app.add_url_rule("/" + _n, _n, (lambda n: lambda: render_template("legal", page=n))(_n))
+    app.add_url_rule("/" + _n, _n, page_cache((lambda n: lambda: render_template("legal", page=n))(_n)))
 
 TYPE_ICON = {"בייביסיטר ועזרה לילדים": "smile", "דוג ווקר וטיפול בחיות": "paw", "שיעורים פרטיים (מתמטיקה, אנגלית...)": "book",
              "הדרכה וחוגים": "users", "קמעונאות וחנויות": "cart", "מסעדות וקפה – הגשה": "utensils", "מטבח ופיצה": "flame",
@@ -1285,6 +1448,16 @@ def _e404(e): return render_template("err", code=404, msg="אולי הקישור
 @app.errorhandler(413)
 def _e413(e): return render_template("err", code=413, msg="הטופס ששלחתם גדול מדי. קצרו את הטקסט ונסו שוב."), 413
 
+def _friendly(code, head, msg):
+    def h(e):
+        try: return render_template("err", code=code, msg=msg, head=head, title=head), code
+        except Exception: return msg, code
+    app.register_error_handler(code, h)
+_friendly(400, "הבקשה לא תקינה", "משהו בטופס או בכתובת לא היה תקין. חזרו לדף הקודם ונסו שוב.")
+_friendly(403, "אין גישה לדף", "הדף הזה שייך לחשבון אחר או דורש הרשאה מיוחדת.")
+_friendly(405, "הדף לא נפתח ישירות", "הכתובת הזו עובדת רק מתוך כפתור באתר. חזרו לדף הקודם ונסו שוב.")
+_friendly(429, "יותר מדי פעולות", "עשיתם הרבה פעולות בזמן קצר. חכו כמה דקות ונסו שוב.")
+
 @app.errorhandler(500)
 def _e500(e): return render_template("err", code=500, msg="משהו השתבש אצלנו. נסו שוב בעוד רגע."), 500
 
@@ -1306,33 +1479,14 @@ def _on_error(sender, exception, **kw):
 from flask import got_request_exception
 got_request_exception.connect(_on_error, app)
 
-# ---------- שמירה זמנית של דפים לאורחים ----------
-# אורחים (לא מחוברים) רואים את אותו דף בדיוק, אז שומרים אותו בזיכרון לדקה במקום לבנות אותו מחדש בכל כניסה.
-# האסימון של הטפסים שונה בכל דפדפן, ולכן נשמר מקום ריק ובכל הגשה מכניסים את האסימון של הגולש הנוכחי.
-CACHE_TTL = int(os.environ.get("CACHE_TTL") or 60) if PROD else 0
-_PC = {}
-def page_cache(fn):
-    @functools.wraps(fn)
-    def wrap(*a, **k):
-        if not CACHE_TTL or session.get("uid") or session.get("admin") or session.get("_flashes") or session.get("draft"):
-            return fn(*a, **k)
-        key = (request.full_path, session.get("lang") or "he"); got = _PC.get(key)
-        if got and time.time() - got[0] < CACHE_TTL: return got[1].replace("@@T@@", session["t"])
-        r = fn(*a, **k)
-        if isinstance(r, str) and not session.get("_flashes"):
-            if len(_PC) > 400: _PC.clear()
-            _PC[key] = (time.time(), r.replace(session["t"], "@@T@@"))
-        return r
-    return wrap
-
 # ===================== נתיבים: כללי =====================
 @app.route("/")
 @page_cache
 def home():
-    latest = q(JOB_SQL + "ORDER BY j.id DESC LIMIT 10")          # משרות אמיתיות בלבד: 4 במסך הפתיחה, השאר ברצועה מתחת
-    st = dict(q("""SELECT (SELECT COUNT(*) FROM jobs WHERE active=1 AND approved=1) jobs, (SELECT COUNT(*) FROM employers) biz,
+    latest = qc(JOB_SQL + "ORDER BY j.id DESC LIMIT 10")          # משרות אמיתיות בלבד: 4 במסך הפתיחה, השאר ברצועה מתחת
+    st = dict(qc("""SELECT (SELECT COUNT(*) FROM jobs WHERE active=1 AND approved=1) jobs, (SELECT COUNT(*) FROM employers) biz,
                   (SELECT COUNT(*) FROM users) users, (SELECT COUNT(DISTINCT job_id) FROM apps WHERE status=?) filled""", (STATUSES[3],), True))   # שאילתה אחת במקום 4
-    cats = {r["jtype"]: r["c"] for r in q("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
+    cats = {r["jtype"]: r["c"] for r in qc("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
     ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": BRAND, "alternateName": ["Teen Jobs", "טין ג'ובס"], "url": site() + "/", "inLanguage": "he"},
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/", "logo": site() + "/static/icon-512.png"}]
     return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, guides=guide_items(), YOUTH=YOUTH_HOURLY, MIN=MIN_WAGE)
@@ -1343,8 +1497,9 @@ def career_assistant():
     return redirect("/guides", 301)
 
 @app.route("/map")
+@page_cache
 def job_map():
-    counts = {r["city"]: r["c"] for r in q("SELECT city, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY city")}
+    counts = {r["city"]: r["c"] for r in qc("SELECT city, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY city")}
     grouped = [{"city": city, "count": counts[city], "url": CITY_URL.get(city)} for city in CITY_TOP if counts.get(city)]
     return render_template("map", grouped=grouped, title=L("משרות לפי עיר", "Jobs by city"),
                            desc=L("מצא משרות באזורים הקרובים אליך בלי לחשוף מיקום מדויק.",
@@ -1358,14 +1513,14 @@ def search_jobs(a):
     for col, opts in (("city", CITIES), ("jtype", TYPES)):
         v = a.get(col)
         if v == OTHER:      # "אחר": לפי מה שהמשתמש כתב, ואם לא כתב – כל מה שלא ברשימה הקבועה
-            o = (a.get(col + "_other") or "").strip()
+            o = (a.get(col + "_other") or "").strip()[:60]
             known = [x for x in opts if x != OTHER]
             if o: sql += f"AND j.{col} LIKE ? "; p.append(f"%{o}%")
             else: sql += f"AND j.{col} NOT IN ({','.join('?' * len(known))}) "; p += known
         elif v: sql += f"AND j.{col}=? "; p.append(v)
-    if a.get("age", "").isdigit() and len(a["age"]) <= 2: sql += "AND j.min_age<=? AND (j.max_age IS NULL OR j.max_age>=?) "; p += [int(a["age"])] * 2
+    if re.fullmatch("[0-9]{1,2}", a.get("age", "")): sql += "AND j.min_age<=? AND (j.max_age IS NULL OR j.max_age>=?) "; p += [int(a["age"])] * 2
     if a.get("posted") in ("1", "7", "30"):      # פורסם ב-X הימים האחרונים
-        sql += "AND j.created>=? "; p.append(time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - int(a["posted"]) * 86400)))
+        sql += "AND j.created>=? "; p.append(time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() // 300 * 300 - int(a["posted"]) * 86400)))
     try: wage = float(a.get("wage") or "x")
     except ValueError: wage = None
     if wage is not None and 0 < wage < 10000:      # טקסט, NaN או מספר מטורף – פשוט מתעלמים מהסינון
@@ -1374,18 +1529,18 @@ def search_jobs(a):
     if a.get("hours") == "afternoon": sql += "AND j.start_h>=12 AND j.start_h<17 "
     if a.get("hours") == "evening": sql += "AND j.end_h>=17 "
     if a.get("duration"): sql += "AND j.duration=? "; p.append(a["duration"])
-    if a.get("dpw", "").isdigit() and len(a["dpw"]) <= 1: sql += "AND j.days_per_week<=? "; p.append(int(a["dpw"]))
+    if re.fullmatch("[0-9]", a.get("dpw", "")): sql += "AND j.days_per_week<=? "; p.append(int(a["dpw"]))
     if a.get("no_exp"): sql += "AND j.no_exp=1 "
     if a.get("weekend"): sql += "AND j.weekend=1 "
-    now = int(time.time())
+    now = int(time.time()) // 60 * 60      # מעוגל לדקה, כדי שאותו חיפוש ימצא את עצמו בזיכרון
     promo = "(CASE WHEN COALESCE(j.boost_until,0)>? OR COALESCE(e.pro_until,0)>? THEN 0 ELSE 1 END), "      # משרות מקודמות (מסומנות "מקודמת") קודם
     order, op = promo + "j.id DESC", [now, now]
-    u = q("SELECT city, age, experience FROM users WHERE id=?", (session["uid"],), True) if session.get("uid") else None
+    u = cur_user()
     if a.get("sort") == "pay":
         order = "(CASE WHEN j.wage_period='month' THEN j.wage/NULLIF((j.end_h-j.start_h)*(CASE WHEN j.days_per_week>0 THEN j.days_per_week*4.33e0 WHEN j.days_per_week=-2 THEN 2 ELSE 1 END),0) WHEN j.wage_period='job' THEN j.wage/NULLIF(j.end_h-j.start_h,0) ELSE j.wage END) DESC, j.id DESC"
     elif a.get("sort") in ("near", "rel") and u and u["city"]:
         order, op = promo + "(CASE WHEN j.city=? THEN 0 ELSE 1 END), j.id DESC", [now, now, u["city"]]
-    res = q(sql + "ORDER BY " + order, p + op)
+    res = qc(sql + "ORDER BY " + order + " LIMIT 1000", p + op)
     if a.get("sort") == "rel" and u and u["age"]:      # "הכי מתאימות לי": לפי ציון ההתאמה (המיון היציב שומר על החדשות קודם בתיקו)
         res = sorted(res, key=lambda j: -(fit_score(u, j) or 0))
     return res
@@ -1412,11 +1567,20 @@ def jobs_ctx(a):
                 keep=[(k, v) for k, v in cur.items() if k not in ("q", "city", "city_other", "jtype", "jtype_other", "age")],
                 top=[(k, cur[k]) for k in ("q", "city", "city_other", "jtype", "jtype_other", "age") if cur.get(k)], nadv=len([k for k in cur if k in FILTER_KEYS and k not in ("q", "city", "jtype", "age")]))
 
+PER_PAGE = 30
+def paged(res):
+    """מחלק את התוצאות לעמודים. קודם כל המשרות נשלחו בדף אחד, ועם מאות משרות הדף היה נהיה כבד מאוד בטלפון."""
+    n = max(1, math.ceil(len(res) / PER_PAGE)); p = request.args.get("page", "")
+    p = min(n, max(1, int(p))) if re.fullmatch(r"[0-9]{1,4}", p) else 1
+    d = {k: v for k, v in request.args.items() if v and k not in ("page", "j")}
+    url = lambda i: request.path + ("?" + urllib.parse.urlencode({**d, **({"page": i} if i > 1 else {})}) if d or i > 1 else "")
+    return dict(res=res[(p - 1) * PER_PAGE:p * PER_PAGE], total=len(res), pg=p, pgs=n, prev=url(p - 1) if p > 1 else "", nxt=url(p + 1) if p < n else "")
+
 @app.route("/jobs")
 @page_cache
 def jobs():
     a = request.args      # חיפוש עם סינון לא נכנס לגוגל (אינסוף צירופים של אותו תוכן); דפי העיר והתחום כן
-    return render_template("jobs", res=search_jobs(a), a=a, noindex=bool(a), canon=site() + "/jobs", **jobs_ctx(a))
+    return render_template("jobs", **paged(search_jobs(a)), a=a, noindex=bool(a), canon=site() + "/jobs", **jobs_ctx(a))
 
 def _landing(a, h1, intro):
     res = search_jobs(a)      # דף נחיתה ריק לא נכנס לגוגל, כדי שלא ייחשב "תוכן דל"
@@ -1424,16 +1588,17 @@ def _landing(a, h1, intro):
     live = "FROM jobs WHERE active=1 AND approved=1 "
     if a.get("city") and not a.get("jtype"):
         rel = [(tr(r["jtype"]), CITY_URL[a["city"]] + "/" + TYPE_URL[r["jtype"]].rsplit("/", 1)[1])
-               for r in q("SELECT DISTINCT jtype " + live + "AND city=?", (a["city"],)) if r["jtype"] in TYPE_URL and a["city"] in CITY_URL]
+               for r in qc("SELECT DISTINCT jtype " + live + "AND city=?", (a["city"],)) if r["jtype"] in TYPE_URL and a["city"] in CITY_URL]
     elif a.get("jtype") and not a.get("city"):
         rel = [(tr(r["city"]), CITY_URL[r["city"]] + "/" + TYPE_URL[a["jtype"]].rsplit("/", 1)[1])
-               for r in q("SELECT DISTINCT city " + live + "AND jtype=?", (a["jtype"],)) if r["city"] in CITY_URL and a["jtype"] in TYPE_URL]
+               for r in qc("SELECT DISTINCT city " + live + "AND jtype=?", (a["jtype"],)) if r["city"] in CITY_URL and a["jtype"] in TYPE_URL]
     else: rel = []
-    return render_template("jobs", res=res, a=a, h1=h1, intro=intro, title=h1, noindex=not res, rel=sorted(rel)[:30], **jobs_ctx(a),
+    return render_template("jobs", **paged(res), a=a, h1=h1, intro=intro, title=h1, noindex=not res, rel=sorted(rel)[:30], **jobs_ctx(a),
                            desc=L(f"{h1}: {'משרה אחת פתוחה' if len(res) == 1 else f'{len(res)} משרות פתוחות'} עכשיו. {intro}",
                                   f"{h1}: {len(res)} open job{'' if len(res) == 1 else 's'} right now. {intro}"))
 
 @app.route("/jobs/city/<slug>")
+@page_cache
 def jobs_city(slug):
     city = CITY_SLUG.get(slug) or abort(404); c = EX.get(city, city)
     return _landing({"city": city}, L(f"עבודות לבני נוער ב{city}", f"Teen jobs in {c}"),
@@ -1441,6 +1606,7 @@ def jobs_city(slug):
                       f"Jobs for ages 14–21 in {c}: babysitting, restaurants, shops, tutoring and more. Every job is reviewed before it is published."))
 
 @app.route("/jobs/city/<slug>/<tslug>")
+@page_cache
 def jobs_city_type(slug, tslug):
     """דף נחיתה לצירוף של עיר ותחום ("משרות מסעדות וקפה לבני נוער בחיפה"): מה שאנשים באמת מחפשים בגוגל."""
     city = CITY_SLUG.get(slug) or abort(404); jt = TYPE_SLUG.get(tslug) or abort(404)
@@ -1450,6 +1616,7 @@ def jobs_city_type(slug, tslug):
                       f"{n} jobs for ages 14–21 in {c}, with pay, hours and minimum age for every job. Every job is reviewed before it is published."))
 
 @app.route("/jobs/type/<slug>")
+@page_cache
 def jobs_type(slug):
     jt = TYPE_SLUG.get(slug) or abort(404); name = slug.replace("-", " "); n = EX.get(jt, jt)
     return _landing({"jtype": jt}, L(f"משרות {name} לבני נוער", f"{n} jobs for teens"),
@@ -1494,27 +1661,32 @@ def job_ld(j):
 @app.route("/job/<int:jid>/peek")
 def job_peek(jid):
     """תצוגה מקוצרת של משרה, לחלונית שליד הרשימה בדף החיפוש (במסך רחב). הדף המלא נשאר /job/<id>."""
-    j = q(JOB_SQL + "AND j.id=?", (jid,), True) or abort(404)
+    j = qc(JOB_SQL + "AND j.id=?", (jid,), True) or abort(404)
     uid = session.get("uid")
     ap = uid and q("SELECT 1 FROM apps WHERE user_id=? AND job_id=?", (uid, jid), True)
-    emp = q("SELECT about FROM employers WHERE user_id=?", (j["employer_id"],), True)
+    emp = qc("SELECT about FROM employers WHERE user_id=?", (j["employer_id"],), True)
     r = app.make_response(render_template("jpeek", j=j, ap=ap, emp=emp))
     r.headers["X-Robots-Tag"] = "noindex"; r.headers["Cache-Control"] = "private, no-store"
     return r
 
 @app.route("/job/<int:jid>")
+@page_cache
 def job(jid):
-    j = q(JOB_SQL + "AND j.id=?", (jid,), True) or abort(404)
-    rv = q("SELECT r.*, u.name FROM ratings r JOIN users u ON u.id=r.user_id WHERE job_id=? ORDER BY r.created DESC", (jid,))
+    j = qc(JOB_SQL + "AND j.id=?", (jid,), True)
+    if not j:      # קישור ישן (מהמייל או מהאזור האישי) למשרה שהמעסיק סגר: אומרים מה קרה במקום "הדף לא נמצא"
+        if q("SELECT 1 FROM jobs WHERE id=? AND approved=1 AND active=0", (jid,), True):
+            return render_template("err", code=404, head="המשרה הזו נסגרה", title="המשרה הזו נסגרה", msg="המעסיק הפסיק לקבל מועמדויות. יש עוד משרות פתוחות שכדאי לראות."), 404
+        abort(404)
+    rv = qc("SELECT r.*, u.name FROM ratings r JOIN users u ON u.id=r.user_id WHERE job_id=? ORDER BY r.created DESC LIMIT 50", (jid,))
     uid = session.get("uid")
-    fav = uid and q("SELECT 1 FROM favs WHERE user_id=? AND job_id=?", (uid, jid), True)
     ap = uid and q("SELECT * FROM apps WHERE user_id=? AND job_id=?", (uid, jid), True)
-    emp = q("SELECT * FROM employers WHERE user_id=?", (j["employer_id"],), True)
-    more = q(JOB_SQL + "AND j.city=? AND j.id<>? ORDER BY j.id DESC LIMIT 3", (j["city"], jid))
+    if ap and ap["status"] == WITHDRAWN: ap = None      # ביטלו מועמדות? אפשר להגיש שוב
+    emp = qc("SELECT * FROM employers WHERE user_id=?", (j["employer_id"],), True)
+    more = qc(JOB_SQL + "AND j.city=? AND j.id<>? ORDER BY j.id DESC LIMIT 3", (j["city"], jid))
     where = L(f" ב{j['city']}", f" in {EX.get(j['city'], j['city'])}") if j["city"] in CITY_URL else ""
     desc = L(f"{j['title']}{where} אצל {j['business']}, מגיל {j['min_age']}. ",
              f"{j['title']}{where} at {j['business']}, from age {j['min_age']}. ") + " ".join((j["description"] or "").split())[:110]
-    return render_template("job", j=j, rv=rv, fav=fav, ap=ap, emp=emp, more=more, celebrate=session.pop("celebrate", None),
+    return render_template("job", j=j, rv=rv, ap=ap, emp=emp, more=more, celebrate=session.pop("celebrate", None),
                            title=f"{j['title']}{where} – {j['business']}", desc=desc, ld=job_ld(j))
 
 # ===================== נתיבים: משתמשים =====================
@@ -1528,7 +1700,13 @@ def hit(k):
     if secrets.randbelow(40) == 0: ex("DELETE FROM hits WHERE t<?", (time.time() - 86400,))
 def hits_count(k, window): return q("SELECT COUNT(*) c FROM hits WHERE k=? AND t>?", (_hk(k), time.time() - window), True)["c"]
 def hits_clear(k): ex("DELETE FROM hits WHERE k=?", (_hk(k),))
-def ip(): return str(request.remote_addr or "?")
+def ip():
+    """הכתובת האמיתית של הגולש. ב-Render כל הבקשות עוברות דרך Cloudflare, ו-remote_addr הוא שרת ביניים שמשותף לכולם: בלי זה, 5 הרשמות של
+    אנשים שונים היו חוסמות הרשמה לכל האתר. Cloudflare כותב את CF-Connecting-IP בעצמו ומוחק ערך שהגולש מנסה לזייף."""
+    a = (request.headers.get("CF-Connecting-IP") if os.environ.get("RENDER") else None) or request.remote_addr or "?"
+    try: x = ipaddress.ip_address(a.strip())
+    except ValueError: return str(request.remote_addr or "?")
+    return str(ipaddress.ip_network((x, 64), strict=False)) if x.version == 6 else str(x)      # ב-IPv6 לכל בית יש מיליארדי כתובות: סופרים לפי הבית
 
 # ---------- מונים יומיים (צפיות, מאיפה הגיעו, מיילים) ----------
 # בלי עוגיות ובלי לשמור מי גלש: רק מספרים לפי יום. נספרים בזיכרון ונכתבים למסד פעם בדקה, כדי לא להוסיף כתיבה לכל דף.
@@ -1545,9 +1723,14 @@ def il_day(t=None):
 def stat(k, n=1):
     with _ST_LOCK: key = (il_day(), k[:60]); _ST["c"][key] = _ST["c"].get(key, 0) + n
 
+def _flush_bg():
+    with app.app_context(): stat_flush()
+
 def stat_flush(force=False):
     if not force and time.time() - _ST["t"] < 60: return
-    with _ST_LOCK: c, _ST["c"], _ST["t"] = _ST["c"], {}, time.time()
+    with _ST_LOCK:
+        if not force and time.time() - _ST["t"] < 60: return
+        c, _ST["c"], _ST["t"] = _ST["c"], {}, time.time()
     try:
         rows = [(d, k, n) for (d, k), n in c.items()]
         for i in range(0, len(rows), 300):
@@ -1564,6 +1747,7 @@ def count_view(r):
     """צפייה בדף רגיל (לא בוטים, לא ניהול). כניסה מבחוץ נספרת גם כ"ביקור" עם המקור שלה."""
     if request.method != "GET" or r.status_code != 200 or r.mimetype != "text/html": return
     if request.path.startswith(("/admin", "/static", "/health")) or _BOT.search(request.headers.get("User-Agent", "")): return
+    if "prefetch" in request.headers.get("Sec-Purpose", ""): return      # הדפדפן רק הביא את הדף מראש, אף אחד עוד לא ראה אותו
     stat("views")
     m = re.fullmatch(r"/job/(\d{1,9})", request.path)
     if m: stat("jv:" + m.group(1))      # צפיות לכל משרה (בשביל הנתונים שהמעסיק רואה)
@@ -1608,31 +1792,30 @@ def mail_html(subject, text):
             m = re.match(r"(.*?)\s*:?\s*(https?://\S+)\s*$", ln)
             if m:      # שורה שמסתיימת בקישור → כפתור
                 label = (m.group(1).strip(" :") or ("לכניסה" if rtl else "Open"))
-                rows.append(f'<tr><td align="center" style="padding:14px 0 6px"><a href="{escape(m.group(2))}" style="display:inline-block;background:#FF5C7A;color:#1A1530;'
-                            f'text-decoration:none;font-weight:800;font-size:16px;padding:13px 26px;border-radius:12px;border:2px solid #1A1530">{escape(label)}</a></td></tr>')
+                rows.append(f'<tr><td align="center" style="padding:14px 0 6px"><a href="{escape(m.group(2))}" style="display:inline-block;background:#8FE8C8;color:#04211D;'
+                            f'text-decoration:none;font-weight:700;font-size:16px;padding:13px 26px;border-radius:6px">{escape(label)}</a></td></tr>')
                 continue
             code = re.search(r"(?<!\d)(\d{6})(?!\d)", ln) if re.search("קוד|code", ln, re.I) else None
             if code:   # קוד אימות → תיבה גדולה
-                rows.append(f'<tr><td style="padding:6px 0;font-size:16px;color:#1A1530">{escape(ln[:code.start()].strip(" :"))}</td></tr>'
-                            f'<tr><td align="center" style="padding:10px 0 14px"><div style="display:inline-block;background:#FFC93C;border:2px solid #1A1530;border-radius:14px;'
-                            f'padding:12px 26px;font-size:34px;font-weight:900;letter-spacing:10px;color:#1A1530;direction:ltr">{code.group(1)}</div></td></tr>')
+                rows.append(f'<tr><td style="padding:6px 0;font-size:16px;color:#04211D">{escape(ln[:code.start()].strip(" :"))}</td></tr>'
+                            f'<tr><td align="center" style="padding:10px 0 14px"><div style="display:inline-block;background:#E3F6EF;border-radius:8px;'
+                            f'padding:12px 26px;font-size:34px;font-weight:900;letter-spacing:10px;color:#04211D;direction:ltr">{code.group(1)}</div></td></tr>')
                 continue
             k = re.match(r"([^:]{1,22}):\s+(.+)", ln)
-            body = (f'<b style="color:#1A1530">{escape(k.group(1))}:</b> {escape(k.group(2))}' if k else escape(ln))
-            rows.append(f'<tr><td style="padding:4px 0;font-size:16px;line-height:1.6;color:#2b2540">{body}</td></tr>')
+            body = (f'<b style="color:#04211D">{escape(k.group(1))}:</b> {escape(k.group(2))}' if k else escape(ln))
+            rows.append(f'<tr><td style="padding:4px 0;font-size:16px;line-height:1.6;color:#23403B">{body}</td></tr>')
         rows.append('<tr><td style="height:10px;line-height:10px">&nbsp;</td></tr>')
-    logo = (f'<img src="{base}/logo.png" width="52" height="52" alt="" style="display:block;border-radius:50%">' if base else "")
+    logo = (f'<img src="{base}/static/icon-192.png?v=7" width="44" height="44" alt="" style="display:block;border-radius:8px">' if base else "")
     foot = ("קיבלת את המייל הזה כי נרשמת ל-" + BRAND + ". אנחנו פועלים לפי חוק עבודת הנוער.") if rtl else (f"You got this email because you signed up for {BRAND}.")
     return f"""<!doctype html><html dir="{dr}" lang="{'he' if rtl else 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(subject)}</title></head>
-<body style="margin:0;padding:0;background:#FFF7EE"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFF7EE"><tr><td align="center" style="padding:28px 12px">
+<body style="margin:0;padding:0;background:#EAF1EE"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EAF1EE"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;font-family:Arial,Helvetica,sans-serif;direction:{dr};text-align:{al}">
-<tr><td style="background:#FF5C7A;border:2px solid #1A1530;border-bottom:0;border-radius:18px 18px 0 0;padding:18px 22px">
-<table role="presentation" cellpadding="0" cellspacing="0" style="direction:{dr}"><tr><td>{logo}</td><td style="padding:0 12px;font-size:24px;font-weight:900;color:#1A1530">{escape(BRAND)}</td></tr></table></td></tr>
-<tr><td style="background:#FFC93C;border-inline:2px solid #1A1530;border-left:2px solid #1A1530;border-right:2px solid #1A1530;height:8px;line-height:8px;font-size:0">&nbsp;</td></tr>
-<tr><td style="background:#ffffff;border:2px solid #1A1530;border-top:0;border-radius:0 0 18px 18px;padding:26px 24px 18px">
-<div style="font-size:21px;font-weight:900;color:#1A1530;margin:0 0 14px">{escape(subject.replace(BRAND + " – ", "").replace(BRAND + " - ", ""))}</div>
+<tr><td style="background:#020B10;border-radius:10px 10px 0 0;padding:18px 24px">
+<table role="presentation" cellpadding="0" cellspacing="0" style="direction:{dr}"><tr><td>{logo}</td><td style="padding:0 12px;font-size:21px;font-weight:700;color:#E9F5F0">{escape(BRAND)}</td></tr></table></td></tr>
+<tr><td style="background:#ffffff;border-radius:0 0 10px 10px;padding:26px 24px 18px">
+<div style="font-size:21px;font-weight:900;color:#04211D;margin:0 0 14px">{escape(subject.replace(BRAND + " – ", "").replace(BRAND + " - ", ""))}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{"".join(rows)}</table></td></tr>
-<tr><td style="padding:16px 8px;font-size:12px;color:#7a7290;text-align:center">{escape(foot)}{f'<br><a href="{base}" style="color:#7a7290">{base.replace("https://", "")}</a>' if base else ''}</td></tr>
+<tr><td style="padding:16px 8px;font-size:12px;color:#5B716B;text-align:center">{escape(foot)}{f'<br><a href="{base}" style="color:#5B716B">{base.replace("https://", "")}</a>' if base else ''}</td></tr>
 </table></td></tr></table></body></html>"""
 
 def send_mail(to, subject, text):
@@ -1650,8 +1833,13 @@ def send_mail(to, subject, text):
         url, hdr = "https://api.resend.com/emails", {"Authorization": "Bearer " + RESEND_API_KEY}
         payload = {"from": EMAIL_FROM, "to": [to], "subject": subject, "text": text, "html": mail_html(subject, text)}
     hdr.update({"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "teenjobs/1.0"})
+    def post(): urllib.request.urlopen(urllib.request.Request(url, json.dumps(payload).encode(), hdr), timeout=15)
     try:
-        urllib.request.urlopen(urllib.request.Request(url, json.dumps(payload).encode(), hdr), timeout=15); stat("mail"); return True
+        try: post()
+        except urllib.error.HTTPError as err:      # עומס רגעי אצל ספק המיילים: מנסים עוד פעם אחת, במקום שהמייל ילך לאיבוד
+            if err.code != 429 and err.code < 500: raise
+            time.sleep(1.5); post()
+        stat("mail"); return True
     except Exception as err:
         stat("mail_fail")
         body = err.read().decode()[:300] if hasattr(err, "read") else ""
@@ -1682,21 +1870,41 @@ def send_code(uid):
     if not DEV_MODE or PROD: flash("לא הצלחנו לשלוח את הקוד לאימייל. נסו שוב בעוד רגע או פנו לתמיכה.")
     if DEV_MODE and not PROD: print(f" [מצב פיתוח] קוד האימות עבור {u['email']}: {code}")      # רק בהרצה מקומית. בשרת הקוד לא נכתב ללוג
 
+_COMMON = set("""password password1 password12 password123 passw0rd 12345678 123456789 1234567890 87654321 11111111 00000000 12341234 11223344 qwertyui qwerty123
+qwertyuiop asdfghjk asdf1234 1q2w3e4r 1qaz2wsx abcd1234 abc12345 a1234567 iloveyou iloveyou1 sunshine princess football baseball superman pokemon1 minecraft
+fortnite1 fortnite roblox123 welcome1 letmein1 admin123 administrator israel123 teenjobs teenjobs1 changeme test1234 12345678a""".split())
+def pw_err(pw, email="", name=""):
+    """בודק סיסמה חדשה. מחזיר הודעת שגיאה או "". סיסמאות שכל תוכנת פריצה מנסה קודם נדחות."""
+    p = pw.lower()
+    if len(pw) < 8: return "הסיסמה חייבת להכיל לפחות 8 תווים."
+    if len(pw) > 200: return "הסיסמה ארוכה מדי (עד 200 תווים)."
+    if p in _COMMON or len(set(p)) < 4 or (email and p in (email.lower(), email.lower().split("@")[0])) or (name and p == name.strip().lower()):
+        return "הסיסמה הזו קלה מדי לניחוש. בחרו סיסמה אחרת, למשל שלוש מילים ומספר."
+    return ""
+
+_DUMMY = {}
+def pw_ok(u, pw):
+    """בודק סיסמה. גם כשהאימייל לא רשום מחשבים hash, כדי שזמן התשובה לא יגלה מי רשום באתר."""
+    if u is None and not _DUMMY: _DUMMY["h"] = generate_password_hash(secrets.token_hex(8))
+    return check_password_hash(u["pw"] if u is not None else _DUMMY["h"], pw[:1000]) and u is not None
+
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
-        f = request.form; email = f["email"].strip().lower(); err = field = ""
+        f = request.form; email = f.get("email", "").strip().lower()[:120]; pw = f.get("pw", ""); err = field = ""
         if hits_count("reg:" + ip(), 3600) >= 5: err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
         elif not name_ok(f.get("name", "")): err, field = "השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).", "name"
         elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): err, field = "כתובת האימייל אינה תקינה.", "email"
-        elif len(f["pw"]) < 8: err, field = "הסיסמה חייבת להכיל לפחות 8 תווים.", "pw"
-        elif q("SELECT 1 FROM users WHERE email=?", (email,), True): err, field = "האימייל כבר רשום – נסו להתחבר.", "email"
+        elif pw_err(pw, email, f.get("name", "")): err, field = pw_err(pw, email, f.get("name", "")), "pw"
+        elif hits_count("regx:" + ip(), 3600) >= 20: err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."      # מישהו בודק רשימת אימיילים
+        elif q("SELECT 1 FROM users WHERE email=?", (email,), True): hit("regx:" + ip()); err, field = "האימייל כבר רשום – נסו להתחבר.", "email"
         elif not f.get("agree"): err, field = "כדי להירשם צריך לאשר את תנאי השימוש ומדיניות הפרטיות.", "agree"
         else:
             hit("reg:" + ip())
-            uid = ex("INSERT INTO users(email,pw,name,terms_at) VALUES(?,?,?,?)", (email, generate_password_hash(f["pw"]), f["name"].strip()[:40], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+            uid = ex("INSERT INTO users(email,pw,name,terms_at) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING", (email, generate_password_hash(pw), f["name"].strip()[:40], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+            if not uid: return redirect("/login?email=" + urllib.parse.quote(email))      # לחיצה כפולה על "הרשמה"
             if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]     # אחרי האימות נכנסים ישר למצב שבחרו
-            if not LOGIN_CODE: return finish_login(uid)
+            if not LOGIN_CODE and email not in ADMINS: return finish_login(uid)      # כתובת של מנהל תמיד עוברת אימות במייל
             send_code(uid); return redirect("/verify")
         # השגיאה מוצגת ליד הטופס, ומה שהוקלד נשמר (חוץ מהסיסמה)
         return render_template("auth", reg=True, role=f.get("role", ""), err=err, field=field, v_name=f.get("name", "")[:40], v_email=email[:120],
@@ -1705,21 +1913,19 @@ def register():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    nx = request.args.get("next", "")
-    if nx.startswith("/") and not nx.startswith("//"): session["next"] = nx      # אחרי הכניסה חוזרים לדף שביקשו (למשל קישור מהמייל)
-    if request.method == "GET" and session.get("uid") and q("SELECT 1 FROM users WHERE id=?", (session["uid"],), True):
-        n2 = session.pop("next", "")      # כבר מחובר → לא מציגים שוב את מסך ההתחברות
-        return redirect(n2 if n2.startswith(("/admin", "/job/", "/switch/", "/employer", "/me")) else "/choose")
+    nx = safe_path(request.args.get("next", ""))
+    if nx: session["next"] = nx      # אחרי הכניסה חוזרים לדף שביקשו (למשל קישור מהמייל)
+    if request.method == "GET" and session.get("uid"):
+        return redirect(after_login(session.pop("next", "")))      # כבר מחובר → לא מציגים שוב את מסך ההתחברות
     if request.method == "POST":
-        email = request.form["email"].strip().lower(); k = email + str(request.remote_addr)
+        email = request.form.get("email", "").strip().lower()[:120]; pw = request.form.get("pw", ""); k = email + ip()
         if locked(k, email[:120]): return render_template("auth", reg=False, err="יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.", v_email=email[:120]), 429
         else:
             u = q("SELECT * FROM users WHERE email=?", (email,), True)
-            if u and u["banned"] and check_password_hash(u["pw"], request.form["pw"]):
-                flash("החשבון הזה נחסם. לבירור פנו לתמיכה."); return render_template("auth", reg=False)
-            if u and check_password_hash(u["pw"], request.form["pw"]):
+            if pw_ok(u, pw):
+                if u["banned"]: flash("החשבון הזה נחסם. לבירור פנו לתמיכה."); return render_template("auth", reg=False)
                 hits_clear("fail:" + k)
-                if not LOGIN_CODE: return finish_login(u["id"])      # סיסמה נכונה → נכנסים מיד
+                if not LOGIN_CODE and email not in ADMINS: return finish_login(u["id"])      # סיסמה נכונה → נכנסים מיד. מנהל תמיד צריך גם קוד מהמייל
                 send_code(u["id"]); return redirect("/verify")
             failed(k, email[:120]); return render_template("auth", reg=False, err="אימייל או סיסמה שגויים.", field="pw", v_email=email[:120]), 400
     return render_template("auth", reg=False, v_email=request.args.get("email", "")[:120])
@@ -1766,8 +1972,12 @@ def google_cb():
     u = q("SELECT id, banned, google_sub FROM users WHERE google_sub=?", (sub,), True) or q("SELECT id, banned, google_sub FROM users WHERE email=?", (email,), True)
     if u:
         if u["banned"]: flash("החשבון הזה נחסם."); return redirect("/")
-        if not u["google_sub"]: ex("UPDATE users SET google_sub=? WHERE id=?", (sub, u["id"]))
-        session["g_at"] = time.time(); return finish_login(u["id"])
+        if not u["google_sub"]:
+            ex("UPDATE users SET google_sub=? WHERE id=?", (sub, u["id"]))
+            if not LOGIN_CODE:      # האימייל לא אומת בהרשמה, אז ייתכן שמישהו אחר פתח את החשבון עם הכתובת הזו ומחכה. הסיסמה הישנה מתבטלת
+                ex("UPDATE users SET pw=? WHERE id=?", (generate_password_hash(secrets.token_hex(24)), u["id"]))
+                flash("חיברנו את החשבון ל-Google. מטעמי אבטחה הסיסמה הקודמת בוטלה: נכנסים עם Google, או בוחרים סיסמה חדשה ב\"שכחתי סיסמה\".")
+        session["g_at"] = time.time(); return finish_login(u["id"], True)
     # משתמש חדש: לפני יצירת החשבון מאשרים את התנאים (ובוחרים שם, אם השם מ-Google לא מתאים)
     session["g_new"] = {"email": email, "sub": sub, "name": (c.get("given_name") or c.get("name") or "")[:40], "t": time.time()}
     return redirect("/auth/google/new")
@@ -1785,32 +1995,41 @@ def google_new():
         elif q("SELECT 1 FROM users WHERE email=?", (g["email"],), True): session.pop("g_new", None); return redirect("/auth/google")
         else:
             hit("reg:" + ip()); session.pop("g_new", None)
-            uid = ex("INSERT INTO users(email,pw,name,terms_at,google_sub) VALUES(?,?,?,?,?)",
+            uid = ex("INSERT INTO users(email,pw,name,terms_at,google_sub) VALUES(?,?,?,?,?) ON CONFLICT(email) DO NOTHING",
                      (g["email"], generate_password_hash(secrets.token_hex(24)), name[:40], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), g["sub"]))
+            if not uid: return redirect("/auth/google")
             if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]
-            session["g_at"] = time.time(); return finish_login(uid)
+            session["g_at"] = time.time(); return finish_login(uid, True)
     role = request.form.get("role") or (session.get("next") or "").replace("/switch/", "")
     return render_template("gnew", g=g, err=err, field=field, role=role, v_name=request.form.get("name", g["name"]), title="השלמת ההרשמה"), (400 if err else 200)
 
-def finish_login(uid):
-    """מכניס את המשתמש ומחזיר לאן להמשיך (משותף לכניסה עם קוד ובלי קוד)."""
-    session.pop("pending", None)
-    session["uid"] = uid; session["t"] = secrets.token_hex(16); session.permanent = True
-    session.pop("mode", None); nx = session.pop("next", "")
-    u = q("SELECT email, pw FROM users WHERE id=?", (uid,), True)
-    if u: session["pv"] = (u["pw"] or "")[-10:]
-    if not nx and u and (u["email"] or "").lower() in ADMINS: nx = "/admin"     # המנהל נוחת ישר בלוח הניהול
-    if nx.startswith("/job/"): session["mode"] = "teen"          # חזרו למשרה כדי להגיש מועמדות
-    return redirect(nx if nx.startswith(("/admin", "/job/", "/switch/")) else "/choose")
+def after_login(nx):
+    """לאן ממשיכים אחרי הכניסה: לדף שביקשו (למשל קישור מהמייל לצ'אט או למועמדים), ובמצב שהדף הזה צריך."""
+    nx = safe_path(nx); p = nx.split("?")[0].split("#")[0]
+    if p == "/me" or p.startswith("/job/"): session["mode"] = "teen"
+    elif p == "/employer" or p.startswith("/employer/"): session["mode"] = "employer"
+    return nx if p in ("/me", "/account", "/employer", "/admin") or p.startswith(("/admin/", "/job/", "/jobs", "/switch/", "/employer/", "/chat/")) else "/choose"
+
+def finish_login(uid, verified=False):
+    """מכניס את המשתמש ומחזיר לאן להמשיך. verified: האימייל הוכח עכשיו (קוד במייל או Google). רק חיבור כזה יכול לתת הרשאות מנהל."""
+    keep = {k: session[k] for k in ("lang", "next", "draft", "draft_note", "g_at", "_flashes") if k in session}
+    session.clear(); session.update(keep)      # מתחילים חיבור נקי: שום דבר שהיה בדפדפן לפני הכניסה לא עובר אליו
+    session["uid"] = uid; session["t"] = secrets.token_hex(16); session["lt"] = time.time(); session.permanent = True
+    if verified: session["av"] = 1
+    nx = session.pop("next", ""); u = cur_user()
+    if u: session["pv"] = _tag("pw", u["pw"])
+    if not nx and is_admin(u): nx = "/admin"     # המנהל נוחת ישר בלוח הניהול
+    return redirect(after_login(nx))
 
 @app.route("/verify", methods=["GET", "POST"])
 def verify():
     uid = session.get("pending")
-    if not uid and session.get("uid"): return redirect(session.pop("next", "") or "/choose")      # כבר מחובר
+    if not uid and session.get("uid"): return redirect(after_login(session.pop("next", "")))      # כבר מחובר
     o = uid and q("SELECT * FROM otps WHERE uid=?", (uid,), True)
     if not o: return redirect("/login")
     if request.method == "POST":
-        if time.time() > o["exp"] or o["tries"] >= 5:
+        # הניסיון נספר לפני הבדיקה ובפקודה אחת: כך אי אפשר לשלוח מאות ניחושים במקביל ולעקוף את המגבלה
+        if time.time() > o["exp"] or ex_n("UPDATE otps SET tries=tries+1 WHERE uid=? AND tries<5", (uid,)) != 1:
             ex("DELETE FROM otps WHERE uid=?", (uid,)); session.pop("pending", None)
             flash("הקוד פג תוקף. התחברו מחדש."); return redirect("/login")
         typed = re.sub(r"\D", "", request.form.get("code", ""))      # מתעלמים מרווחים ומתווים שנדבקו בהעתקה
@@ -1818,8 +2037,8 @@ def verify():
         if good:
             # לא מוחקים מיד: אם הטופס נשלח פעמיים (מילוי אוטומטי + לחיצה), גם השליחה השנייה תכניס ולא תחזיר למסך ההתחברות
             ex("UPDATE otps SET h=?, exp=?, tries=0 WHERE uid=?", (good[0], min(o["exp"], time.time() + 60), uid))
-            return finish_login(uid)
-        ex("UPDATE otps SET tries=tries+1 WHERE uid=?", (uid,)); flash("קוד שגוי.")
+            return finish_login(uid, True)
+        flash("קוד שגוי.")
     mail = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
     return render_template("verify", dev=DEV_MODE, email=mail[0] + "***" + mail[mail.index("@"):])
 
@@ -1838,14 +2057,14 @@ def _signer():
 @app.route("/forgot", methods=["GET", "POST"])
 def forgot():
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower(); k = "forgot" + str(request.remote_addr)
+        email = request.form.get("email", "").strip().lower(); k = "forgot" + ip()
         if locked(k): flash("יותר מדי ניסיונות. נסו שוב בעוד כמה דקות."); return redirect("/forgot")
         failed(k)
         u = q("SELECT id, pw FROM users WHERE email=?", (email,), True)
         if u and hits_count("forgot:" + email, 3600) >= 3: u = None      # אותה הודעה, בלי מייל נוסף
         if u: hit("forgot:" + email)
-        if u:      # החתימה כוללת קצה של הסיסמה הנוכחית, כך שהקישור מתבטל ברגע שהסיסמה מוחלפת
-            link = site() + "/reset/" + _signer().dumps([u["id"], u["pw"][-10:]])
+        if u:      # הקישור כולל חתימה של הסיסמה הנוכחית, כך שהקישור מתבטל ברגע שהסיסמה מוחלפת
+            link = site() + "/reset/" + _signer().dumps([u["id"], _tag("reset", u["pw"])])
             mail_async(email, L(f"{BRAND} – איפוס סיסמה", f"{BRAND} - Reset your password"),
                        L(f"שלום!\nכדי לבחור סיסמה חדשה ל-{BRAND} היכנסו לקישור:\n{link}\nהקישור תקף לשעה. אם לא ביקשתם לאפס סיסמה – התעלמו מההודעה.",
                          f"Hello!\nTo choose a new password for {BRAND}, open this link:\n{link}\nThe link is valid for one hour. If you did not ask to reset your password, ignore this message."))
@@ -1857,27 +2076,40 @@ def forgot():
 def reset(tok):
     try: uid, tail = _signer().loads(tok, max_age=3600)
     except (BadData, ValueError, TypeError): uid = tail = None
-    u = uid and q("SELECT id, pw FROM users WHERE id=?", (uid,), True)
-    if not u or u["pw"][-10:] != tail:
+    u = uid and q("SELECT id, pw, email FROM users WHERE id=?", (uid,), True)
+    if not u or not hmac.compare_digest(_tag("reset", u["pw"]), str(tail)):
         flash("הקישור אינו תקין או שפג תוקפו. בקשו קישור חדש."); return redirect("/forgot")
     if request.method == "POST":
         pw = request.form.get("pw", "")
-        if len(pw) < 8: flash("הסיסמה חייבת להכיל לפחות 8 תווים.")
+        if pw_err(pw, u["email"]): flash(pw_err(pw, u["email"]))
         else:
-            ex("UPDATE users SET pw=? WHERE id=?", (generate_password_hash(pw), uid)); ex("DELETE FROM otps WHERE uid=?", (uid,))
+            ex("UPDATE users SET pw=? WHERE id=?", (generate_password_hash(pw), uid)); ex("DELETE FROM otps WHERE uid=?", (uid,)); pw_notice(u["email"])
             flash("הסיסמה עודכנה. אפשר להתחבר."); return redirect("/login")
     return render_template("reset")
+
+def pw_notice(email):
+    mail_async(email, L(f"{BRAND} – הסיסמה שלך הוחלפה", f"{BRAND} - Your password was changed"),
+               L(f"שלום!\nהסיסמה של החשבון שלך ב-{BRAND} הוחלפה עכשיו, וכל המכשירים המחוברים נותקו.\nלא עשית את זה? בחרו מיד סיסמה חדשה: {site()}/forgot",
+                 f"Hello!\nThe password of your {BRAND} account was just changed, and all other devices were signed out.\nWasn't you? Choose a new password now: {site()}/forgot"))
 
 # ---------- מחיקת חשבון ----------
 @app.route("/account", methods=["GET", "POST"])
 def account():
     uid = session.get("uid")
-    u = uid and q("SELECT pw FROM users WHERE id=?", (uid,), True)
-    if not u: return redirect("/login")
+    u = cur_user()
+    if not u: return redirect("/login?next=/account")
     if request.method == "POST":
+        if locked("acct%d" % uid): flash("יותר מדי ניסיונות. נסו שוב בעוד כמה דקות."); return redirect("/account")
         g_ok = request.form.get("via") == "google" and time.time() - float(session.get("g_at") or 0) < 600
-        if not g_ok and not check_password_hash(u["pw"], request.form.get("pw", "")):
-            flash("סיסמה שגויה."); return redirect("/account")
+        g_ok = g_ok and bool(u["google_sub"])
+        if not g_ok and not pw_ok(u, request.form.get("pw", "")):
+            failed("acct%d" % uid); flash("סיסמה שגויה."); return redirect("/account")
+        if request.form.get("act") == "pw":      # החלפת סיסמה: המכשיר הזה נשאר מחובר, כל השאר מתנתקים
+            new = request.form.get("new", ""); e = pw_err(new, u["email"], u["name"] or "")
+            if e: flash(e); return redirect("/account")
+            h = generate_password_hash(new); ex("UPDATE users SET pw=? WHERE id=?", (h, uid))
+            session["pv"] = _tag("pw", h); session["t"] = secrets.token_hex(16); pw_notice(u["email"])
+            flash("הסיסמה הוחלפה. כל שאר המכשירים נותקו מהחשבון."); return redirect("/account")
         if q("SELECT 1 FROM payments WHERE user_id=? AND status='COMPLETED'", (uid,), True):
             em = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
             mail_async(ADMIN_EMAIL, f"{BRAND} – עסק ששילם מחק את החשבון", f"המשתמש {em} מחק את החשבון, ויש לו תשלום ששולם.\n"
@@ -1892,8 +2124,7 @@ def account():
         l = session.get("lang"); session.clear()
         if l: session["lang"] = l
         flash("החשבון וכל המידע שלו נמחקו."); return redirect("/")
-    gu = q("SELECT google_sub FROM users WHERE id=?", (uid,), True)
-    g_user = bool(gu and gu["google_sub"])
+    g_user = bool(u["google_sub"])
     return render_template("account", g_user=g_user, g_fresh=g_user and time.time() - float(session.get("g_at") or 0) < 600)
 
 @app.route("/logout", methods=["POST"])
@@ -1942,7 +2173,7 @@ def me_page():
                        f"לא מכירים את {f['name'][:40]} או לא רוצים לקבל את המיילים? להסרה בלחיצה: {site()}/parent/stop/{_parent_ser().dumps([uid, pe])}")
         flash("הפרופיל נשמר ")
         return redirect("/me")
-    u = q("SELECT * FROM users WHERE id=?", (uid,), True)
+    u = cur_user()
     favs = q(JOB_SQL + "AND j.id IN (SELECT job_id FROM favs WHERE user_id=?)", (uid,))
     aps = q("""SELECT a.*, j.title, j.wage, j.wage_period, j.start_h, j.end_h, j.days, j.days_per_week, j.city, e.business,
                (SELECT COUNT(*) FROM messages m WHERE m.app_id=a.id AND m.sender_id<>? AND m.seen=0) unread FROM apps a
@@ -1955,7 +2186,7 @@ def me_page():
     applied = {a["job_id"] for a in aps}
     rec_sql, rp = JOB_SQL, []
     if u["age"]: rec_sql += "AND j.min_age<=? AND (j.max_age IS NULL OR j.max_age>=?) "; rp += [u["age"]] * 2
-    rec = [j for j in q(rec_sql + "ORDER BY CASE WHEN j.city=? THEN 0 ELSE 1 END, j.id DESC LIMIT 12", tuple(rp) + (u["city"] or "",)) if j["id"] not in applied][:3]
+    rec = [j for j in qc(rec_sql + "ORDER BY CASE WHEN j.city=? THEN 0 ELSE 1 END, j.id DESC LIMIT 12", tuple(rp) + (u["city"] or "",)) if j["id"] not in applied][:3]
     # הכנסות ומשמרות: מהמשרות שהתקבלו אליהן
     hired = [a for a in aps if a["status"] == STATUSES[3]]
     earn = []
@@ -1981,7 +2212,7 @@ def fav(jid):
     uid = session["uid"]
     if q("SELECT 1 FROM favs WHERE user_id=? AND job_id=?", (uid, jid), True):
         ex("DELETE FROM favs WHERE user_id=? AND job_id=?", (uid, jid))
-    elif q("SELECT 1 FROM jobs WHERE id=? AND approved=1 AND active=1", (jid,), True): ex("INSERT INTO favs VALUES(?,?)", (uid, jid))
+    elif q("SELECT 1 FROM jobs WHERE id=? AND approved=1 AND active=1", (jid,), True): ex("INSERT INTO favs(user_id, job_id) VALUES(?,?) ON CONFLICT DO NOTHING", (uid, jid))
     else: abort(404)
     if request.headers.get("X-TJ") == "fav": return "", 204      # שמירה ברקע (הלב מתמלא בלי לטעון את הדף מחדש)
     ref = request.referrer or ""
@@ -1998,7 +2229,7 @@ def month_est(j, n=None):
 @app.route("/compare")
 def compare():
     """השוואה של עד 3 משרות זו לצד זו (הבחירה נשמרת בדפדפן)."""
-    ids = [int(x) for x in (request.args.get("ids") or "").split(",") if x.strip().isdigit()][:3]
+    ids = [int(x) for x in (request.args.get("ids") or "").split(",") if re.fullmatch("[0-9]{1,9}", x.strip())][:3]
     rows = q(JOB_SQL + f"AND j.id IN ({','.join('?' * len(ids))})", tuple(ids)) if ids else []
     rows = sorted(rows, key=lambda j: ids.index(j["id"]))
     return render_template("compare", rows=rows, est={j["id"]: month_est(j) for j in rows}, title="השוואת משרות", noindex=True)
@@ -2011,18 +2242,24 @@ def surprise():          # "תפתיע אותי": משרה פתוחה אקראי
 @app.route("/apply/<int:jid>", methods=["POST"])
 @need("teen")
 def apply(jid):
-    u = q("SELECT * FROM users WHERE id=?", (session["uid"],), True)
+    u = cur_user()
     j = q("SELECT * FROM jobs WHERE id=? AND active=1 AND approved=1", (jid,), True) or abort(404)
     if not u["age"]: flash("כדי להגיש מועמדות יש להשלים גיל בפרופיל."); return redirect("/me")
     if not text_ok(request.form.get("message", ""), 2):
         flash("ההודעה למעסיק אינה ברורה. כתבו כמה מילים, או השאירו ריק."); return redirect(f"/job/{jid}")
+    old = q("SELECT id, status FROM apps WHERE user_id=? AND job_id=?", (u["id"], jid), True)
     if u["age"] < j["min_age"]: flash(f"המשרה מיועדת מגיל {j['min_age']}.")
     elif j["max_age"] and u["age"] > j["max_age"]: flash(f"המשרה מיועדת עד גיל {j['max_age']}.")
-    elif q("SELECT 1 FROM apps WHERE user_id=? AND job_id=?", (u["id"], jid), True): flash("כבר הגשת מועמדות למשרה הזו.")
+    elif j["employer_id"] == u["id"]: flash("זו משרה שפרסמת בעצמך, ולכן אי אפשר להגיש אליה מועמדות.")
+    elif old and old["status"] != WITHDRAWN: flash("כבר הגשת מועמדות למשרה הזו.")
     elif hits_count("apply:%d" % u["id"], 3600) >= 30: flash("הגשת הרבה מועמדויות בשעה האחרונה. נסו שוב מאוחר יותר.")
     else:
         hit("apply:%d" % u["id"])
-        ex("INSERT INTO apps(user_id,job_id,message,nudge) VALUES(?,?,?,0)", (u["id"], jid, request.form.get("message", "")[:500]))
+        msg = request.form.get("message", "")[:500]
+        if old:      # ביטלו ומתחרטים: אותה מועמדות נפתחת מחדש, עם ההודעה החדשה
+            ex("UPDATE apps SET status=?, message=?, nudge=0, created=CURRENT_TIMESTAMP WHERE id=?", (STATUSES[0], msg, old["id"]))
+        elif not ex("INSERT INTO apps(user_id,job_id,message,nudge) VALUES(?,?,?,0) ON CONFLICT(user_id,job_id) DO NOTHING", (u["id"], jid, msg)):
+            return redirect(f"/job/{jid}")      # לחיצה כפולה: הראשונה כבר נשמרה, ולא שולחים למעסיק מייל שני
         session["celebrate"] = 1
         em = q("SELECT email FROM users WHERE id=?", (j["employer_id"],), True)
         if em: mail_async(em["email"], f"{BRAND} – מועמדות חדשה למשרה: {j['title']}",
@@ -2044,9 +2281,12 @@ def job_live(jid):
         if q("SELECT 1 FROM alert_log WHERE job_id=?", (jid,), True): return
         j = q(JOB_SQL + "AND j.id=?", (jid,), True)
         if not j: return
+        # משאירים תמיד 80 מיילים ליום לקודי כניסה, איפוס סיסמה והודעות. קודם משרה אחת יכלה לשרוף את כל המכסה היומית
+        sent_today = (q("SELECT n FROM stats WHERE d=? AND k='mail'", (il_day(),), True) or {"n": 0})["n"]
+        left = max(0, min(250, MAIL_DAY_LIMIT - 80 - int(sent_today or 0)))
         rows = q("""SELECT DISTINCT u.id, u.email, u.name FROM alerts a JOIN users u ON u.id=a.user_id
                     WHERE (a.city='' OR a.city=?) AND (a.jtype='' OR a.jtype=?) AND (u.age IS NULL OR u.age>=?)
-                    AND COALESCE(u.banned,0)=0 AND u.id<>? LIMIT 250""", (j["city"], j["jtype"], j["min_age"], j["employer_id"]))
+                    AND COALESCE(u.banned,0)=0 AND u.id<>? LIMIT ?""", (j["city"], j["jtype"], j["min_age"], j["employer_id"], left))
         ex("INSERT INTO alert_log(job_id, sent) VALUES(?,?)", (jid, len(rows)))
         if not rows: return
         base, per = site(), {"month": "לחודש", "job": "לעבודה"}.get(j["wage_period"], "לשעה")
@@ -2064,7 +2304,7 @@ def job_live(jid):
 def alert_add():
     uid = session["uid"]; city = alert_ok_city(request.form.get("city", "")); jt = alert_ok_type(request.form.get("jtype", ""))
     back = request.form.get("back", "")
-    back = back if back.startswith("/") and not back.startswith("//") else "/me#alerts"
+    back = safe_path(back) or "/me#alerts"
     if q("SELECT 1 FROM alerts WHERE user_id=? AND city=? AND jtype=?", (uid, city, jt), True): flash("ההתראה הזו כבר פעילה אצלך.")
     elif q("SELECT COUNT(*) c FROM alerts WHERE user_id=?", (uid,), True)["c"] >= ALERT_MAX: flash("אפשר עד 5 התראות. מחקו אחת באזור האישי כדי להוסיף חדשה.")
     else:
@@ -2094,7 +2334,7 @@ def rate(jid):
     else:
         if not text_ok(request.form.get("comment", ""), 2):
             flash("התגובה אינה ברורה. כתבו כמה מילים, או השאירו ריק."); return redirect(f"/job/{jid}")
-        st = request.form.get("stars", "5"); s = min(5, max(1, int(st))) if st.isdigit() else 5
+        st = request.form.get("stars", "5"); s = min(5, max(1, int(st))) if re.fullmatch("[0-9]{1,3}", st) else 5
         ex("INSERT INTO ratings(user_id,job_id,stars,comment) VALUES(?,?,?,?) ON CONFLICT(user_id,job_id) DO UPDATE SET stars=excluded.stars, comment=excluded.comment",
            (session["uid"], jid, s, request.form.get("comment", "")[:500]))
         flash("הדירוג נשמר.")
@@ -2168,12 +2408,14 @@ def free_flag(k):
     """מתגי "חינם" של המנהל (לכולם, או לסוג מעסיק אחד). נשמרים במסד, עם זיכרון קצר כדי לא לשאול בכל בקשה."""
     c = _FREE.get(k)
     if not c or time.time() - c[1] > 15:
-        r = q("SELECT v FROM settings WHERE k=?", (k,), True); c = (bool(r and r["v"] == "1"), time.time()); _FREE[k] = c
+        on = {r["k"] for r in q("SELECT k, v FROM settings WHERE k IN ('free_all','free_private','free_small','free_enterprise')") if r["v"] == "1"}
+        for x in {k, "free_all", "free_private", "free_small", "free_enterprise"}: _FREE[x] = (x in on, time.time())
+        c = _FREE[k]
     return c[0]
 
 def set_free(k, on):
     ex("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, "1" if on else "0"))
-    _FREE[k] = (bool(on), time.time())
+    _FREE[k] = (bool(on), time.time()); pub_bump()
 
 def free_all(): return free_flag("free_all")
 def set_free_all(on): set_free("free_all", on)
@@ -2366,10 +2608,10 @@ def agent_tick():
         put_setting("agent_last", str(time.time())); run_agent(site())
     except Exception as err: print("⚠ הפעלת הסוכן נכשלה:", err)
 
-def biz_paid(uid):
+def biz_paid(uid, e=None):
     """האם המעסיק רשאי לפרסם: שילם, או שהתשלום כבוי, או שהפרסום חינם לכולם, או שהוא מנהל, או שיש לו מנוי פרו בתוקף."""
     if not pay_required() or is_admin(): return True
-    e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+    e = e or q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     return bool(e) and (amount_due(e) <= 0 or (e["pro_until"] or 0) > time.time())
 
 def first_free(uid):
@@ -2610,6 +2852,7 @@ def pay_capture():
     row = q("SELECT * FROM payments WHERE order_id=?", (oid,), True)
     if not row or row["user_id"] != uid: return {"error": tr("ההזמנה לא נמצאה.")}, 404
     if row["status"] == "COMPLETED": return {"ok": True}
+    if row["status"] not in ("CREATED", "CAPTURING", "PENDING", "FAILED"): return {"error": tr("ההזמנה הזו כבר סגורה. פתחו את דף התשלום מחדש.")}, 409
     if not row["purpose"] and biz_paid(uid):      # כבר שולם בהזמנה אחרת (למשל בלשונית נוספת) – לא גובים פעמיים
         ex("UPDATE payments SET status=? WHERE order_id=?", ("SKIPPED", oid)); return {"ok": True}
     if q("SELECT 1 FROM payments WHERE user_id=? AND order_id<>? AND status IN ('PENDING','CAPTURING')", (uid, oid), True):
@@ -2738,6 +2981,7 @@ def employer():
     emp = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     if request.method == "POST":
         f = request.form
+        if hits_count("emp:%d" % uid, 3600) >= 10: flash("עדכנתם את פרטי העסק הרבה פעמים בשעה האחרונה. נסו שוב מאוחר יותר."); return redirect("/employer")
         kind = f.get("account_type", "")
         if not kind:      # טופס ישן בלי הבחירה: נשארים באותו סוג
             kind = emp_kind(emp) if emp else ("private" if f.get("reg_no", "").strip().lower() in ("פרטי", "private") else "business")
@@ -2783,7 +3027,7 @@ def employer():
             ex("""INSERT INTO employers(user_id,business,city,about,reg_no,paid,account_type,business_size,branch_count,category,
                   verification_status,subscription_plan,flagged,review_flags) VALUES(?,?,?,?,?,?,?,?,?,?,'pending','free',?,?)""",
                (uid, bz, city, about, reg, free, kind, c["business_size"], c["branch_count"], cat, int(bool(flags)), flags or None))
-        verify_async(uid)
+        hit("emp:%d" % uid); verify_async(uid)
         grew = emp and emp_size(emp) != "enterprise" and c["business_size"] == "enterprise"
         flash(f"נשמר. הסיווג שלכם: {SIZE_LABEL[c['business_size']]}. "
               + ("עכשיו אפשר לנהל סניפים ולראות נתונים לכל סניף. " if grew else "") + "הבקשה לאימות הועברה לצוות.")
@@ -2797,12 +3041,12 @@ def employer():
                                       "private" if drf and drf.get("jtype") in PRIVATE_TYPES and drf.get("jtype") != OTHER else "business")
     size = emp_size(emp)
     js = q("""SELECT j.*, br.name bname, (SELECT COUNT(*) FROM apps WHERE job_id=j.id) napps,
-              (SELECT COUNT(*) FROM apps WHERE job_id=j.id AND status=?) nnew FROM jobs j
+              (SELECT COUNT(*) FROM apps WHERE job_id=j.id AND status=?) nnew, (SELECT COUNT(*) FROM apps WHERE job_id=j.id AND status=?) nhired FROM jobs j
               LEFT JOIN branches br ON br.id=j.branch_id AND br.employer_id=j.employer_id
-              WHERE j.employer_id=? ORDER BY j.id DESC""", (STATUSES[0], uid))
+              WHERE j.employer_id=? ORDER BY j.id DESC""", (STATUSES[0], STATUSES[3], uid))
     st = dict(live=sum(1 for j in js if j["active"] and j["approved"] == 1), apps=sum(j["napps"] for j in js),
               new=sum(j["nnew"] for j in js), pend=sum(1 for j in js if j["approved"] == 0),
-              hired=q("SELECT COUNT(*) c FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.employer_id=? AND a.status=?", (uid, STATUSES[3]), True)["c"])
+              hired=sum(j["nhired"] for j in js))
     branches = q("""SELECT b.*, (SELECT COUNT(*) FROM jobs WHERE branch_id=b.id AND employer_id=b.employer_id) njobs,
                     (SELECT COUNT(*) FROM jobs WHERE branch_id=b.id AND employer_id=b.employer_id AND active=1 AND approved=1) live,
                     (SELECT COUNT(*) FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.branch_id=b.id AND j.employer_id=b.employer_id) napps,
@@ -2816,8 +3060,8 @@ def employer():
             except ValueError: continue
             if i in mine: views[i] = int(r["n"] or 0)
     st["views"] = sum(views.values())
-    if request.args.get("boosted") == "1": flash(f"התשלום התקבל. המשרה מקודמת ל-{BOOST_DAYS} ימים.")
-    if request.args.get("pro") == "1": flash("התשלום התקבל. מנוי הפרו פעיל, וכל המשרות שלכם מקודמות.")
+    if request.args.get("boosted") == "1" and any((j["boost_until"] or 0) > time.time() for j in js): flash(f"התשלום התקבל. המשרה מקודמת ל-{BOOST_DAYS} ימים.")
+    if request.args.get("pro") == "1" and emp and (emp["pro_until"] or 0) > time.time(): flash("התשלום התקבל. מנוי הפרו פעיל, וכל המשרות שלכם מקודמות.")
     st["rate"] = round(100 * st["hired"] / st["apps"]) if st["apps"] else 0
     bsel = request.args.get("branch", type=int)
     if size == "enterprise" and branches:      # רשת: המשרות מסודרות לפי סניף, ואפשר לסנן סניף אחד
@@ -2829,12 +3073,12 @@ def employer():
     else: groups = [("", js)]
     need_info = bool(emp) and kind == "business" and not (emp["branch_count"] and emp["category"])
     t = emp_tier(emp) if emp else ("private" if kind == "private" else "small")
-    free1 = bool(emp) and not biz_paid(uid) and first_free(uid)
-    return render_template("emp", emp=emp, js=js, st=st, paid=(not emp) or biz_paid(uid) or free1, free1=free1, views=views, pay_on=PAY_ON,
+    pd = bool(emp) and biz_paid(uid, emp); free1 = bool(emp) and not pd and FIRST_JOB_FREE and not js
+    return render_template("emp", emp=emp, js=js, st=st, paid=(not emp) or pd or free1, free1=free1, views=views, pay_on=PAY_ON,
                            pro_until=(emp["pro_until"] or 0) if emp else 0, now_ts=time.time(), PRICE_BOOST=PRICE_BOOST, PRICE_PRO=PRICE_PRO,
                            price=amount_due(emp) if emp else price_now(t),
                            list_price=TIER_PRICES[t][1], launch=launch_on(t) and not (emp and emp["paid"]), upgrade=bool(emp and emp["paid"]), tier=t,
-                           just_paid=request.args.get("paid") == "1" and emp and biz_paid(uid), kind=kind, size=size, vs=vstatus(emp),
+                           just_paid=request.args.get("paid") == "1" and pd, kind=kind, size=size, vs=vstatus(emp),
                            branches=branches, bmax=branch_max(emp), groups=groups, bsel=bsel, need_info=need_info, PRIVATE_TPL=PRIVATE_TPL)
 
 def branch_form(f):
@@ -2954,12 +3198,13 @@ def job_form(jid):
                need_branch=emp_size(emp) == "enterprise" and bool(brs), tpl_keys=PRIVATE_TPL if kind == "private" else BIZ_TPL)
     if request.method == "POST":
         f = request.form; err = validate_job(f)
+        if hits_count("job:%d" % uid, 3600) >= 20: err = ["שמרתם הרבה משרות בשעה האחרונה. נסו שוב מאוחר יותר."]
         jt = pick(f, "jtype", TYPES)
         if kind == "private" and jt in TYPES and jt not in PRIVATE_TYPES:
             err.append("כמעסיק פרטי אפשר לפרסם בייביסיטר, דוג ווקר, שיעורים פרטיים ועזרה בבית. לעבודה בעסק צריך חשבון עסקי.")
         bid, raw = None, f.get("branch_id", "").strip()
         if kind == "business" and raw:
-            if raw.isdigit() and any(b["id"] == int(raw) for b in brs): bid = int(raw)
+            if re.fullmatch("[0-9]{1,9}", raw) and any(b["id"] == int(raw) for b in brs): bid = int(raw)
             else: err.append("הסניף שנבחר לא שייך לעסק שלך.")
         elif ctx["need_branch"]: err.append("בחרו לאיזה סניף שייכת המשרה.")
         if err:
@@ -2973,6 +3218,7 @@ def job_form(jid):
         cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,branch_id=?,max_age=?,approved=0"
         if jid: ex(f"UPDATE jobs SET {cols} WHERE id=?", v + (jid,)); jx = jid
         else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
+        hit("job:%d" % uid)
         if not jid: drop_draft()
         verdict = _ai_job(jx)
         if verdict == "published": flash("המשרה פורסמה באתר.")
@@ -3064,7 +3310,8 @@ def app_status(aid):
     if status not in STATUSES: abort(400)
     if a["status"] == WITHDRAWN: flash("המועמד/ת ביטל/ה את המועמדות, ולכן אי אפשר לשנות את הסטטוס."); return redirect(f"/employer/job/{a['job_id']}/applicants")
     ex("UPDATE apps SET status=? WHERE id=?", (status, aid))
-    if status != a["status"]:
+    if status != a["status"] and hits_count("appst:%d" % aid, 86400) < 4:      # עד 4 מיילים ביום על אותה מועמדות, גם אם המעסיק משנה הלוך ושוב
+        hit("appst:%d" % aid)
         t = q("SELECT u.email, j.title FROM users u, jobs j WHERE u.id=? AND j.id=?", (a["user_id"], a["job_id"]), True)
         if t: mail_async(t["email"], f"{BRAND} – עדכון במועמדות שלך: {t['title']}",
                          f"שלום!\nהסטטוס של המועמדות שלך למשרה \"{t['title']}\" התעדכן ל: {status}\nלפרטים: {site()}/me#apps")
@@ -3139,8 +3386,6 @@ def chat_report(aid):
 @app.route("/chat/<int:aid>", methods=["GET", "POST"])
 def chat(aid):
     if not session.get("uid") and not session.get("admin"): return redirect(f"/login?next=/chat/{aid}")
-    if session.get("uid") and (q("SELECT banned FROM users WHERE id=?", (session["uid"],), True) or {"banned": 1})["banned"]:
-        session.clear(); flash("החשבון הזה נחסם."); return redirect("/")
     a, uid = chat_app(aid)
     if request.method == "POST":
         if uid is None: abort(403)
@@ -3189,7 +3434,7 @@ def notify_decision(jid, ok):
 
 def admin_action(f):
     """כל הפעולות של המנהל, מכל דפי הניהול. מחזיר True אם בוצעה פעולה."""
-    act = f.get("act", ""); n = int(f.get("id", "0")) if f.get("id", "").isdigit() else 0
+    act = f.get("act", ""); n = int(f.get("id", "0")) if re.fullmatch("[0-9]{1,9}", f.get("id", "")) else 0
     if act == "free_add":      # כניסה חינם לפי אימייל – גם לעסק שעוד לא נרשם
         em = f.get("email", "").strip().lower()
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em): flash("כתובת האימייל אינה תקינה."); return True
@@ -3332,16 +3577,17 @@ def admin_growth(days=14):
 @app.route("/admin", methods=["GET", "POST"])
 def admin():
     if request.method == "POST" and request.form.get("code"):
-        k = "admin" + str(request.remote_addr)
+        k = "admin" + ip()
         # מעבר ל-5 ניסיונות לכל כתובת: גם מגבלה כללית, כדי שאי אפשר יהיה לנחש את הקוד מהרבה מחשבים במקביל
         if locked(k) or hits_count("adminfail", 3600) >= 30: flash("יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.")
         elif len(ADMIN_CODE) < 12: session["admin"] = False; flash("הכניסה עם קוד כבויה: הקוד קצר מדי. התחברו עם חשבון המנהל.")
         else:
             session["admin"] = secrets.compare_digest(request.form["code"].encode(), ADMIN_CODE.encode())
             if session["admin"]:
+                session["ac"] = _tag("admin", ADMIN_CODE); session["aat"] = time.time(); session["t"] = secrets.token_hex(16); session.permanent = True
                 hits_clear("fail:" + k)
                 mail_async(ADMIN_EMAIL, f"{BRAND} – כניסה ללוח הניהול עם קוד", f"מישהו נכנס עכשיו ללוח הניהול עם קוד המנהל.\n"
-                           f"שעה (UTC): {time.strftime('%Y-%m-%d %H:%M')} · כתובת: {request.remote_addr}\nאם זה לא אתה – החליפו מיד את ADMIN_CODE ב-Render.")
+                           f"שעה (UTC): {time.strftime('%Y-%m-%d %H:%M')} · כתובת: {ip()}\nאם זה לא אתה – החליפו מיד את ADMIN_CODE ב-Render.")
             else: failed(k); hit("adminfail")
         return redirect("/admin")
     if not is_admin(): return render_template("admin", ok=False)
@@ -3414,11 +3660,11 @@ T["auth"] = """{% extends 'base' %}{% block c %}<div class="authw"><div class="c
 
 T["forgot"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>איפוס סיסמה</h1>
 <p class="mut">הזינו את האימייל שנרשמתם איתו, ונשלח אליו קישור לבחירת סיסמה חדשה.</p>
-<form class="f" method="post"><div><label>אימייל</label><input type="email" name="email" required autofocus></div><button class="btn">שליחת קישור</button></form>
+<form class="f" method="post"><div><label>אימייל</label><input type="email" name="email" dir="ltr" autocomplete="email" inputmode="email" required autofocus></div><button class="btn">שליחת קישור</button></form>
 <p class="mut"><a href="/login"><u>חזרה להתחברות</u></a></p></div>{% endblock %}"""
 
 T["reset"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>סיסמה חדשה</h1>
-<form class="f" method="post"><div><label>סיסמה חדשה (לפחות 8 תווים)</label><input type="password" name="pw" minlength="8" required autofocus></div><button class="btn">שמירת הסיסמה</button></form></div>{% endblock %}"""
+<form class="f" method="post"><div><label for="rs-n">סיסמה חדשה (לפחות 8 תווים)</label><div class="pww"><input id="rs-n" type="password" name="pw" minlength="8" maxlength="200" autocomplete="new-password" required autofocus><button type="button" class="pwt" aria-label="הצגת הסיסמה" data-pwt><svg class="i"><use href="#i-eye"/></svg></button></div></div><button class="btn">שמירת הסיסמה</button></form></div>{% endblock %}"""
 
 T["gnew"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>הרשמה</h1>
 <p class="mut">נרשמים עם Google בתור <b dir="ltr">{{ g.email }}</b></p>
@@ -3431,9 +3677,11 @@ T["gnew"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>ה�
 <button class="btn lg">יצירת חשבון</button></form></div>{% endblock %}"""
 
 T["account"] = """{% extends 'base' %}{% block c %}<div class="dash">{% include 'side' %}<div class="dm"><div class="card"><h1>הגדרות חשבון</h1><p class="mut" dir="ltr">{{me.email}}</p>
-<h3 style="margin-top:28px">מחיקת חשבון</h3><p class="mut">המחיקה סופית: הפרופיל, המועמדויות, המשרות שפרסמתם והדירוגים יימחקו ולא ניתן יהיה לשחזר אותם.</p>
+<h2 class="ac-h">החלפת סיסמה</h2><form class="f" method="post"><input type="hidden" name="act" value="pw">{% if g_fresh %}<input type="hidden" name="via" value="google">{% else %}<div><label for="ac-o">הסיסמה הנוכחית</label><input id="ac-o" type="password" name="pw" autocomplete="current-password" required></div>{% endif %}
+<div><label for="ac-n">סיסמה חדשה</label><div class="pww"><input id="ac-n" type="password" name="new" minlength="8" maxlength="200" autocomplete="new-password" aria-describedby="ac-s" required><button type="button" class="pwt" aria-label="הצגת הסיסמה" data-pwt><svg class="i"><use href="#i-eye"/></svg></button></div><small class="mut" id="ac-s">לפחות 8 תווים. שאר המכשירים שמחוברים לחשבון יתנתקו.</small></div><button class="btn">החלפת הסיסמה</button></form>
+<h2 class="ac-h">מחיקת חשבון</h2><p class="mut">המחיקה סופית: הפרופיל, המועמדויות, המשרות שפרסמתם והדירוגים יימחקו ולא ניתן יהיה לשחזר אותם.</p>
 {% if g_fresh %}<form class="f" method="post" data-qconfirm data-q="למחוק את החשבון לצמיתות?"><input type="hidden" name="via" value="google"><p class="mut sm">התחברתם עכשיו עם Google, ולכן אין צורך בסיסמה.</p><button class="btn danger">מחיקת החשבון לצמיתות</button></form>
-{% else %}<form class="f" method="post" data-qconfirm data-q="למחוק את החשבון לצמיתות?"><div><label>סיסמה לאישור</label><input type="password" name="pw" required></div><button class="btn danger">מחיקת החשבון לצמיתות</button></form>
+{% else %}<form class="f" method="post" data-qconfirm data-q="למחוק את החשבון לצמיתות?"><div><label for="ac-d">סיסמה לאישור</label><input id="ac-d" type="password" name="pw" autocomplete="current-password" required></div><button class="btn danger">מחיקת החשבון לצמיתות</button></form>
 {% if g_user %}<p class="mut sm">נרשמתם עם Google ואין לכם סיסמה? <a href="/forgot"><u>בחרו סיסמה</u></a></p>{% endif %}{% endif %}</div></div></div>{% endblock %}"""
 
 T["choose"] = """{% extends 'base' %}{% block c %}<div class="doc"><h1>סוג החשבון</h1>
@@ -3772,9 +4020,10 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" id="tc" content="#020B10"><meta name="description" content="{{ desc|tr }}"><meta name="robots" content="{{ 'noindex,follow' if noindex else 'index,follow,max-snippet:-1' }}"><link rel="canonical" href="{{ canon }}">{% if GSV %}<meta name="google-site-verification" content="{{ GSV }}">{% endif %}
 <meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title|tr }}"><meta property="og:description" content="{{ desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary_large_image">
 {% if ld %}<script type="application/ld+json">{{ ld|tojson }}</script>{% endif %}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="icon" href="/favicon.ico?v=7" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=7"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=7"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=7"><meta property="og:image" content="{{ root }}/static/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
+<link rel="icon" href="/favicon.ico?v=7" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=7"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=7"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=7"><meta property="og:image" content="{{ root }}/static/og.jpg?v=17"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="TeenJobs – עבודה לנוער ליד הבית"><title>{{ title|tr }}</title>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..800&display=swap" rel="stylesheet" media="print" id="gf"><script>(function(l){if(l.sheet)l.media='all';else l.addEventListener('load',function(){l.media='all'})})(document.getElementById('gf'))</script><noscript><link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..800&display=swap" rel="stylesheet"></noscript><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
-<script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'dark';if(t)document.documentElement.dataset.theme=t;}catch(e){}</script></head><body{{ ' class=adm-pg' if request.path.startswith('/admin') }}><a class="skip" href="#mn">דלג לתוכן</a><canvas id="topo" aria-hidden="true"></canvas>
+<script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'dark';if(t)document.documentElement.dataset.theme=t;}catch(e){}
+setTimeout(()=>window.TJ||document.documentElement.classList.remove('js'),5000)</script></head><body{{ ' class=adm-pg' if request.path.startswith('/admin') }}><a class="skip" href="#mn">דלג לתוכן</a><canvas id="topo" aria-hidden="true"></canvas>
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.1A8 8 0 1 1 21 12z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.500z"/><path d="M4 18.500A2.500 2.500 0 0 1 6.500 16H20M8.500 7.500h7"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol><symbol id="i-paw" viewBox="0 0 24 24"><circle cx="5.5" cy="11" r="1.8"/><circle cx="9.5" cy="6.5" r="1.8"/><circle cx="14.5" cy="6.5" r="1.8"/><circle cx="18.5" cy="11" r="1.8"/><path d="M12 12c-2.6 0-5 2.6-5 5 0 1.600 1.200 2.500 2.600 2.500 1 0 1.500-.5 2.400-.5s1.400.5 2.400.5c1.400 0 2.600-.9 2.600-2.500 0-2.400-2.400-5-5-5z"/></symbol><symbol id="i-headset" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.500" y="13" width="4.500" height="6.500" rx="2"/><rect x="17" y="13" width="4.500" height="6.500" rx="2"/><path d="M19.500 19.500c0 1.500-2 2.500-5 2.500"/></symbol><symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 6v2.500M14 11v2M14 15.500V18"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.200"/><path d="M12 2v2.500M12 19.500V22M4.900 4.900l1.800 1.800M17.300 17.300l1.800 1.800M2 12h2.500M19.500 12H22M4.900 19.100l1.800-1.800M17.300 6.700l1.800-1.800"/></symbol><symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.500v3M12 18.500v3M21.500 12h-3M5.500 12h-3M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100M18.700 18.700l-2.100-2.100M7.400 7.400 5.300 5.300"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.500" y="3.500" width="7" height="7" rx="2"/><rect x="13.500" y="3.500" width="7" height="7" rx="2"/><rect x="3.500" y="13.500" width="7" height="7" rx="2"/><rect x="13.500" y="13.500" width="7" height="7" rx="2"/></symbol><symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="16" rx="3"/><path d="M8 2.500v5M16 2.500v5M3.500 10.500h17"/></symbol><symbol id="i-card" viewBox="0 0 24 24"><rect x="2.500" y="5" width="19" height="14" rx="3"/><path d="M2.500 10h19M6.500 15h4"/></symbol><symbol id="i-store" viewBox="0 0 24 24"><path d="M4 10v10h16V10M3 7l1.500-4h15L21 7c0 1.700-1.300 3-3 3s-3-1.300-3-3c0 1.700-1.300 3-3 3S9 8.700 9 7c0 1.700-1.300 3-3 3S3 8.700 3 7z"/><path d="M10 20v-5h4v5"/></symbol></defs></svg>
 <header class="nav" id="nv"><a class="logo" href="/"><span class="mark" aria-hidden="true">TJ</span>{{BRAND}}</a>
 <nav class="links" id="lk" aria-label="תפריט ראשי"><a class="l-job" href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}><svg class="i"><use href="#i-search"/></svg>חיפוש עבודה</a><a href="/map"{{ ' aria-current=page' if request.path == '/map' }}>ערים</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a>{% if not me %}<div class="m-o"><a class="btn ghost" href="/login">התחברות</a><a class="btn" href="/register">הרשמה</a></div>{% endif %}</nav>
@@ -3794,46 +4043,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 <footer data-v="{{ APP_VER }}"><div class="ft"><div><a class="logo" href="/"><span class="mark" aria-hidden="true">TJ</span>{{BRAND}}</a><p>העבודה הראשונה, בלי כאב ראש. לגילאי 14–21.</p></div><div><b>לנוער</b><a href="/jobs">חיפוש עבודה</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a></div><div><b>למעסיקים</b><a href="/employers">פרסום משרה</a><a href="/pricing">מחירים</a></div><div><b>האתר</b><a href="/support">תמיכה ויצירת קשר</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/accessibility">הצהרת נגישות</a></div></div>
 <div class="ft-c"><small>© {{BRAND}}</small><button type="button" class="mv" data-mv aria-pressed="false" hidden><span>עצירת התנועה</span><span>הפעלת התנועה</span></button></div></footer>
 <nav class="tabbar" aria-label="ניווט מהיר"><a href="/"{{ ' aria-current=page' if request.path == '/' }}><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/job') }}><svg class="i"><use href="#i-search"/></svg>חיפוש</a>{% if mode == 'employer' %}<a href="/employer/job/0"><svg class="i"><use href="#i-plus"/></svg>פרסום</a>{% else %}<a href="{{ '/me#saved' if me else '/login' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a>{% endif %}<a href="{{ '/employer' if mode == 'employer' else '/me' if me else '/login' }}"{{ ' aria-current=page' if request.path in ('/me', '/employer') }}><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
-<script src="/static/topo.js?v=1" defer></script><script>const $=s=>document.querySelector(s);
-
-const tc=()=>{$('#tc').content=getComputedStyle(document.body).backgroundColor};tc();
-$('#thm').onclick=()=>{const d=document.documentElement,n=d.dataset.theme==='dark'?'light':'dark';d.classList.add('nt');d.dataset.theme=n;tc();requestAnimationFrame(()=>requestAnimationFrame(()=>d.classList.remove('nt')));try{localStorage.setItem('th',n)}catch(e){}};
-$('#bg').onclick=()=>{const o=$('#lk').classList.toggle('open');$('#bg').setAttribute('aria-expanded',o)};
-document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if($('#lk').classList.contains('open')){$('#lk').classList.remove('open');$('#bg').setAttribute('aria-expanded','false');$('#bg').focus()}const u=$('.user.open');if(u){u.classList.remove('open');const b=u.querySelector('.ubtn');b.setAttribute('aria-expanded','false');b.focus()}});
-let lid=0;document.querySelectorAll('label:not([for])').forEach(l=>{if(l.querySelector('input,select,textarea'))return;let c=null;for(let n=l.nextElementSibling;n&&!c;n=n.nextElementSibling){if(n.tagName==='LABEL')break;c=n.matches('input:not([type=hidden]),select,textarea')?n:n.querySelector('input:not([type=hidden]),select,textarea')}if(c){if(!c.id)c.id='fld'+(++lid);l.htmlFor=c.id}});
-document.addEventListener('click',e=>{const u=$('.user');if(u&&!u.contains(e.target))u.classList.remove('open')});
-document.querySelectorAll('form[method="post" i]').forEach(f=>{const i=document.createElement('input');i.type='hidden';i.name='_t';i.value='{{ session.t }}';f.appendChild(i)});
-/* 11.3: כל הלחיצות מטופלות כאן ולא בתוך ה-HTML, כדי שמדיניות האבטחה (CSP) תוכל לחסום כל קוד שלא אנחנו כתבנו */
-document.addEventListener('click',e=>{const t=e.target.closest('[data-confirm],[data-rm],[data-open],[data-print],[data-pwt],[data-addhidden],[data-menu]');if(!t)return;const d=t.dataset;
-if('confirm' in d&&!confirm(d.confirm)){e.preventDefault();return}
-if('rm' in d)t.remove();if(d.open){const x=document.getElementById(d.open);if(x)x.open=true}if('print' in d)print();
-if('pwt' in d){const i=t.previousElementSibling,s=i.type=='password';i.type=s?'text':'password';t.setAttribute('aria-pressed',s)}
-if(d.addhidden&&t.form){const h=document.createElement('input');h.type='hidden';h.name=d.addhidden;h.value='1';t.form.appendChild(h)}
-if('menu' in d)t.setAttribute('aria-expanded',t.parentNode.classList.toggle('open'))});
-document.addEventListener('submit',e=>{const f=e.target,d=f.dataset;if('nosubmit' in d||('qconfirm' in d&&!confirm(d.q))){e.preventDefault();return}if('once' in d){if(d.s2){e.preventDefault();return}d.s2=1}},true);
-document.addEventListener('submit',e=>{const f=e.target,b=f.querySelector('button.heart');if(!b||!(f.getAttribute('action')||'').startsWith('/fav/')||!window.fetch)return;e.preventDefault();if(b.dataset.busy)return;b.dataset.busy=1;
-const set=on=>{b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)},was=b.classList.contains('on');set(!was);
-fetch(f.action,{method:'POST',body:new FormData(f),headers:{'X-TJ':'fav'},credentials:'same-origin'}).then(r=>{if(r.status!=204){set(was);location.href=r.url}}).catch(()=>{set(was);f.submit()}).finally(()=>delete b.dataset.busy)});
-(()=>{const K='cmp',en=document.documentElement.lang=='en',get=()=>{try{return(JSON.parse(localStorage.getItem(K))||[]).filter(x=>Number.isInteger(x)).slice(0,3)}catch(e){return[]}},put=a=>{try{localStorage.setItem(K,JSON.stringify(a))}catch(e){}};
-const paint=()=>{const a=get();document.querySelectorAll('.cmpb[data-cmp]').forEach(b=>{const on=a.includes(+b.dataset.cmp);b.setAttribute('aria-pressed',on);b.textContent=on?(en?'Comparing':'בהשוואה'):(en?'Compare':'השוואה')});
-let bar=document.getElementById('cmpbar');if(location.pathname=='/compare'||a.length<1||!document.querySelector('.cmpb')){if(bar)bar.remove();return}
-if(!bar){bar=document.createElement('div');bar.id='cmpbar';bar.className='cmpbar';bar.setAttribute('role','region');bar.setAttribute('aria-label',en?'Job comparison':'השוואת משרות');document.body.appendChild(bar)}
-bar.textContent='';const s=document.createElement('span');s.textContent=a.length<2?(en?'Pick one more job to compare':'בחרו עוד משרה להשוואה'):(en?a.length+' jobs selected':a.length+' משרות נבחרו');
-const g=document.createElement('a');g.className='btn sm';g.href='/compare?ids='+a.join(',');g.textContent=en?'Compare':'להשוואה';if(a.length<2)g.setAttribute('aria-disabled','true');
-const x=document.createElement('button');x.type='button';x.className='btn ghost sm';x.textContent=en?'Clear':'ניקוי';x.onclick=()=>{put([]);paint()};bar.append(s,g,x)};
-document.addEventListener('click',e=>{const b=e.target.closest('[data-cmp]');if(!b)return;e.preventDefault();const id=+b.dataset.cmp;let a=get();
-if(a.includes(id))a=a.filter(x=>x!=id);else{if(a.length>=3)a.shift();a.push(id)}put(a);if('cmpRm' in b.dataset){location.href='/compare?ids='+a.join(',');return}paint()});
-paint()})();
-document.addEventListener('change',e=>{if(e.target.matches('[data-autosubmit]'))e.target.form.submit()});
-document.addEventListener('input',e=>{const i=e.target;if(!i.matches('[data-otp]'))return;i.value=i.value.replace(/[^0-9]/g,'').slice(0,6);if(i.value.length==6&&!i.dataset.s){i.dataset.s=1;i.form.requestSubmit()}});
-document.querySelectorAll('select[data-other]').forEach(s=>{const i=s.nextElementSibling,f=u=>{const o=s.selectedOptions[0],on=!!(o&&o.dataset.o);i.hidden=!on;i.required=on;if(on&&u)i.focus()};s.addEventListener('change',()=>f(1));f(0)});
-const fl=$('#fl');if(fl&&innerWidth<900)fl.open=false;
-/* 15.0: תפריט שמתחזק בגלילה, חשיפת אזורים, ושלד טעינה בזמן חיפוש */
-{const n=$('#nv'),f=()=>n.classList.toggle('lift',scrollY>12);f();addEventListener('scroll',f,{passive:true})}
-{const r=document.querySelectorAll('.rv,.wg');if(!('IntersectionObserver' in window))r.forEach(x=>x.classList.add('in'));else{const o=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');o.unobserve(e.target)}}),{rootMargin:'0px 0px -8% 0px'});r.forEach(x=>o.observe(x))}}
-document.querySelectorAll('form[action="/jobs"]').forEach(f=>f.addEventListener('submit',()=>{f.querySelectorAll('input,select').forEach(i=>{if(!i.value&&i.name)i.disabled=true});const l=$('.lay');if(l)l.classList.add('loading')}));
-addEventListener('pageshow',e=>{if(e.persisted){document.querySelectorAll('form[action="/jobs"] :disabled').forEach(i=>i.disabled=false);const l=$('.lay');if(l)l.classList.remove('loading')}});
-if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));</script></body></html>"""
+<script src="/static/topo.js?v=1" defer></script><script src="/s/app-{{ JS_V }}.js" defer></script></body></html>"""
 
 T["card"] = """<article class="jb"><a class="stretch" href="/job/{{j.id}}" aria-label="{{j.title}}"></a>
 <div class="jb-h"><div class="jb-t"><b dir="auto">{{j.title}}</b><span class="jb-b">{{j.business}}{% if j.cnt %} ({{ '%.1f'|format(j.avg) }}★){% endif %}</span></div><form method="post" action="/fav/{{j.id}}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה"><svg class="i"><use href="#i-heart"/></svg></button></form></div>
@@ -3868,11 +4078,12 @@ T["jobs"] = """{% extends 'base' %}{% block c %}<section class="lp-top js-top"><
 <div><label>פורסם</label><select name="posted"><option value="">בכל זמן</option><option value="1" {{'selected' if a.posted=='1'}}>ביממה האחרונה</option><option value="7" {{'selected' if a.posted=='7'}}>בשבוע האחרון</option><option value="30" {{'selected' if a.posted=='30'}}>בחודש האחרון</option></select></div>
 <div class="jx-ck"><label><input type="checkbox" name="no_exp" value="1" {{'checked' if a.no_exp}}> ללא ניסיון</label><label><input type="checkbox" name="weekend" value="1" {{'checked' if a.weekend}}> סופ"ש/חופשות</label></div>
 <div class="jx-ac"><button class="btn">סינון</button><a class="btn ghost" href="/jobs">נקה</a></div></form></details>
-<section><div class="lp-h jx-h"><h2>{% if res|length == 1 %}משרה אחת נמצאה{% else %}{{res|length}} משרות נמצאו{% endif %}</h2>
+<section><div class="lp-h jx-h"><h2>{% if total == 1 %}משרה אחת נמצאה{% else %}{{total}} משרות נמצאו{% endif %}</h2>
 <select name="sort" form="ff" style="width:auto" aria-label="מיון התוצאות (הרשימה מתעדכנת מיד אחרי הבחירה)" data-autosubmit><option value="new">החדשות ביותר</option><option value="pay" {{'selected' if a.sort=='pay'}}>השכר הגבוה ביותר</option><option value="near" {{'selected' if a.sort=='near'}}>הקרובות אליי</option><option value="rel" {{'selected' if a.sort=='rel'}}>הכי מתאימות לי</option></select></div>
 
 {% set ac = a.city if a.city in CITY_URL else '' %}{% set at = a.jtype if a.jtype in TYPE_URL else '' %}
 {% if res %}<div class="sv"><div class="jlist" id="jl">{% for j in res %}{% include 'card' %}{% endfor %}</div><aside class="jpv" id="jpv" hidden aria-labelledby="pv-t"></aside></div>
+{% if pgs > 1 %}<nav class="pgr" aria-label="עמודי תוצאות">{% if prev %}<a href="{{prev}}" rel="prev">לעמוד הקודם</a>{% endif %}<span aria-current="page"><bdi dir="ltr">{{pg}} / {{pgs}}</bdi></span>{% if nxt %}<a href="{{nxt}}" rel="next">לעמוד הבא</a>{% endif %}</nav>{% endif %}
 <script>(()=>{const mq=matchMedia('(min-width:1180px)'),lay=document.querySelector('.lay'),pv=document.getElementById('jpv'),jl=document.getElementById('jl'),fl=document.getElementById('fl'),cache=new Map();let cur=0,ctl;
 const card=id=>jl.querySelector('.stretch[href$="/'+id+'"]')?.closest('.jb');
 async function show(id,push){if(id==cur)return;cur=id;jl.querySelectorAll('.jb.sel').forEach(c=>{c.classList.remove('sel');c.querySelector('.stretch').removeAttribute('aria-current')});const c=card(id);if(c){c.classList.add('sel');c.querySelector('.stretch').setAttribute('aria-current','true')}
@@ -4105,7 +4316,7 @@ T["a11y"] = """{% extends 'base' %}{% block c %}<article class="doc gdoc"><h1>ה
 <h2>רכז/ת הנגישות</h2><ul>{% if A11Y_NAME %}<li>שם: {{ A11Y_NAME }}</li>{% endif %}{% if A11Y_PHONE %}<li>טלפון: <a href="tel:{{ A11Y_PHONE }}" dir="ltr">{{ A11Y_PHONE }}</a></li>{% endif %}{% if SUPPORT %}<li>אימייל: <a href="mailto:{{ SUPPORT }}" dir="ltr">{{ SUPPORT }}</a></li>{% endif %}<li>טופס פנייה: <a href="/support">דף התמיכה ויצירת קשר</a> (לבחור בנושא "נגישות")</li></ul>
 </article>{% endblock %}"""
 
-T["err"] = """{% extends 'base' %}{% block c %}<div class="doc errx"><h1>{{ 'הדף לא נמצא' if code == 404 else 'משהו השתבש' }}</h1><p>{{msg|tr}}</p>
+T["err"] = """{% extends 'base' %}{% block c %}<div class="doc errx"><h1>{{ head or ('הדף לא נמצא' if code == 404 else 'משהו השתבש') }}</h1><p>{{msg|tr}}</p>
 <p class="ms"><a href="/">חזרה לדף הבית</a><a href="/jobs">חיפוש משרות</a>{% if code == 404 %}<a href="/surprise" rel="nofollow">משרה אקראית</a>{% endif %}</p><p class="mut sm"><span>שגיאה</span> <b class="err-n">{{ code }}</b></p></div>{% endblock %}"""
 
 EX = dict(l.split(" => ") for l in """
@@ -4413,6 +4624,31 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 הרשמה חינם לבני נוער => Sign up free as a teen
 תפתיע אותי => Surprise me
 הכי מתאימות לי => Best match for me
+לעמוד הקודם => Previous page
+לעמוד הבא => Next page
+עמודי תוצאות => Result pages
+החלפת סיסמה => Change password
+הסיסמה הנוכחית => Current password
+לפחות 8 תווים. שאר המכשירים שמחוברים לחשבון יתנתקו. => At least 8 characters. Other devices signed in to this account will be signed out.
+החלפת הסיסמה => Change password
+הסיסמה הוחלפה. כל שאר המכשירים נותקו מהחשבון. => Password changed. All other devices were signed out.
+הסיסמה ארוכה מדי (עד 200 תווים). => The password is too long (up to 200 characters).
+הסיסמה הזו קלה מדי לניחוש. בחרו סיסמה אחרת, למשל שלוש מילים ומספר. => This password is too easy to guess. Choose another one, for example three words and a number.
+המשרה הזו נסגרה => This job is closed
+המעסיק הפסיק לקבל מועמדויות. יש עוד משרות פתוחות שכדאי לראות. => The employer stopped accepting applications. There are other open jobs worth a look.
+הבקשה לא תקינה => Bad request
+משהו בטופס או בכתובת לא היה תקין. חזרו לדף הקודם ונסו שוב. => Something in the form or the address was not valid. Go back and try again.
+אין גישה לדף => No access to this page
+הדף הזה שייך לחשבון אחר או דורש הרשאה מיוחדת. => This page belongs to another account or needs special permission.
+הדף לא נפתח ישירות => This page cannot be opened directly
+הכתובת הזו עובדת רק מתוך כפתור באתר. חזרו לדף הקודם ונסו שוב. => This address only works from a button on the site. Go back and try again.
+יותר מדי פעולות => Too many actions
+עשיתם הרבה פעולות בזמן קצר. חכו כמה דקות ונסו שוב. => You did a lot in a short time. Wait a few minutes and try again.
+זו משרה שפרסמת בעצמך, ולכן אי אפשר להגיש אליה מועמדות. => You posted this job yourself, so you cannot apply to it.
+עדכנתם את פרטי העסק הרבה פעמים בשעה האחרונה. נסו שוב מאוחר יותר. => You updated the business details many times in the last hour. Try again later.
+שמרתם הרבה משרות בשעה האחרונה. נסו שוב מאוחר יותר. => You saved many jobs in the last hour. Try again later.
+ההזמנה הזו כבר סגורה. פתחו את דף התשלום מחדש. => This order is already closed. Open the payment page again.
+חיברנו את החשבון ל-Google. מטעמי אבטחה הסיסמה הקודמת בוטלה: נכנסים עם Google, או בוחרים סיסמה חדשה ב"שכחתי סיסמה". => Your account is now linked to Google. For security, the old password was cancelled: sign in with Google, or choose a new password with "Forgot password".
 עצירת התנועה => Pause motion
 הפעלת התנועה => Play motion
 מחפשים עובדים? => Hiring?
@@ -6074,6 +6310,8 @@ def _hov(css):
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "design.css"), encoding="utf-8") as _f:
     CSS = _hov(_css_min(_f.read()))
 CSS_V = hashlib.sha256(CSS.encode()).hexdigest()[:10]
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "site.js"), encoding="utf-8") as _f: SITE_JS = _f.read()
+JS_V = hashlib.sha256(SITE_JS.encode()).hexdigest()[:10]
 MANIFEST = {"name": "TeenJobs – עבודה לנוער", "short_name": "TeenJobs", "description": "משרות לבני נוער בגילאי 14–21, ליד הבית.",
             "start_url": "/?utm_source=pwa", "scope": "/", "display": "standalone", "dir": "rtl", "lang": "he",
             "background_color": "#020B10", "theme_color": "#020B10",
@@ -6123,6 +6361,23 @@ def app_css(v):
     r.headers["Cache-Control"] = "public, max-age=31536000, immutable" if v == CSS_V else "no-cache"
     return r
 
+@app.route("/s/app-<v>.js")
+def app_js(v):
+    r = app.response_class(SITE_JS, mimetype="text/javascript")
+    r.headers["Cache-Control"] = "public, max-age=31536000, immutable" if v == JS_V else "no-cache"
+    return r
+
+# אילו דפים הדפדפן רשאי להביא מראש כשהעכבר עומד על הקישור (או כשהאצבע נוגעת). רק דפי קריאה: שום כתובת שמשנה משהו לא ברשימה
+_SPEC = json.dumps({"prefetch": [{"where": {"or": [{"href_matches": p} for p in ("/", "/jobs", "/jobs/*", "/guides", "/guides/*", "/map", "/faq", "/employers", "/pricing")]}, "eagerness": "moderate"},
+                                 {"where": {"href_matches": "/job/:id(\\d+)"}, "eagerness": "conservative"}]})
+@app.route("/s/spec.json")
+def spec_rules():
+    r = app.response_class(_SPEC, mimetype="application/speculationrules+json"); r.headers["Cache-Control"] = "public, max-age=86400"; return r
+
+def _csrf_field(t):
+    """אסימון האבטחה נכנס לכל טופס כבר בשרת. קודם JavaScript הוסיף אותו, וטופס שנשלח לפני שהדף סיים להיטען החזיר "הדף פג תוקף"."""
+    return re.sub(r'(<form\b[^>]*\bmethod="post"[^>]*>)', r'\1<input type="hidden" name="_t" value="{{ session.t }}">', t)
+
 def _a11y_labels(t):
     """נגישות: <label>טקסט</label> שצמוד לשדה בלי for/id לא מוקרא ע"י קורא מסך. מצמידים לשדה aria-label עם אותו טקסט."""
     def fix(m):
@@ -6130,7 +6385,7 @@ def _a11y_labels(t):
         if '"' in lbl: return m.group(0)
         return f'<label>{lbl}</label>{sp}<{tag} aria-label="{lbl.strip()}"'
     return re.sub(r'<label>([^<>]{1,80}?)</label>(\s*)<(input|select|textarea)(?=[\s>])(?![^>]*aria-label)', fix, t)
-T = {n: _a11y_labels(t) for n, t in T.items()}
+T = {n: _csrf_field(_a11y_labels(t)) for n, t in T.items()}
 
 T_all = dict(T)
 def en_tpl(t):
