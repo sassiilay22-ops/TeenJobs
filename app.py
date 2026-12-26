@@ -189,6 +189,8 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("employers", "subscription_plan TEXT DEFAULT 'free' CHECK (subscription_plan IN ('free','basic','enterprise'))"),
             ("employers", "flagged INTEGER DEFAULT 0"), ("employers", "review_flags TEXT"),
             ("jobs", "branch_id INTEGER"),
+            ("jobs", "review_token TEXT"),
+            ("employers", "review_revision BIGINT NOT NULL DEFAULT 0"),
             ("employers", "paid_tier TEXT"),
             ("users", "terms_at TEXT"),
             ("users", "google_sub TEXT"),
@@ -1367,8 +1369,10 @@ def ai_review(kind, text, search=False, facts=""):
     except Exception as err:
         print("⚠ בדיקת Claude נכשלה:", err); return None
 
-def _ai_job(jid):
-    j = q("SELECT j.*, e.business, e.about, e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.id=?", (jid,), True)
+def _ai_job(jid, token):
+    j = q("""SELECT j.*, e.business, e.about, e.verified, e.review_revision FROM jobs j
+             JOIN employers e ON e.user_id=j.employer_id WHERE j.id=? AND j.review_token=?""", (jid, token), True)
+    if not j: return "stale"
     cols = ("business", "about", "title", "jtype", "city", "min_age", "start_h", "end_h", "wage", "wage_period", "days", "duration", "description", "requirements")
     r = ai_review("משרה", "\n".join(f"{k}: {j[k]}" for k in cols))
     if not r: return None
@@ -1376,9 +1380,19 @@ def _ai_job(jid):
     # רק אישור ברור של מעסיק שכבר אימתת מתפרסם לבד. מעסיק חדש (גם אם Claude אישר) מחכה לאישור שלך,
     # כך שאי אפשר לפתוח עסק מומצא ולהעלות משרה ישר לאתר
     publish = v == "approve" and risk <= 30 and AI_AUTO_APPROVE and bool(j["verified"])
-    ex("UPDATE jobs SET ai_verdict=?, ai_note=?, approved=? WHERE id=?",
-       (v, f"{risk}/100 · {note}", -1 if v == "reject" else (1 if publish else 0), jid))
-    if publish: job_live(jid)
+    update = "UPDATE jobs SET ai_verdict=?, ai_note=?, approved=?"
+    args = (v, f"{risk}/100 · {note}", -1 if v == "reject" else int(publish))
+    if publish:
+        update += ", renewed=?, stale_sent=NULL"
+        args += (int(time.time()),)
+    # Hold the employer row stable until the job write commits. SQLite serializes writers.
+    employer_guard = """SELECT 1 FROM employers WHERE user_id=jobs.employer_id
+                        AND review_revision=? AND verified=?"""
+    if PG: employer_guard += " FOR SHARE"
+    if not ex_n(update + f" WHERE id=? AND review_token=? AND EXISTS ({employer_guard})",
+                args + (jid, token, j["review_revision"], j["verified"])):
+        return "stale"
+    if publish: job_live(jid, (token, j["review_revision"]))
     if v == "reject":
         flash("הבדיקה האוטומטית זיהתה בעיה במשרה: " + note)
         em = q("SELECT email FROM users WHERE id=?", (j["employer_id"],), True)
@@ -1437,8 +1451,10 @@ def _ai_emp(uid):
         ok = int(v == "approve" and risk <= 30)
         note += f" · Claude: {v} {risk}/100 · {why}"
     elif AI_ON: note += " · בדיקת Claude נכשלה (ראו לוגים)"
-    ex("UPDATE employers SET ai_note=?, ai_ok=? WHERE user_id=?", (note[:700], ok, uid))
-    if ok and AI_AUTO_VERIFY: ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=?", (uid,))
+    update = "UPDATE employers SET ai_note=?, ai_ok=?"
+    if ok and AI_AUTO_VERIFY:
+        update += ", verified=1, verification_status='verified', review_revision=review_revision+1"
+    ex(update + " WHERE user_id=? AND review_revision=?", (note[:700], ok, uid, e["review_revision"]))
 
 def verify_async(uid):
     """מריץ את האימות ברקע, כדי שהשמירה לא תיתקע (חיפוש ברשת יכול לקחת יותר מה-timeout של gunicorn)."""
@@ -2289,12 +2305,17 @@ def _alert_ser(): return URLSafeTimedSerializer(app.secret_key, salt="alerts-off
 def alert_ok_city(c): return c if c in CITY_URL else ""
 def alert_ok_type(t): return t if t in TYPE_URL else ""
 
-def job_live(jid):
+def job_live(jid, review=None):
     """נקרא כשמשרה עולה לאוויר. שולח מייל לכל מי שההתראה שלו מתאימה, פעם אחת בלבד לכל משרה."""
-    ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))      # השעון של "עדיין רלוונטית?" מתחיל מחדש
+    if review is None:
+        ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))
     try:
         if q("SELECT 1 FROM alert_log WHERE job_id=?", (jid,), True): return
-        j = q(JOB_SQL + "AND j.id=?", (jid,), True)
+        sql, args = JOB_SQL + "AND j.id=?", (jid,)
+        if review is not None:
+            sql += " AND j.review_token=? AND e.review_revision=? AND e.verified=1"
+            args += review
+        j = q(sql, args, True)
         if not j: return
         # משאירים תמיד 80 מיילים ליום לקודי כניסה, איפוס סיסמה והודעות. קודם משרה אחת יכלה לשרוף את כל המכסה היומית
         sent_today = (q("SELECT n FROM stats WHERE d=? AND k='mail'", (il_day(),), True) or {"n": 0})["n"]
@@ -2368,7 +2389,7 @@ def report(jid):
     ex("INSERT INTO reports(job_id,user_id,reason) VALUES(?,?,?)", (jid, uid, reason))
     n = q("SELECT COUNT(DISTINCT user_id) c FROM reports WHERE job_id=?", (jid,), True)["c"]
     hidden = n >= (1 if not j["verified"] else REPORT_LIMIT)     # מעסיק לא מאומת: יורדת כבר מהדיווח הראשון
-    if hidden: ex("UPDATE jobs SET approved=0 WHERE id=? AND approved=1", (jid,))      # יורדת מהאתר וחוזרת לרשימת הממתינות בניהול
+    if hidden: ex("UPDATE jobs SET approved=CASE WHEN approved=1 THEN 0 ELSE approved END, review_token=NULL WHERE id=?", (jid,))      # יורדת מהאתר וחוזרת לרשימת הממתינות בניהול
     who = q("SELECT email FROM users WHERE id=?", (uid,), True)
     mail_async(ADMIN_EMAIL, f"{BRAND} – דיווח על משרה: {j['title']}",
                f"התקבל דיווח על משרה ({n} דיווחים עד כה).\nסיבת הדיווח: {reason or 'לא צוינה'}\nמדווח: {who['email'] if who else '?'}\n"
@@ -2530,7 +2551,7 @@ def stale_jobs(now=None):
     ask = [j for j in rows if not j["stale_sent"] and now - j["renewed"] >= STALE_DAYS * DAY]
     off = [j for j in rows if j["stale_sent"] and now - j["stale_sent"] >= STALE_GRACE * DAY]
     ex_in("UPDATE jobs SET stale_sent=? WHERE id IN ({in})", [j["id"] for j in ask], (now,))
-    ex_in("UPDATE jobs SET active=0 WHERE id IN ({in})", [j["id"] for j in off])
+    ex_in("UPDATE jobs SET active=0, review_token=NULL WHERE id IN ({in})", [j["id"] for j in off])
     ask_ids = {j["id"] for j in ask}
     for j in ask + off:
         keep = f"{site()}/job/keep/{_keep_ser().dumps(j['id'])}"
@@ -2551,7 +2572,7 @@ def job_keep(tok):
     except (BadData, ValueError, TypeError): flash("הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק."); return redirect("/employer")
     j = q("SELECT id, title, approved FROM jobs WHERE id=?", (jid,), True)
     if not j: flash("המשרה הזו כבר לא קיימת."); return redirect("/")
-    ex("UPDATE jobs SET active=1, renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))
+    ex("UPDATE jobs SET active=1, renewed=?, stale_sent=NULL, review_token=NULL WHERE id=?", (int(time.time()), jid))
     flash(f"המשרה \"{j['title']}\" נשארת באתר לעוד חודש.")
     return redirect(f"/job/{jid}" if j["approved"] == 1 else "/employer")
 
@@ -3032,10 +3053,13 @@ def employer():
             old_reg = "" if (emp["reg_no"] or "").strip().lower() in ("פרטי", "private") else (emp["reg_no"] or "")
             same = emp["business"] == bz and old_reg == reg and emp_kind(emp) == kind
             ver, vs = (emp["verified"], vstatus(emp)) if same else (0, "pending")      # שינוי בזהות העסק = אימות מחדש
-            ex("""UPDATE employers SET verified=?, verification_status=?, business=?, city=?, about=?, reg_no=?, account_type=?, business_size=?,
+            saved = ex_n("""UPDATE employers SET verified=?, verification_status=?, business=?, city=?, about=?, reg_no=?, account_type=?, business_size=?,
                   branch_count=?, category=?, flagged=CASE WHEN ?<>'' THEN 1 ELSE COALESCE(flagged,0) END,
-                  review_flags=CASE WHEN ?<>'' THEN ? ELSE review_flags END WHERE user_id=?""",
-               (ver, vs, bz, city, about, reg, kind, c["business_size"], c["branch_count"], cat, flags, flags, flags, uid))
+                  review_flags=CASE WHEN ?<>'' THEN ? ELSE review_flags END, review_revision=review_revision+1
+                  WHERE user_id=? AND review_revision=?""",
+               (ver, vs, bz, city, about, reg, kind, c["business_size"], c["branch_count"], cat, flags, flags, flags, uid, emp["review_revision"]))
+            if not saved:
+                flash("פרטי העסק השתנו. נסו לשמור שוב."); return redirect("/employer")
         else:      # חשבון חדש מתחיל כלא משולם, אלא אם המנהל נתן לאימייל הזה כניסה חינם
             em = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
             free = int(bool(q("SELECT 1 FROM free_passes WHERE email=?", ((em or "").lower(),), True)))
@@ -3231,11 +3255,16 @@ def job_form(jid):
              " ".join(f.get("address", "").split())[:80], bid)
         v += (int(f["max_age"]) if (f.get("max_age") or "").strip().isdigit() else None,)
         cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,branch_id=?,max_age=?,approved=0"
-        if jid: ex(f"UPDATE jobs SET {cols} WHERE id=?", v + (jid,)); jx = jid
-        else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
+        token = secrets.token_hex(16)
+        if jid:
+            ex(f"UPDATE jobs SET {cols}, review_token=?, ai_verdict=NULL, ai_note=NULL WHERE id=? AND employer_id=?", v + (token, jid, uid))
+            jx = jid
+        else:
+            jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,employer_id,review_token,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid, token))
         hit("job:%d" % uid)
         if not jid: drop_draft()
-        verdict = _ai_job(jx)
+        verdict = _ai_job(jx, token)
+        if verdict == "stale": return redirect("/employer")
         if verdict == "published": flash("המשרה פורסמה באתר.")
         elif verdict != "reject":      # ספק או שה-AI לא זמין – מחכה לאישור ידני, והמנהל מקבל מייל
             mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + job_brief(jx))
@@ -3262,7 +3291,7 @@ def copy_job(jid):
 @app.route("/employer/job/<int:jid>/toggle", methods=["POST"])
 @need("employer")
 def toggle(jid):
-    ex("UPDATE jobs SET active=1-active WHERE id=? AND employer_id=?", (jid, session["uid"]))
+    ex("UPDATE jobs SET active=1-active, review_token=NULL WHERE id=? AND employer_id=?", (jid, session["uid"]))
     ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=? AND employer_id=? AND active=1", (int(time.time()), jid, session["uid"]))
     return redirect("/employer")
 
@@ -3488,23 +3517,26 @@ def admin_action(f):
         ex("DELETE FROM free_passes WHERE email=?", (f.get("email", "").strip().lower(),)); flash("הכניסה החינמית בוטלה (עסק שכבר נרשם נשאר פטור; אפשר לסמן אותו כלא שילם)."); return True
     if not n: return False
     if act == "approve":                   # אישור משרה (ומנקה דיווחים ישנים כדי שלא תרד שוב מיד)
-        ex("UPDATE jobs SET approved=1, active=1 WHERE id=?", (n,)); ex("DELETE FROM reports WHERE job_id=?", (n,)); notify_decision(n, True); job_live(n)
+        ex("UPDATE jobs SET approved=1, active=1, review_token=NULL WHERE id=?", (n,)); ex("DELETE FROM reports WHERE job_id=?", (n,)); notify_decision(n, True); job_live(n)
         if f.get("verify_emp"):
-            ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=(SELECT employer_id FROM jobs WHERE id=?)", (n,))
+            ex("UPDATE employers SET verified=1, verification_status='verified', review_revision=review_revision+1 WHERE user_id=(SELECT employer_id FROM jobs WHERE id=?)", (n,))
         flash("המשרה אושרה ופורסמה.")
-    elif act == "reject": ex("UPDATE jobs SET approved=-1 WHERE id=?", (n,)); notify_decision(n, False); flash("המשרה נדחתה.")
-    elif act == "hide": ex("UPDATE jobs SET approved=0 WHERE id=?", (n,)); flash("המשרה הורדה מהאתר וממתינה לבדיקה.")
+    elif act == "reject": ex("UPDATE jobs SET approved=-1, review_token=NULL WHERE id=?", (n,)); notify_decision(n, False); flash("המשרה נדחתה.")
+    elif act == "hide": ex("UPDATE jobs SET approved=0, review_token=NULL WHERE id=?", (n,)); flash("המשרה הורדה מהאתר וממתינה לבדיקה.")
     elif act == "delete_job": purge_job(n); flash("המשרה נמחקה לגמרי.")
-    elif act == "recheck_job": _ai_job(n); flash("Claude בדק את המשרה שוב.")
+    elif act == "recheck_job":
+        token = secrets.token_hex(16)
+        if ex_n("UPDATE jobs SET review_token=? WHERE id=?", (token, n)):
+            if _ai_job(n, token) != "stale": flash("Claude בדק את המשרה שוב.")
     elif act == "dismiss": ex("DELETE FROM reports WHERE job_id=?", (n,)); flash("הדיווחים נוקו.")
-    elif act == "verify": ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=?", (n,)); flash("העסק סומן כמאומת. מעכשיו משרות שלו שעוברות את בדיקת Claude יתפרסמו לבד.")
-    elif act == "unverify": ex("UPDATE employers SET verified=0, verification_status='pending' WHERE user_id=?", (n,)); flash("האימות בוטל.")
+    elif act == "verify": ex("UPDATE employers SET verified=1, verification_status='verified', review_revision=review_revision+1 WHERE user_id=?", (n,)); flash("העסק סומן כמאומת. מעכשיו משרות שלו שעוברות את בדיקת Claude יתפרסמו לבד.")
+    elif act == "unverify": ex("UPDATE employers SET verified=0, verification_status='pending', review_revision=review_revision+1 WHERE user_id=?", (n,)); flash("האימות בוטל.")
     elif act == "vstatus":                 # סטטוס אימות: רק המנהל יכול לשנות
         v = f.get("v", "")
         if v not in V_STATUSES: flash("סטטוס אימות לא תקין."); return True
         old = q("SELECT verified, verification_status FROM employers WHERE user_id=?", (n,), True)
         if not old: flash("העסק לא נמצא."); return True
-        ex("UPDATE employers SET verification_status=?, verified=? WHERE user_id=?", (v, int(v == "verified"), n))
+        ex("UPDATE employers SET verification_status=?, verified=?, review_revision=review_revision+1 WHERE user_id=?", (v, int(v == "verified"), n))
         if v == "rejected" and vstatus(old) != v: refund_alert(n, "העסק נדחה באימות. דף התשלום מבטיח החזר מלא לעסק שלא אושר לפרסום.")
         if v in ("verified", "rejected") and vstatus(old) != v:
             u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (n,), True)
@@ -6271,6 +6303,7 @@ EX.update(dict(l.split(" => ") for l in """
 כישורים => Skills
 ניסיון => Experience
 קצת עליי => About me
+פרטי העסק השתנו. נסו לשמור שוב. => The employer profile changed. Please try saving again.
 Claude בדק את המשרה שוב. => Claude rechecked the job.
 אי אפשר לחסום מנהל. => You can't block an admin.
 האימות בוטל. => Verification removed.
