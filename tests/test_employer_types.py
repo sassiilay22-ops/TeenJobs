@@ -1,5 +1,8 @@
 """סיווג מעסיקים: עסק קטן / רשת / מעסיק פרטי, סניפים, הרשאות וניהול."""
 import sqlite3
+from types import SimpleNamespace
+
+import pytest
 
 
 def _emp(mod, uid):
@@ -159,6 +162,69 @@ def test_admin_review_tools(client, make, mod, sent):
     adm.post("/admin", {"act": "unflag", "id": str(uid)}); assert not _emp(mod, uid)["flagged"]
     adm.post("/admin", {"act": "delete_emp", "id": str(uid)})
     assert not mod.q("SELECT 1 FROM branches WHERE employer_id=?", (uid,), True)
+
+
+def test_profile_save_preserves_concurrent_admin_decision(client, make, mod, monkeypatch):
+    email, uid = make.employer()
+    c = client(ip="10.60.1.1").login(email, "employer")
+    adm = client().login("", admin=True)
+    classify = mod.classify
+
+    def classify_after_decision(*args, **kwargs):
+        adm.post("/admin", {"act": "unverify", "id": str(uid)})
+        return classify(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "classify", classify_after_decision)
+    monkeypatch.setattr(mod, "verify_async", lambda *args: None)
+    c.post("/employer", _biz(about="בית קפה שכונתי"))
+    e = _emp(mod, uid)
+    assert (e["about"], e["verified"], e["verification_status"]) == ("בית קפה שכונתי", 0, "pending")
+
+
+@pytest.mark.parametrize("change", ["identity", "description", "revoke", "reject", "queued_revoke", "none"])
+def test_background_review_requires_current_revision(client, make, mod, monkeypatch, change):
+    c, uid = _new_employer(make, mod, client, "10.60.1.2")
+    adm = client().login("", admin=True)
+    queued, reviewed = [], []
+
+    def thread(target, daemon):
+        if target.__qualname__ == "verify_async.<locals>.run":
+            return SimpleNamespace(start=lambda: queued.append(target))
+        return real_thread(target=target, daemon=daemon)
+
+    real_thread = mod.threading.Thread
+    monkeypatch.setattr(mod, "threading", SimpleNamespace(Thread=thread))
+    monkeypatch.setattr(mod, "AI_AUTO_VERIFY", True)
+    monkeypatch.setattr(mod, "registry_check", lambda reg: ("private", "Registry fixture"))
+
+    def review(*args, **kwargs):
+        reviewed.append(True)
+        if change == "identity":
+            c.post("/employer", _biz(business="המאפייה של רון"))
+        elif change == "description":
+            c.post("/employer", _biz(about="בית קפה שכונתי"))
+        elif change == "revoke":
+            adm.post("/admin", {"act": "unverify", "id": str(uid)})
+        elif change == "reject":
+            adm.post("/admin", {"act": "vstatus", "id": str(uid), "v": "rejected"})
+        return "approve", 0, "Review fixture", {}
+
+    monkeypatch.setattr(mod, "ai_review", review)
+    c.post("/employer", _biz())
+    if change == "queued_revoke":
+        adm.post("/admin", {"act": "unverify", "id": str(uid)})
+    queued.pop(0)()
+    e = _emp(mod, uid)
+    if change == "queued_revoke":
+        assert not reviewed
+    else:
+        assert reviewed == [True]
+    if change == "none":
+        assert (e["verified"], e["verification_status"], e["ai_ok"]) == (1, "verified", 1)
+    else:
+        assert (e["verified"], e["verification_status"], e["ai_ok"]) == (
+            0, "rejected" if change == "reject" else "pending", 0)
+        assert "Review fixture" not in (e["ai_note"] or "")
 
 
 def test_migration_is_safe_and_repeatable(mod):
