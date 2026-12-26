@@ -186,6 +186,7 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("employers", "branch_count TEXT CHECK (branch_count IN ('1','2-3','4-10','11+'))"),
             ("employers", "category TEXT"),
             ("employers", "verification_status TEXT CHECK (verification_status IN ('unverified','pending','verified','rejected'))"),
+            ("employers", "review_token TEXT"),
             ("employers", "subscription_plan TEXT DEFAULT 'free' CHECK (subscription_plan IN ('free','basic','enterprise'))"),
             ("employers", "flagged INTEGER DEFAULT 0"), ("employers", "review_flags TEXT"),
             ("jobs", "branch_id INTEGER"),
@@ -1421,8 +1422,10 @@ def registry_check(reg_no):
            f" · התאגדה: {c.get('תאריך התאגדות') or '?'}" + (" · רשומה כחברה מפרה" if (c.get("מפרה") or "").strip() else ""))
     return ("active" if status == "פעילה" else "inactive"), txt
 
-def _ai_emp(uid):
-    e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+EMP_REVIEW_PENDING = "⏳ בבדיקה אוטומטית…"
+
+def _ai_emp(uid, token):
+    e = q("SELECT * FROM employers WHERE user_id=? AND review_token=?", (uid, token), True)
     if not e: return
     code, fact = registry_check(e["reg_no"])
     note = {"active": "✔ ", "invalid": "✖ ", "missing": "✖ ", "inactive": "✖ "}.get(code, "• ") + fact
@@ -1437,19 +1440,25 @@ def _ai_emp(uid):
         ok = int(v == "approve" and risk <= 30)
         note += f" · Claude: {v} {risk}/100 · {why}"
     elif AI_ON: note += " · בדיקת Claude נכשלה (ראו לוגים)"
-    ex("UPDATE employers SET ai_note=?, ai_ok=? WHERE user_id=?", (note[:700], ok, uid))
-    if ok and AI_AUTO_VERIFY: ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=?", (uid,))
+    grant = int(ok and AI_AUTO_VERIFY)
+    ex("""UPDATE employers SET ai_note=?, ai_ok=?,
+          verified=CASE WHEN ?=1 THEN 1 ELSE verified END,
+          verification_status=CASE WHEN ?=1 THEN 'verified' ELSE verification_status END
+          WHERE user_id=? AND review_token=?""", (note[:700], ok, grant, grant, uid, token))
 
-def verify_async(uid):
+def verify_async(uid, token=None):
     """מריץ את האימות ברקע, כדי שהשמירה לא תיתקע (חיפוש ברשת יכול לקחת יותר מה-timeout של gunicorn)."""
-    ex("UPDATE employers SET ai_note=?, ai_ok=0 WHERE user_id=?", ("⏳ בבדיקה אוטומטית…", uid))
+    if token is None:  # Admin recheck starts a new review of the current profile.
+        token = secrets.token_hex(16)
+        if not ex_n("UPDATE employers SET review_token=?, ai_note=?, ai_ok=0 WHERE user_id=?",
+                    (token, EMP_REVIEW_PENDING, uid)): return
     base = site()
     def run():
         with app.app_context():
-            try: _ai_emp(uid)
+            try: _ai_emp(uid, token)
             except Exception as err: print("⚠ אימות העסק נכשל:", err)
             try:      # מייל למנהל על כל פרופיל עסק שנשמר, עם ממצאי הבדיקה האוטומטית
-                e = q("SELECT business, city, reg_no, ai_note, verified FROM employers WHERE user_id=?", (uid,), True)
+                e = q("SELECT business, city, reg_no, ai_note, verified FROM employers WHERE user_id=? AND review_token=?", (uid, token), True)
                 if e and ADMIN_EMAIL and not e["verified"]:
                     send_mail(ADMIN_EMAIL, f"{BRAND} – עסק ממתין לאימות: {e['business']}",
                               f"פרופיל עסק נשמר וממתין לאימות שלך.\nשם: {e['business']}\nעיר: {e['city']}\nמספר עוסק: {e['reg_no'] or 'לא צוין'}\n"
@@ -3028,21 +3037,35 @@ def employer():
             flash(f"יש לכם {nb} סניפים פעילים, יותר ממה שבחרתם. בחרו מספר סניפים גדול יותר, או השביתו סניפים."); return redirect("/employer")
         c = classify(kind, br, reg, prev=emp)
         flags = " · ".join(c["flags"]); city = pick(f, "city", CITIES)
+        # Rotate the token in the profile write so a delayed worker cannot claim a newer save.
+        token = secrets.token_hex(16)
         if emp:
-            old_reg = "" if (emp["reg_no"] or "").strip().lower() in ("פרטי", "private") else (emp["reg_no"] or "")
-            same = emp["business"] == bz and old_reg == reg and emp_kind(emp) == kind
-            ver, vs = (emp["verified"], vstatus(emp)) if same else (0, "pending")      # שינוי בזהות העסק = אימות מחדש
-            ex("""UPDATE employers SET verified=?, verification_status=?, business=?, city=?, about=?, reg_no=?, account_type=?, business_size=?,
+            # Compare with the row being updated, so a concurrent decision is preserved for the same identity.
+            same = """business=? AND (CASE WHEN LOWER(TRIM(COALESCE(reg_no,''))) IN ('פרטי','private')
+                         THEN '' ELSE COALESCE(reg_no,'') END)=?
+                         AND (CASE WHEN account_type='private' THEN 'private' ELSE 'business' END)=?"""
+            identity = (bz, reg, kind)
+            ex(f"""UPDATE employers SET verified=CASE WHEN {same} THEN verified ELSE 0 END,
+                  verification_status=CASE WHEN {same} THEN
+                      CASE WHEN verified=1 THEN 'verified'
+                           WHEN verification_status IN ('unverified','pending','rejected') THEN verification_status
+                           ELSE 'pending' END
+                      ELSE 'pending' END,
+                  business=?, city=?, about=?, reg_no=?, account_type=?, business_size=?,
                   branch_count=?, category=?, flagged=CASE WHEN ?<>'' THEN 1 ELSE COALESCE(flagged,0) END,
-                  review_flags=CASE WHEN ?<>'' THEN ? ELSE review_flags END WHERE user_id=?""",
-               (ver, vs, bz, city, about, reg, kind, c["business_size"], c["branch_count"], cat, flags, flags, flags, uid))
+                  review_flags=CASE WHEN ?<>'' THEN ? ELSE review_flags END, review_token=?, ai_note=?, ai_ok=0
+                  WHERE user_id=?""",
+               (*identity, *identity, bz, city, about, reg, kind, c["business_size"], c["branch_count"], cat,
+                flags, flags, flags, token, EMP_REVIEW_PENDING, uid))
         else:      # חשבון חדש מתחיל כלא משולם, אלא אם המנהל נתן לאימייל הזה כניסה חינם
             em = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
             free = int(bool(q("SELECT 1 FROM free_passes WHERE email=?", ((em or "").lower(),), True)))
             ex("""INSERT INTO employers(user_id,business,city,about,reg_no,paid,account_type,business_size,branch_count,category,
-                  verification_status,subscription_plan,flagged,review_flags) VALUES(?,?,?,?,?,?,?,?,?,?,'pending','free',?,?)""",
-               (uid, bz, city, about, reg, free, kind, c["business_size"], c["branch_count"], cat, int(bool(flags)), flags or None))
-        hit("emp:%d" % uid); verify_async(uid)
+                  verification_status,subscription_plan,flagged,review_flags,review_token,ai_note)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,'pending','free',?,?,?,?)""",
+               (uid, bz, city, about, reg, free, kind, c["business_size"], c["branch_count"], cat,
+                int(bool(flags)), flags or None, token, EMP_REVIEW_PENDING))
+        hit("emp:%d" % uid); verify_async(uid, token)
         grew = emp and emp_size(emp) != "enterprise" and c["business_size"] == "enterprise"
         flash(f"נשמר. הסיווג שלכם: {SIZE_LABEL[c['business_size']]}. "
               + ("עכשיו אפשר לנהל סניפים ולראות נתונים לכל סניף. " if grew else "") + "הבקשה לאימות הועברה לצוות.")
@@ -3447,6 +3470,12 @@ def notify_decision(jid, ok):
                      (f"המשרה \"{j['title']}\" אושרה ומפורסמת עכשיו באתר:\n{site()}/job/{jid}" if ok else
                       f"המשרה \"{j['title']}\" לא אושרה לפרסום. אפשר לערוך אותה ולשלוח שוב:\n{site()}/employer"))
 
+def set_employer_verification(n, status, *, by_job=False):
+    target = "(SELECT employer_id FROM jobs WHERE id=?)" if by_job else "?"
+    ex(f"""UPDATE employers SET verification_status=?, verified=?, review_token=NULL,
+          ai_note=CASE WHEN ai_note=? THEN NULL ELSE ai_note END WHERE user_id={target}""",
+       (status, int(status == "verified"), EMP_REVIEW_PENDING, n))
+
 def admin_action(f):
     """כל הפעולות של המנהל, מכל דפי הניהול. מחזיר True אם בוצעה פעולה."""
     act = f.get("act", ""); n = int(f.get("id", "0")) if re.fullmatch("[0-9]{1,9}", f.get("id", "")) else 0
@@ -3490,21 +3519,21 @@ def admin_action(f):
     if act == "approve":                   # אישור משרה (ומנקה דיווחים ישנים כדי שלא תרד שוב מיד)
         ex("UPDATE jobs SET approved=1, active=1 WHERE id=?", (n,)); ex("DELETE FROM reports WHERE job_id=?", (n,)); notify_decision(n, True); job_live(n)
         if f.get("verify_emp"):
-            ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=(SELECT employer_id FROM jobs WHERE id=?)", (n,))
+            set_employer_verification(n, "verified", by_job=True)
         flash("המשרה אושרה ופורסמה.")
     elif act == "reject": ex("UPDATE jobs SET approved=-1 WHERE id=?", (n,)); notify_decision(n, False); flash("המשרה נדחתה.")
     elif act == "hide": ex("UPDATE jobs SET approved=0 WHERE id=?", (n,)); flash("המשרה הורדה מהאתר וממתינה לבדיקה.")
     elif act == "delete_job": purge_job(n); flash("המשרה נמחקה לגמרי.")
     elif act == "recheck_job": _ai_job(n); flash("Claude בדק את המשרה שוב.")
     elif act == "dismiss": ex("DELETE FROM reports WHERE job_id=?", (n,)); flash("הדיווחים נוקו.")
-    elif act == "verify": ex("UPDATE employers SET verified=1, verification_status='verified' WHERE user_id=?", (n,)); flash("העסק סומן כמאומת. מעכשיו משרות שלו שעוברות את בדיקת Claude יתפרסמו לבד.")
-    elif act == "unverify": ex("UPDATE employers SET verified=0, verification_status='pending' WHERE user_id=?", (n,)); flash("האימות בוטל.")
+    elif act == "verify": set_employer_verification(n, "verified"); flash("העסק סומן כמאומת. מעכשיו משרות שלו שעוברות את בדיקת Claude יתפרסמו לבד.")
+    elif act == "unverify": set_employer_verification(n, "pending"); flash("האימות בוטל.")
     elif act == "vstatus":                 # סטטוס אימות: רק המנהל יכול לשנות
         v = f.get("v", "")
         if v not in V_STATUSES: flash("סטטוס אימות לא תקין."); return True
         old = q("SELECT verified, verification_status FROM employers WHERE user_id=?", (n,), True)
         if not old: flash("העסק לא נמצא."); return True
-        ex("UPDATE employers SET verification_status=?, verified=? WHERE user_id=?", (v, int(v == "verified"), n))
+        set_employer_verification(n, v)
         if v == "rejected" and vstatus(old) != v: refund_alert(n, "העסק נדחה באימות. דף התשלום מבטיח החזר מלא לעסק שלא אושר לפרסום.")
         if v in ("verified", "rejected") and vstatus(old) != v:
             u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (n,), True)
