@@ -69,6 +69,29 @@ def test_login_code_email_is_text_with_big_code(mod, monkeypatch):
     h = mod.mail_html("TeenJobs – קוד הכניסה שלך: 482913", "שלום!\nקוד האימות שלך ל-TeenJobs הוא: 482913\nהקוד תקף ל-10 דקות.")
     assert ">482913</div>" in h and "code-top.jpg" not in h and "שלום!" in h
 
+def test_email_branding_without_configuration_ignores_requests(client, mod, monkeypatch):
+    monkeypatch.setattr(mod, "PUBLIC_URL", "")
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.setitem(mod._SITE, "url", mod._configured_site_url())
+    assert client().get("/login", headers={"X-Forwarded-Proto": "http",
+                                           "X-Forwarded-Host": "preview.example"}).status_code == 200
+    html = mod.mail_html("Sign in", "Your code is 482913")
+    assert "preview.example" not in html
+    assert "<img" not in html and "<a " not in html
+
+def test_email_branding_uses_and_escapes_deployment_url(mod, monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://teenjobs.onrender.com")
+    monkeypatch.setattr(mod, "PUBLIC_URL", "")
+    assert mod._configured_site_url() == "https://teenjobs.onrender.com"
+    monkeypatch.setattr(mod, "PUBLIC_URL", "https://example.org/teen&jobs/")
+    monkeypatch.setitem(mod._SITE, "url", mod._configured_site_url())
+    html = mod.mail_html("Sign in", "Your code is 482913")
+    assert 'src="https://example.org/teen&amp;jobs/static/icon-192.png' in html
+    assert 'href="https://example.org/teen&amp;jobs"' in html
+    assert ">example.org/teen&amp;jobs</a>" in html
+    monkeypatch.setattr(mod, "PUBLIC_URL", "ftp://example.org")
+    assert mod._configured_site_url() == ""
+
 def test_previous_code_still_works_after_resend(client, make, mod, sent):
     e = make.user(); c = client(ip="10.41.0.2")
     c.post("/login", {"email": e, "pw": "kelev-gesher-7", "agree": "1"}); first = re.search(r"\d{6}", sent[-1][1]).group(0)

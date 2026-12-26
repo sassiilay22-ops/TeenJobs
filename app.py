@@ -1034,7 +1034,6 @@ MAINT_XMAS = (MAINT_HTML
 @app.before_request
 def _csrf():                       # הגנת CSRF לכל טופס POST
     if any(isinstance(v, int) and not 0 <= v < 2 ** 31 for v in (request.view_args or {}).values()): abort(404)
-    if not _SITE["url"]: _SITE["url"] = site()      # לזכור את כתובת האתר בשביל המיילים (רק כתובת מותרת)
     if request.path.startswith(_NO_SESS): return None
     if "t" not in session: session["t"] = secrets.token_hex(16)
     if request.method == "POST" and (request.headers.get("Sec-Fetch-Site") == "cross-site" or not secrets.compare_digest(request.form.get("_t", "").encode(), session["t"].encode())):
@@ -1791,7 +1790,18 @@ def site():
     if PROD and _HOSTS and host not in _HOSTS: return "https://" + _HOSTS[0]
     return request.host_url.rstrip("/")
 
-_SITE = {"url": PUBLIC_URL.rstrip("/")}      # כתובת האתר, גם למיילים שנשלחים ברקע (בלי בקשה פעילה)
+def _configured_site_url():
+    # Use deployment configuration for background jobs and email branding.
+    url = (PUBLIC_URL or os.environ.get("RENDER_EXTERNAL_URL", "")).strip().rstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme in ("http", "https") and parts.hostname and parts.username is None:
+            return url
+    except ValueError:
+        pass
+    return ""
+
+_SITE = {"url": _configured_site_url()}
 
 def mail_html(subject, text):
     """הופך מייל טקסט פשוט למייל מעוצב: לוגו, צבעי האתר, כפתורים לקישורים וקוד אימות גדול.
@@ -1820,7 +1830,8 @@ def mail_html(subject, text):
             body = (f'<b style="color:#04211D">{escape(k.group(1))}:</b> {escape(k.group(2))}' if k else escape(ln))
             rows.append(f'<tr><td style="padding:4px 0;font-size:16px;line-height:1.6;color:#23403B">{body}</td></tr>')
         rows.append('<tr><td style="height:10px;line-height:10px">&nbsp;</td></tr>')
-    logo = (f'<img src="{base}/static/icon-192.png?v=7" width="44" height="44" alt="" style="display:block;border-radius:8px">' if base else "")
+    logo = (f'<img src="{escape(base)}/static/icon-192.png?v=7" width="44" height="44" alt="" style="display:block;border-radius:8px">' if base else "")
+    footer_link = f'<br><a href="{escape(base)}" style="color:#5B716B">{escape(base.removeprefix("https://"))}</a>' if base else ""
     foot = ("קיבלת את המייל הזה כי נרשמת ל-" + BRAND + ". אנחנו פועלים לפי חוק עבודת הנוער.") if rtl else (f"You got this email because you signed up for {BRAND}.")
     return f"""<!doctype html><html dir="{dr}" lang="{'he' if rtl else 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(subject)}</title></head>
 <body style="margin:0;padding:0;background:#EAF1EE"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EAF1EE"><tr><td align="center" style="padding:28px 12px">
@@ -1830,7 +1841,7 @@ def mail_html(subject, text):
 <tr><td style="background:#ffffff;border-radius:0 0 10px 10px;padding:26px 24px 18px">
 <div style="font-size:21px;font-weight:900;color:#04211D;margin:0 0 14px">{escape(subject.replace(BRAND + " – ", "").replace(BRAND + " - ", ""))}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{"".join(rows)}</table></td></tr>
-<tr><td style="padding:16px 8px;font-size:12px;color:#5B716B;text-align:center">{escape(foot)}{f'<br><a href="{base}" style="color:#5B716B">{base.replace("https://", "")}</a>' if base else ''}</td></tr>
+<tr><td style="padding:16px 8px;font-size:12px;color:#5B716B;text-align:center">{escape(foot)}{footer_link}</td></tr>
 </table></td></tr></table></body></html>"""
 
 def send_mail(to, subject, text):
