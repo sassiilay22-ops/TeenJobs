@@ -2330,9 +2330,13 @@ def job_keep(tok):
     """הקישור מהמייל: משאיר את המשרה (או מחזיר אותה) לעוד חודש, בלי להתחבר."""
     try: jid = int(_keep_ser().loads(tok, max_age=90 * DAY))
     except (BadData, ValueError, TypeError): flash("הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק."); return redirect("/employer")
-    j = q("SELECT id, title, approved FROM jobs WHERE id=?", (jid,), True)
+    j = q("SELECT title, approved, employer_id FROM jobs WHERE id=?", (jid,), True)
     if not j: flash("המשרה הזו כבר לא קיימת."); return redirect("/")
-    ex("UPDATE jobs SET active=1, renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))
+    # An email link can renew an active job, but reopening it requires the owner's entitlement.
+    eligible = biz_paid(j["employer_id"], allow_admin=False)
+    if not ex_n("UPDATE jobs SET active=1, renewed=?, stale_sent=NULL WHERE id=? AND (active=1 OR ?)",
+                (int(time.time()), jid, eligible)):
+        flash("כדי לפרסם משרות צריך קודם להשלים את התשלום על פרסום העסק."); return redirect("/employer")
     flash(f"מעולה! המשרה \"{j['title']}\" נשארת באתר לעוד חודש.")
     return redirect(f"/job/{jid}" if j["approved"] == 1 else "/employer")
 
@@ -2404,9 +2408,9 @@ def agent_tick():
         put_setting("agent_last", str(time.time())); run_agent(site())
     except Exception as err: print("⚠ הפעלת הסוכן נכשלה:", err)
 
-def biz_paid(uid):
+def biz_paid(uid, *, allow_admin=True):
     """האם המעסיק רשאי לפרסם: שילם, או שהתשלום כבוי, או שהפרסום חינם לכולם, או שהוא מנהל, או שיש לו מנוי פרו בתוקף."""
-    if not pay_required() or is_admin(): return True
+    if not pay_required() or (allow_admin and is_admin()): return True
     e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     return bool(e) and (amount_due(e) <= 0 or (e["pro_until"] or 0) > time.time())
 
@@ -3039,8 +3043,16 @@ def copy_job(jid):
 @app.route("/employer/job/<int:jid>/toggle", methods=["POST"])
 @need("employer")
 def toggle(jid):
-    ex("UPDATE jobs SET active=1-active WHERE id=? AND employer_id=?", (jid, session["uid"]))
-    ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=? AND employer_id=? AND active=1", (int(time.time()), jid, session["uid"]))
+    uid = session["uid"]
+    j = q("SELECT active FROM jobs WHERE id=? AND employer_id=?", (jid, uid), True)
+    if not j: return redirect("/employer")
+    if j["active"]:
+        ex("UPDATE jobs SET active=0 WHERE id=? AND employer_id=?", (jid, uid))
+    elif biz_paid(uid):
+        ex("UPDATE jobs SET active=1, renewed=?, stale_sent=NULL WHERE id=? AND employer_id=? AND active=0",
+           (int(time.time()), jid, uid))
+    else:
+        flash("כדי לפרסם משרות צריך קודם להשלים את התשלום על פרסום העסק."); return redirect("/employer/pay")
     return redirect("/employer")
 
 @app.route("/employer/job/<int:jid>/applicants")

@@ -85,6 +85,32 @@ def test_refund_mark_and_reminders(client, make, paypal, sent):
     assert "/employer/pay" in c.get("/employer/job/0").headers.get("Location", "")
 
 
+def test_reopening_requires_current_owner_entitlement(client, make, paypal):
+    mod, _ = paypal
+    owner, uid = _biz(make, mod, client, "10.95.0.19", "בית קפה")
+    oid = owner.post("/pay/create").get_json()["id"]
+    assert owner.post("/pay/capture", {"orderID": oid}).get_json() == {"ok": True}
+    jid = make.job(uid)
+    toggle = f"/employer/job/{jid}/toggle"
+    keep = "/job/keep/" + mod._keep_ser().dumps(jid)
+    public = client()
+
+    pid = mod.q("SELECT id FROM payments WHERE order_id=?", (oid,), True)["id"]
+    admin = client().login("", admin=True)
+    admin.post("/admin", {"act": "refunded", "id": pid})
+    assert _status(mod, oid) == "REFUNDED"
+    assert owner.post(toggle).headers["Location"] == "/employer"  # deactivation needs no payment
+    assert public.get(f"/job/{jid}").status_code == 404
+    assert owner.post(toggle).headers["Location"] == "/employer/pay"
+    for viewer in (public, admin):
+        assert viewer.get(keep).headers["Location"] == "/employer"
+        assert public.get(f"/job/{jid}").status_code == 404
+
+    mod.ex("UPDATE employers SET paid=1, paid_tier=NULL WHERE user_id=?", (uid,))
+    assert public.get(keep).headers["Location"] == f"/job/{jid}"
+    assert public.get(f"/job/{jid}").status_code == 200
+
+
 def test_register_requires_terms_consent(client, mod):
     c = client(ip="10.95.0.9")
     r = c.post("/register", {"name": "נועה", "email": "consent@t.test", "pw": "password1", "role": "teen"})
