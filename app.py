@@ -196,6 +196,7 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("jobs", "max_age INTEGER"),          # 10.0: גיל מקסימלי (לא חובה)      # 9.9: אימייל של הורה (לא חובה) – מקבל מייל כשמזמינים לראיון או כשמתקבלים        # המזהה הקבוע של חשבון Google שמחובר למשתמש (אם התחבר עם Google)
             ("jobs", "renewed BIGINT"),          # מתי המשרה עלתה לאוויר או שהמעסיק אישר שהיא עדיין רלוונטית (שניות)
             ("jobs", "stale_sent BIGINT"),       # מתי נשלח למעסיק "המשרה עדיין רלוונטית?"
+            ("jobs", "renewal_nonce TEXT"),
             ("apps", "nudge INTEGER"),
             ("jobs", "boost_until BIGINT"),      # 11.9: עד מתי המשרה מקודמת (שניות). ריק = לא מקודמת
             ("employers", "pro_until BIGINT"),   # 11.9: עד מתי מנוי הפרו של העסק בתוקף
@@ -2525,15 +2526,20 @@ def stale_jobs(now=None):
     """משרה שפתוחה 30 יום: המעסיק מקבל מייל "עדיין רלוונטית?" עם כפתור אחד. לא ענה תוך 7 ימים: המשרה יורדת מהאתר (אפשר להחזיר בלחיצה)."""
     now = int(now or time.time())
     ex("UPDATE jobs SET renewed=? WHERE approved=1 AND active=1 AND renewed IS NULL", (now,))      # משרה מלפני העדכון: מתחילים לספור מהיום
-    rows = q("SELECT j.id, j.title, j.renewed, j.stale_sent, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.approved=1 AND j.active=1 AND j.renewed<?",
-             (now - min(STALE_DAYS, STALE_GRACE) * DAY + 1,))
+    cutoff = now - min(STALE_DAYS, STALE_GRACE) * DAY + 1
+    # Assign each row a stable identity before reading it for mail. A fresh batch prefix
+    # keeps a replacement row distinct even if SQLite reuses its numeric ID.
+    ex("UPDATE jobs SET renewal_nonce=CAST(? AS TEXT) || ':' || CAST(id AS TEXT) WHERE approved=1 AND active=1 AND renewed<? AND renewal_nonce IS NULL",
+       (secrets.token_hex(16), cutoff))
+    rows = q("SELECT j.id, j.title, j.renewed, j.stale_sent, j.renewal_nonce, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.approved=1 AND j.active=1 AND j.renewed<? AND j.renewal_nonce IS NOT NULL",
+             (cutoff,))
     ask = [j for j in rows if not j["stale_sent"] and now - j["renewed"] >= STALE_DAYS * DAY]
     off = [j for j in rows if j["stale_sent"] and now - j["stale_sent"] >= STALE_GRACE * DAY]
     ex_in("UPDATE jobs SET stale_sent=? WHERE id IN ({in})", [j["id"] for j in ask], (now,))
     ex_in("UPDATE jobs SET active=0 WHERE id IN ({in})", [j["id"] for j in off])
     ask_ids = {j["id"] for j in ask}
     for j in ask + off:
-        keep = f"{site()}/job/keep/{_keep_ser().dumps(j['id'])}"
+        keep = f"{site()}/job/keep/{_keep_ser().dumps([j['id'], j['renewal_nonce']])}"
         if j["id"] in ask_ids:
             mail_async(j["email"], f"{BRAND} – המשרה \"{j['title']}\" עדיין רלוונטית?",
                        f"שלום,\nהמשרה \"{j['title']}\" מפורסמת אצלנו כבר חודש.\n"
@@ -2547,11 +2553,15 @@ def stale_jobs(now=None):
 @app.route("/job/keep/<tok>")
 def job_keep(tok):
     """הקישור מהמייל: משאיר את המשרה (או מחזיר אותה) לעוד חודש, בלי להתחבר."""
-    try: jid = int(_keep_ser().loads(tok, max_age=90 * DAY))
+    try:
+        payload = _keep_ser().loads(tok, max_age=90 * DAY)
+        if not isinstance(payload, list) or len(payload) != 2: raise ValueError
+        jid, nonce = payload
+        if type(jid) is not int or not isinstance(nonce, str) or not nonce: raise ValueError
     except (BadData, ValueError, TypeError): flash("הקישור אינו תקין או שפג תוקפו. אפשר לנהל את המשרות באזור העסק."); return redirect("/employer")
-    j = q("SELECT id, title, approved FROM jobs WHERE id=?", (jid,), True)
-    if not j: flash("המשרה הזו כבר לא קיימת."); return redirect("/")
-    ex("UPDATE jobs SET active=1, renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))
+    j = q("SELECT title, approved FROM jobs WHERE id=? AND renewal_nonce=?", (jid, nonce), True)
+    if not j or not ex_n("UPDATE jobs SET active=1, renewed=?, stale_sent=NULL WHERE id=? AND renewal_nonce=?", (int(time.time()), jid, nonce)):
+        flash("המשרה הזו כבר לא קיימת."); return redirect("/")
     flash(f"המשרה \"{j['title']}\" נשארת באתר לעוד חודש.")
     return redirect(f"/job/{jid}" if j["approved"] == 1 else "/employer")
 
