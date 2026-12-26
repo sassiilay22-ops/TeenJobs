@@ -199,6 +199,8 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("apps", "nudge INTEGER"),
             ("jobs", "boost_until BIGINT"),      # 11.9: עד מתי המשרה מקודמת (שניות). ריק = לא מקודמת
             ("employers", "pro_until BIGINT"),   # 11.9: עד מתי מנוי הפרו של העסק בתוקף
+            ("payments", "quoted_tier TEXT"),
+            ("payments", "quoted_price TEXT"),
             ("payments", "purpose TEXT")]        # 11.9: על מה התשלום. ריק = פרסום העסק (כמו קודם), boost:<משרה> / pro           # תזכורות: 0 = עוד לא נשלחה, 1 = תזכורת למעסיק נשלחה, 2 = גם הנער/ה עודכנ/ה           # מתי המשתמש אישר את תנאי השימוש ומדיניות הפרטיות       # הסוג שעליו שולם. ריק אצל מי ששילם = פטור מכל סוג (ותיק / כניסה חינם)
 # משלים ערכים רק בשורות ישנות שבהן העמודה החדשה עוד ריקה. לא דורס שום מידע קיים
 EMP_BACKFILL = ["UPDATE employers SET account_type=CASE WHEN LOWER(TRIM(COALESCE(reg_no,''))) IN ('פרטי','private') THEN 'private' ELSE 'business' END WHERE account_type IS NULL",
@@ -2157,7 +2159,7 @@ def account():
             h = generate_password_hash(new); ex("UPDATE users SET pw=? WHERE id=?", (h, uid))
             session["pv"] = _tag("pw", h); session["t"] = secrets.token_hex(16); pw_notice(u["email"])
             flash("הסיסמה הוחלפה. כל שאר המכשירים נותקו מהחשבון."); return redirect("/account")
-        if q("SELECT 1 FROM payments WHERE user_id=? AND status='COMPLETED'", (uid,), True):
+        if q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('COMPLETED','REVIEW')", (uid,), True):
             em = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
             mail_async(ADMIN_EMAIL, f"{BRAND} – עסק ששילם מחק את החשבון", f"המשתמש {em} מחק את החשבון, ויש לו תשלום ששולם.\n"
                        f"אם ביקש ביטול (לפי חוק הגנת הצרכן), החזירו ב-PayPal וסמנו כהוחזר: {site()}/admin#pays")
@@ -2504,16 +2506,17 @@ def tier_prices():
     """לכל סוג: המחיר עכשיו, המחיר הרגיל, האם במחיר השקה, והאם המנהל הפך אותו לחינם."""
     return {t: dict(now=price_now(t), list=TIER_PRICES[t][1], launch=launch_on(t), free=tier_free(t) or price_now(t) <= 0) for t in TIERS}
 
-def amount_due(e):
+def amount_due(e, price=None):
     """כמה המעסיק צריך לשלם עכשיו כדי לפרסם. 0 = אפשר לפרסם."""
     zero = Decimal("0.00"); t = emp_tier(e)
-    if tier_free(t) or price_now(t) <= 0: return zero
+    price = price_now(t) if price is None else price
+    if tier_free(t) or price <= 0: return zero
     if e["paid"]:
         pt = e["paid_tier"]
         if not pt or TIER_RANK.get(pt, 2) >= TIER_RANK[t]: return zero      # שילם על הסוג הזה או יותר, או פטור (ותיק / כניסה חינם)
-        got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED' AND purpose IS NULL", (e["user_id"],))), zero)
-        return max(zero, price_now(t) - got)          # עבר לסוג יקר יותר: משלמים רק את ההפרש
-    return price_now(t)
+        got = sum((Decimal(r["amount"]) for r in _listing_payments(e["user_id"])), zero)
+        return max(zero, price - got)          # עבר לסוג יקר יותר: משלמים רק את ההפרש
+    return price
 
 def pay_required(): return PAY_ON and not free_all()
 
@@ -2768,29 +2771,53 @@ def _full_order(o, oid):
     except (KeyError, IndexError, TypeError):
         return pp("GET", f"/v2/checkout/orders/{oid}")
 
+def _listing_payments(uid, order_id=None):
+    return q("""SELECT amount, quoted_tier, quoted_price FROM payments
+                WHERE user_id=? AND currency=? AND purpose IS NULL AND (status='COMPLETED' OR order_id=?)""",
+             (uid, CURRENCY, order_id))
+
+def _legacy_coverage(rows):
+    # Legacy orders have no tier quote. Only unquoted funds can establish legacy coverage.
+    got = sum((Decimal(r["amount"]) for r in rows if r["quoted_tier"] is None), Decimal("0.00"))
+    return [t for t in TIERS if 0 < price_now(t) <= got]
+
+def _quote_covered(row, total):
+    price = _money(row["quoted_price"])
+    return row["quoted_tier"] in TIER_RANK and price is not None and price.is_finite() and 0 < price <= total
+
+PAY_REVIEW = "התשלום התקבל וממתין לבדיקה של הצוות. אל תשלמו שוב."
+
 def _finish_payment(row, status, cap_id, payer):
-    """מעדכן את התשלום והעסק. בטוח לקרוא כמה פעמים לאותה הזמנה."""
+    """Record the provider result and apply only the publishing entitlement it supports."""
+    e = None
+    if status == "COMPLETED" and not row["purpose"]:
+        e = q("SELECT * FROM employers WHERE user_id=?", (row["user_id"],), True)
+        payments = _listing_payments(row["user_id"], row["order_id"])
+        if row["quoted_tier"] is None:
+            best = max(_legacy_coverage(payments), key=TIER_RANK.get, default=None)
+        else:
+            total = sum((Decimal(r["amount"]) for r in payments), Decimal("0.00"))
+            best = row["quoted_tier"] if _quote_covered(row, total) else None
+        if not e or best is None:
+            status = "REVIEW"
     ex("UPDATE payments SET status=?, capture_id=?, payer=? WHERE order_id=?", (status, cap_id, payer, row["order_id"]))
-    if status != "COMPLETED": return
-    if row["purpose"]: _apply_purpose(row, cap_id, payer); return      # הקפצה / מנוי פרו
-    e = q("SELECT * FROM employers WHERE user_id=?", (row["user_id"],), True)
-    if not e: return
-    # הסוג הגבוה ביותר שהסכום ששולם עד עכשיו מכסה
-    got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED' AND purpose IS NULL", (row["user_id"],))), Decimal("0.00"))
-    cover = [t for t in TIERS if price_now(t) <= got]
-    best = max(cover + ([e["paid_tier"]] if e["paid"] and e["paid_tier"] in TIER_RANK else []), key=TIER_RANK.get, default=emp_tier(e))
-    first = not e["paid"] or bool(e["paid_tier"] and e["paid_tier"] != best)      # מייל רק כשהתשלום באמת פתח משהו חדש
+    if status == "REVIEW":
+        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום לבדיקה",
+                   f"הזמנה {row['order_id']} נגבתה, אבל לא ניתן לקבוע הרשאת פרסום. בדקו את התשלום: {site()}/admin#pays")
+    if status != "COMPLETED": return status
+    if row["purpose"]: _apply_purpose(row, cap_id, payer); return status
+    if e["paid"] and (not e["paid_tier"] or TIER_RANK.get(e["paid_tier"], -1) >= TIER_RANK[best]): return status
     ex("UPDATE employers SET paid=1, paid_tier=? WHERE user_id=?", (best, row["user_id"]))
-    if first:
-        u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (row["user_id"],), True)
-        if u:
-            mail_async(u["email"], f"{BRAND} – התשלום התקבל, תודה!",
-                       f"שלום,\nקיבלנו את התשלום על פרסום העסק \"{u['business']}\" ב-{BRAND}: {row['amount']} ₪.\n"
-                       f"מספר אישור PayPal: {cap_id}\nעכשיו אפשר לפרסם משרות: {site()}/employer/job/0\n"
-                       "שימו לב: עסק חדש עובר אימות של הצוות לפני שהמשרות הראשונות שלו עולות לאתר.")
-            mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום חדש: {u['business']} ({row['amount']} ₪)",
-                       f"עסק חדש שילם על פרסום.\nעסק: {u['business']}\nאימייל: {u['email']}\nמשלם ב-PayPal: {payer or '?'}\n"
-                       f"סכום: {row['amount']} {row['currency']}\nמספר הזמנה: {row['order_id']} · מספר גבייה: {cap_id}\nלניהול: {site()}/admin#pays")
+    u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (row["user_id"],), True)
+    if u:
+        mail_async(u["email"], f"{BRAND} – התשלום התקבל, תודה!",
+                   f"שלום,\nקיבלנו את התשלום על פרסום העסק \"{u['business']}\" ב-{BRAND}: {row['amount']} ₪.\n"
+                   f"מספר אישור PayPal: {cap_id}\nלאזור העסק: {site()}/employer\n"
+                   "שימו לב: עסק חדש עובר אימות של הצוות לפני שהמשרות הראשונות שלו עולות לאתר.")
+        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום חדש: {u['business']} ({row['amount']} ₪)",
+                   f"עסק חדש שילם על פרסום.\nעסק: {u['business']}\nאימייל: {u['email']}\nמשלם ב-PayPal: {payer or '?'}\n"
+                   f"סכום: {row['amount']} {row['currency']}\nמספר הזמנה: {row['order_id']} · מספר גבייה: {cap_id}\nלניהול: {site()}/admin#pays")
+    return status
 
 @app.route("/employer/pay")
 @need("employer")
@@ -2804,13 +2831,13 @@ def pay_page():
     if biz_paid(uid):
         if tier_free(emp_tier(emp)): flash("כרגע הפרסום בחינם. אין צורך לשלם.")
         return redirect("/employer")
-    pend = q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING')", (uid,), True)
+    pend = q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING','REVIEW')", (uid,), True)
     t = emp_tier(emp); due = amount_due(emp); upgrade = bool(emp["paid"])
     return render_template("pay", emp=emp, price=due, list_price=TIER_PRICES[t][1], launch=launch_on(t) and not upgrade, until=LAUNCH_UNTIL,
                            tier=t, upgrade=upgrade, client_id=PAYPAL_CLIENT_ID, pend=pend, title="תשלום על פרסום העסק")
 
 def _extra_pay(emp, purpose, price, head, sticker, perks, done):
-    pend = q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING')", (session["uid"],), True)
+    pend = q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING','REVIEW')", (session["uid"],), True)
     return render_template("pay", emp=emp, price=price, list_price=price, launch=False, until=LAUNCH_UNTIL, tier=None, upgrade=False,
                            client_id=PAYPAL_CLIENT_ID if PAY_ON else "", pend=pend, purpose=purpose, head=head, sticker=sticker,
                            perks=perks, done=done, title=head, noindex=True)
@@ -2868,13 +2895,18 @@ def pay_create():
     if purpose:      # הקפצה / מנוי פרו: הסכום נקבע בשרת לפי הסוג, לא לפי מה שהדפדפן שלח
         amt, why = purpose_price(uid, purpose)
         if amt is None: return {"error": tr(why)}, 400
-        if q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING')", (uid,), True):
-            return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה מול PayPal. אל תשלמו שוב. נעדכן במייל ברגע שיאושר.")}, 409
+        if q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING','REVIEW')", (uid,), True):
+            return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה. אל תשלמו שוב.")}, 409
         return _create_order(uid, amount=amt, purpose=purpose, desc=why)
     if biz_paid(uid): return {"error": tr("כבר שילמת. אין צורך לשלם שוב."), "done": True}, 409
-    if q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING')", (uid,), True):      # תשלום קודם עוד בבדיקה: לא פותחים חיוב שני
-        return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה מול PayPal. אל תשלמו שוב. נעדכן במייל ברגע שיאושר.")}, 409
-    return _create_order(uid, amount=amount_due(q("SELECT * FROM employers WHERE user_id=?", (uid,), True)))
+    if q("SELECT 1 FROM payments WHERE user_id=? AND status IN ('PENDING','CAPTURING','REVIEW')", (uid,), True):      # תשלום קודם עוד בבדיקה: לא פותחים חיוב שני
+        return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה. אל תשלמו שוב.")}, 409
+    emp = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
+    if not emp: return {"error": tr("קודם יוצרים פרופיל עסקי.")}, 400
+    tier = emp_tier(emp); price = price_now(tier)
+    due = amount_due(emp, price)
+    if due <= 0: return {"error": tr("כבר שילמת. אין צורך לשלם שוב."), "done": True}, 409
+    return _create_order(uid, amount=due, quoted_tier=tier, quoted_price=price)
 
 def pp_explain(err):
     """מסביר בעברית פשוטה מה PayPal ענה ומה עושים. לא מציג מפתחות."""
@@ -2908,8 +2940,8 @@ def _pp_fail_notice(stage, err):
     except Exception as e2:
         print("⚠", e2)
 
-def _create_order(uid, test=False, amount=None, purpose=None, desc=None):
-    amount = amount or price_now()
+def _create_order(uid, test=False, amount=None, purpose=None, desc=None, quoted_tier=None, quoted_price=None):
+    amount = price_now() if amount is None else amount
     body = {"intent": "CAPTURE",
             "purchase_units": [{"reference_id": f"biz-{uid}", "custom_id": str(uid), "invoice_id": f"tj-{uid}-{secrets.token_hex(6)}",
                                 "description": (desc or f"{BRAND} – פרסום עסק (תשלום חד-פעמי)")[:127],
@@ -2921,7 +2953,9 @@ def _create_order(uid, test=False, amount=None, purpose=None, desc=None):
         _pp_fail_notice("יצירת הזמנה", err)
         if is_admin(): return {"error": "✖ " + pp_explain(err)}, 502      # רק המנהל רואה את הסיבה המלאה
         return {"error": tr("לא הצלחנו להתחבר ל-PayPal. נסו שוב בעוד רגע. לא חויבתם.")}, 502
-    ex("INSERT INTO payments(user_id,order_id,amount,currency,status,purpose) VALUES(?,?,?,?,?,?)", (uid, o["id"], f"{amount:.2f}", CURRENCY, "TEST" if test else "CREATED", purpose))
+    ex("""INSERT INTO payments(user_id,order_id,amount,currency,status,purpose,quoted_tier,quoted_price)
+          VALUES(?,?,?,?,?,?,?,?)""", (uid, o["id"], f"{amount:.2f}", CURRENCY, "TEST" if test else "CREATED", purpose,
+                                      quoted_tier, f"{quoted_price:.2f}" if quoted_price is not None else None))
     return {"id": o["id"]}
 
 @app.route("/pay/capture", methods=["POST"])
@@ -2931,11 +2965,12 @@ def pay_capture():
     row = q("SELECT * FROM payments WHERE order_id=?", (oid,), True)
     if not row or row["user_id"] != uid: return {"error": tr("ההזמנה לא נמצאה.")}, 404
     if row["status"] == "COMPLETED": return {"ok": True}
+    if row["status"] == "REVIEW": return {"error": tr(PAY_REVIEW)}, 409
     if row["status"] not in ("CREATED", "CAPTURING", "PENDING", "FAILED"): return {"error": tr("ההזמנה הזו כבר סגורה. פתחו את דף התשלום מחדש.")}, 409
     if not row["purpose"] and biz_paid(uid):      # כבר שולם בהזמנה אחרת (למשל בלשונית נוספת) – לא גובים פעמיים
         ex("UPDATE payments SET status=? WHERE order_id=?", ("SKIPPED", oid)); return {"ok": True}
-    if q("SELECT 1 FROM payments WHERE user_id=? AND order_id<>? AND status IN ('PENDING','CAPTURING')", (uid, oid), True):
-        return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה מול PayPal. לא חייבנו אותך שוב.")}, 409
+    if q("SELECT 1 FROM payments WHERE user_id=? AND order_id<>? AND status IN ('PENDING','CAPTURING','REVIEW')", (uid, oid), True):
+        return {"error": tr("יש לך תשלום קודם שעדיין בבדיקה. לא חייבנו אותך שוב.")}, 409
     # מסמנים לפני הפנייה ל-PayPal: אם החיבור נופל באמצע, התשלום מופיע אצל המנהל ונבדק שוב אוטומטית
     ex("UPDATE payments SET status='CAPTURING' WHERE order_id=?", (oid,))
     try:     # PayPal-Request-Id קבוע להזמנה: אם הבקשה נשלחת פעמיים, PayPal גובה רק פעם אחת
@@ -2967,7 +3002,8 @@ def pay_capture():
         ex("UPDATE payments SET status=?, capture_id=? WHERE order_id=?", ("MISMATCH", cap, oid))
         mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום חשוד לבדיקה", f"הזמנת PayPal {oid} לא תאמה לסכום/משתמש. בדקו ב-PayPal.\n{site()}/admin#pays")
         return {"error": tr("משהו בתשלום לא תאם. הצוות יבדוק ויחזור אליכם.")}, 400
-    _finish_payment(row, st, cap, payer)
+    st = _finish_payment(row, st, cap, payer)
+    if st == "REVIEW": return {"error": tr(PAY_REVIEW)}, 409
     if st == "PENDING":
         mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום ממתין", f"תשלום {oid} ממתין לאישור של PayPal. אפשר לבדוק שוב מדף הניהול.\n{site()}/admin#pays")
         return {"ok": False, "pending": True}
@@ -3002,6 +3038,7 @@ def recheck_payment(oid):
     """מנהל: בודק שוב מול PayPal תשלום שנתקע (ממתין / תקלת רשת)."""
     row = q("SELECT * FROM payments WHERE order_id=?", (oid,), True)
     if not row: return "לא נמצא"
+    if row["status"] not in ("PENDING", "CAPTURING", "FAILED", "MISMATCH"): return "ההזמנה אינה ממתינה לאימות מול PayPal."
     try: o = pp("GET", f"/v2/checkout/orders/{oid}")
     except Exception as err: return f"PayPal לא זמין: {err}"
     if o.get("status") in ("CREATED", "APPROVED", "SAVED", "PAYER_ACTION_REQUIRED", "VOIDED"):
@@ -3009,8 +3046,8 @@ def recheck_payment(oid):
         return "ההזמנה לא נגבתה (הלקוח לא סיים לשלם). אין כסף."
     st, cap, payer = _check_order(o, row)
     if st == "BAD": ex("UPDATE payments SET status=? WHERE order_id=?", ("MISMATCH", oid)); return "לא תואם – בדקו ב-PayPal"
-    _finish_payment(row, st, cap, payer)
-    return {"COMPLETED": "שולם ✔", "PENDING": "עדיין ממתין ב-PayPal"}[st]
+    st = _finish_payment(row, st, cap, payer)
+    return {"COMPLETED": "שולם ✔", "PENDING": "עדיין ממתין ב-PayPal", "REVIEW": PAY_REVIEW}[st]
 
 def recheck_stuck():
     """בודק שוב מול PayPal כל תשלום שנתקע (ממתין, או שהחיבור נפל באמצע הגבייה). כך אף תשלום לא הולך לאיבוד."""
@@ -3034,14 +3071,15 @@ def recompute_paid(uid):
     """אחרי החזר כספי: מעדכן מה העסק עדיין רשאי לפרסם, לפי מה ששולם ולא הוחזר."""
     e = q("SELECT * FROM employers WHERE user_id=?", (uid,), True)
     if not e or (e["paid"] and not e["paid_tier"]): return      # פטור (ותיק / כניסה חינם): לא נוגעים
-    got = sum((Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE user_id=? AND status='COMPLETED' AND purpose IS NULL", (uid,))), Decimal("0.00"))
-    cover = [t for t in TIERS if price_now(t) > 0 and price_now(t) <= got]
-    if got <= 0 or not cover: ex("UPDATE employers SET paid=0, paid_tier=NULL WHERE user_id=?", (uid,))
+    payments = _listing_payments(uid)
+    total = sum((Decimal(r["amount"]) for r in payments), Decimal("0.00"))
+    cover = _legacy_coverage(payments) + [r["quoted_tier"] for r in payments if _quote_covered(r, total)]
+    if not cover: ex("UPDATE employers SET paid=0, paid_tier=NULL WHERE user_id=?", (uid,))
     else: ex("UPDATE employers SET paid=1, paid_tier=? WHERE user_id=?", (max(cover, key=TIER_RANK.get), uid))
 
 def refund_alert(uid, why):
     """כשמוחקים / חוסמים / דוחים עסק ששילם: מזכיר למנהל לבדוק אם מגיע החזר (דף התשלום מבטיח החזר מלא לעסק שלא אושר)."""
-    rows = q("SELECT amount, currency, capture_id FROM payments WHERE user_id=? AND status='COMPLETED'", (uid,))
+    rows = q("SELECT amount, currency, capture_id FROM payments WHERE user_id=? AND status IN ('COMPLETED','REVIEW')", (uid,))
     if not rows: return
     total = sum((Decimal(r["amount"]) for r in rows), Decimal("0.00"))
     u = dict(q("SELECT email FROM users WHERE id=?", (uid,), True) or {})
@@ -3611,7 +3649,7 @@ def admin_action(f):
         r = q("SELECT order_id FROM payments WHERE id=?", (n,), True)
         flash("בדיקה מול PayPal: " + (recheck_payment(r["order_id"]) if r else "לא נמצא"))
     elif act == "refunded":                # המנהל החזיר את הכסף ב-PayPal, ומסמן כאן כדי שהעסק יחזור לשלם אם ירצה לפרסם
-        r = q("SELECT user_id, amount, purpose FROM payments WHERE id=? AND status='COMPLETED'", (n,), True)
+        r = q("SELECT user_id, amount, purpose, status FROM payments WHERE id=? AND status IN ('COMPLETED','REVIEW')", (n,), True)
         if not r: flash("אפשר לסמן כהוחזר רק תשלום ששולם."); return True
         ex("UPDATE payments SET status='REFUNDED' WHERE id=?", (n,))
         pur = r["purpose"] or ""
@@ -3619,7 +3657,7 @@ def admin_action(f):
         elif pur.startswith("boost:"):
             try: ex("UPDATE jobs SET boost_until=NULL WHERE id=? AND employer_id=?", (int(pur.split(":")[1]), r["user_id"]))
             except ValueError: pass
-        else: recompute_paid(r["user_id"])
+        elif r["status"] == "COMPLETED": recompute_paid(r["user_id"])
         flash(f"התשלום ({r['amount']} ₪) סומן כהוחזר. ודאו שההחזר בוצע גם ב-PayPal.")
     else: return False
     return True
@@ -3709,7 +3747,7 @@ def admin():
                                      me_admin=((q("SELECT email FROM users WHERE id=?", (session.get("uid"),), True) or {"email": ""})["email"])), pay_live=PAYPAL_LIVE, price=price_now(),
                            pays=q("""SELECT p.*, e.business, u.email FROM payments p LEFT JOIN employers e ON e.user_id=p.user_id
                                      LEFT JOIN users u ON u.id=p.user_id WHERE p.status<>'CREATED' ORDER BY p.id DESC LIMIT 100"""),
-                           income=sum(Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE status='COMPLETED'")))
+                           income=sum(Decimal(r["amount"]) for r in q("SELECT amount FROM payments WHERE status IN ('COMPLETED','REVIEW')")))
 
 @app.route("/admin/job/<int:jid>", methods=["GET", "POST"])
 @need_admin
@@ -4017,9 +4055,9 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 {% if not pay_on %}<div class="card"><b>התשלומים כבויים.</b> <span class="mut">כדי להפעיל, מוסיפים ב-Render את PAYPAL_CLIENT_ID ו-PAYPAL_SECRET (הסבר ב-README). עד אז עסקים יכולים לפרסם בחינם.</span></div>
 {% else %}<div class="card row" style="margin-bottom:12px"><a class="btn sm white" href="/admin/pay-preview">תצוגה מקדימה של דף התשלום</a><span>מצב: <span class="tag {{ 'g' if pay_live else 'o' }}">{{ 'כסף אמיתי (live)' if pay_live else 'מצב בדיקה (sandbox)' }}</span> · מחיר נוכחי: <b>{{ '%.2f'|format(price) }} ₪</b></span><span>הכנסות: <b>{{ '%.2f'|format(income) }} ₪</b></span></div>{% endif %}
 {% for p in pays %}<div class="card adm-row"><div class="grow"><b>{{p.business or '—'}}</b> · <span dir="ltr" class="mut">{{p.email}}</span> · {{p.amount}} {{p.currency}}{% if p.purpose %} <span class="tag">{{ 'מנוי פרו' if p.purpose.startswith('pro') else 'הקפצת משרה' }}</span>{% endif %}
-<span class="tag {{ 'g' if p.status=='COMPLETED' else 'o' if p.status in ('PENDING','SKIPPED','CAPTURING','REFUNDED') else 'p' }}">{{ {'COMPLETED':'שולם','PENDING':'ממתין','CAPTURING':'בגבייה – נבדק אוטומטית','FAILED':'נכשל','MISMATCH':'לא תואם – לבדוק','SKIPPED':'בוטל (כבר שולם)','REFUNDED':'הוחזר'}.get(p.status, p.status) }}</span>
+<span class="tag {{ 'g' if p.status=='COMPLETED' else 'o' if p.status in ('PENDING','SKIPPED','CAPTURING','REFUNDED') else 'p' }}">{{ {'COMPLETED':'שולם','PENDING':'ממתין','CAPTURING':'בגבייה – נבדק אוטומטית','FAILED':'נכשל','MISMATCH':'לא תואם – לבדוק','REVIEW':'נגבה – הרשאת פרסום בבדיקה','SKIPPED':'בוטל (כבר שולם)','REFUNDED':'הוחזר'}.get(p.status, p.status) }}</span>
 <br><small class="mut" dir="ltr">order {{p.order_id}}{% if p.capture_id %} · capture {{p.capture_id}}{% endif %}{% if p.payer %} · {{p.payer}}{% endif %} · {{ (p.created|string)[:16] }}</small></div>
-{% if p.status in ('PENDING','CAPTURING','FAILED','MISMATCH') %}<form method="post" class="acts"><input type="hidden" name="id" value="{{p.id}}"><button class="btn sm white" name="act" value="recheck_pay">בדיקה מול PayPal</button></form>{% elif p.status == 'COMPLETED' %}<form method="post" class="acts"><input type="hidden" name="id" value="{{p.id}}"><button class="btn sm ghost" name="act" value="refunded" data-confirm="לסמן שהכסף הוחזר? קודם מחזירים ב-PayPal (Activity → Issue a refund). העסק יצטרך לשלם שוב כדי לפרסם.">סימון כהוחזר</button></form>{% endif %}</div>
+{% if p.status in ('PENDING','CAPTURING','FAILED','MISMATCH') %}<form method="post" class="acts"><input type="hidden" name="id" value="{{p.id}}"><button class="btn sm white" name="act" value="recheck_pay">בדיקה מול PayPal</button></form>{% elif p.status in ('COMPLETED','REVIEW') %}<form method="post" class="acts"><input type="hidden" name="id" value="{{p.id}}"><button class="btn sm ghost" name="act" value="refunded" data-confirm="לסמן שהכסף הוחזר? קודם מחזירים ב-PayPal (Activity → Issue a refund). העסק יצטרך לשלם שוב כדי לפרסם.">סימון כהוחזר</button></form>{% endif %}</div>
 {% else %}{% if pay_on %}<div class="card empty">עוד אין תשלומים</div>{% endif %}{% endfor %}
 {% if banned %}<h2>משתמשים חסומים</h2>{% for b in banned %}<form method="post" class="card adm-row"><span class="grow" dir="ltr">{{b.email}}</span><input type="hidden" name="id" value="{{b.id}}"><button class="btn sm ghost" name="act" value="unban">ביטול חסימה</button></form>{% endfor %}{% endif %}
 </div></div>{% endif %}{% endblock %}"""
@@ -4074,7 +4112,7 @@ T["pay"] = """{% extends 'base' %}{% block c %}<div class="payw">
 {% if perks %}<ul class="perks">{% for p in perks %}<li>{{ p|tr }}</li>{% endfor %}</ul>{% else %}<ul class="perks"><li>פרסום משרות ללא הגבלה</li><li>קבלת מועמדים וניהול שלהם מאזור העסק</li><li>בדיקת כל משרה לפי חוק עבודת הנוער</li><li>תג "עסק מאומת" אחרי אישור הצוות</li></ul>{% endif %}</div>
 {% if preview %}<div class="paybar" style="grid-column:1/-1;margin:0"><div><b>תצוגה מקדימה למנהל.</b> ככה עסק חדש רואה את דף התשלום. {% if client_id %}התשלומים פעילים ({{ 'כסף אמיתי' if PAYPAL_LIVE else 'מצב בדיקה' }}).{% else %}<b>התשלומים עדיין כבויים:</b> חסרים PAYPAL_CLIENT_ID ו-PAYPAL_SECRET ב-Render, ולכן עסקים לא מתבקשים לשלם.{% endif %}</div><a class="btn white" href="/admin#pays">חזרה לניהול</a></div>{% endif %}
 <div class="card payc"><h2 style="margin-top:0">תשלום מאובטח</h2>
-{% if pend %}<div class="flash" style="width:auto;margin:0 0 14px">יש לך תשלום שממתין לאישור של PayPal. אין צורך לשלם שוב – נעדכן אותך במייל.</div>{% endif %}
+{% if pend %}<div class="flash" style="width:auto;margin:0 0 14px">יש לך תשלום שעדיין בבדיקה. אל תשלמו שוב.</div>{% endif %}
 {% if not client_id %}{% if preview %}<div class="ppfake"><span class="ppy">PayPal</span><span class="ppc">כרטיס אשראי / Debit or Credit Card</span><small class="mut">הכפתורים יופיעו כאן אחרי שתוסיף ב-Render את PAYPAL_CLIENT_ID ו-PAYPAL_SECRET.</small></div>{% else %}<p class="mut">התשלום לא זמין כרגע. נסו שוב מאוחר יותר.</p>{% endif %}{% else %}
 {% if preview %}<div class="pmsg on" style="margin:0 0 14px">זה תשלום בדיקה אמיתי של {{ '%.2f'|format(price) }} ₪{{ ' (כסף אמיתי – אפשר להחזיר אותו אחר כך מתוך PayPal)' if PAYPAL_LIVE else ' (מצב בדיקה – כסף מדומה של PayPal Sandbox)' }}. הוא לא משנה שום דבר באתר, רק בודק שהתשלום עובד מקצה לקצה. אי אפשר לשלם לחשבון PayPal של עצמך, אז שלמו בכרטיס או בחשבון של מישהו אחר.</div>{% endif %}
 <p class="mut sm">אפשר לשלם עם חשבון PayPal, או בכרטיס אשראי (מאסטרקארד, ויזה ועוד) בלי לפתוח חשבון. פרטי הכרטיס מוזנים ישירות אצל PayPal ולא נשמרים אצלנו.</p>
@@ -4548,6 +4586,7 @@ EN = dict(l.split(" => ") for l in """
 העסק מאומת. => Your business is verified.
 משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד. => Jobs that pass the automatic check go live right away.
 האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה. => Verification was not approved. You can update your details below, or write to us on the support page.
+התשלום התקבל וממתין לבדיקה של הצוות. אל תשלמו שוב. => Payment received and awaiting staff review. Please do not pay again.
 החשבון ממתין לאימות. => Your account is pending verification.
 העסק ממתין לאימות. => Your business is pending verification.
 המשרות יתפרסמו אחרי אישור הצוות. => Your jobs will go live once our team approves them.
@@ -6036,7 +6075,7 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 בדיקת כל משרה לפי חוק עבודת הנוער => Every job checked against youth labor law
 תג "עסק מאומת" אחרי אישור הצוות => A "verified business" badge after team approval
 תשלום מאובטח => Secure payment
-יש לך תשלום שממתין לאישור של PayPal. אין צורך לשלם שוב – נעדכן אותך במייל. => You have a payment waiting for PayPal approval. No need to pay again. We will email you.
+יש לך תשלום שעדיין בבדיקה. אל תשלמו שוב. => You have a payment waiting for PayPal approval. No need to pay again. We will email you.
 התשלום לא זמין כרגע. נסו שוב מאוחר יותר. => Payment is not available right now. Please try again later.
 אפשר לשלם עם חשבון PayPal, או בכרטיס אשראי (מאסטרקארד, ויזה ועוד) בלי לפתוח חשבון. פרטי הכרטיס מוזנים ישירות אצל PayPal ולא נשמרים אצלנו. => Pay with a PayPal account, or with a credit card (Mastercard, Visa and more) without opening an account. Card details go directly to PayPal and are never stored by us.
 קראתי ואני מסכים/ה ל => I have read and agree to the 
@@ -6111,8 +6150,8 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 כתבו לנו => Write to us
 ול => and the
 מתחת לגיל 18: ההורים שלי יודעים שאני משתמש/ת באתר. => Under 18: my parents know I use this site.
-יש לך תשלום קודם שעדיין בבדיקה מול PayPal. אל תשלמו שוב. נעדכן במייל ברגע שיאושר. => A previous payment is still being checked with PayPal. Do not pay again. We will email you once it is confirmed.
-יש לך תשלום קודם שעדיין בבדיקה מול PayPal. לא חייבנו אותך שוב. => A previous payment is still being checked with PayPal. You were not charged again.
+יש לך תשלום קודם שעדיין בבדיקה. אל תשלמו שוב. => A previous payment is still being checked with PayPal. Do not pay again. We will email you once it is confirmed.
+יש לך תשלום קודם שעדיין בבדיקה. לא חייבנו אותך שוב. => A previous payment is still being checked with PayPal. You were not charged again.
 משהו בשיחה לא בסדר? דיווח לנו => Something wrong in this chat? Report it to us
 מה קרה? (לא חובה) => What happened? (optional)
 סיבת הדיווח => Report reason
