@@ -1,5 +1,34 @@
 """הסוכן היומי: סורק את האתר בחינם (בלי Claude), שומר דוח, מציג אותו למנהל ושולח מייל רק על בעיה חמורה."""
+from email.message import Message
+from io import BytesIO
+from urllib.response import addinfourl
+
+import pytest
+
 SITE = "https://site.test"
+
+@pytest.fixture
+def crawler_http(mod, monkeypatch):
+    requests, responses = [], {}
+
+    def respond(self, req):
+        requests.append(req.full_url)
+        status, location = responses[req.full_url]
+        headers = Message()
+        headers["Content-Type"] = "text/html"
+        if location is not None:
+            headers["Location"] = location
+        response = addinfourl(BytesIO(b"ok"), headers, req.full_url, status)
+        response.msg = "Test response"
+        return response
+
+    # Replace only the transport; urllib still handles every redirect response.
+    request = mod.daily_agent.urllib.request
+    monkeypatch.setattr(request, "getproxies", lambda: {})
+    monkeypatch.setattr(request.HTTPHandler, "http_open", respond)
+    monkeypatch.setattr(request.HTTPSHandler, "https_open", respond)
+    monkeypatch.setattr(request.FTPHandler, "ftp_open", respond)
+    return requests, responses
 
 def _fetch(client):
     c = client(ip="10.9.9.9")
@@ -32,13 +61,32 @@ def test_agent_finds_broken_site(mod):
     rep = mod.daily_agent.Agent(SITE, lambda u: (0, "", b"", "down")).run()
     assert rep["status"] == "critical" and rep["issues"][0]["title"] == "האתר לא עונה"
 
-def test_hebrew_addresses_are_encoded(mod, monkeypatch):
-    seen = []
-    def fake_open(req, timeout=0): seen.append(req.full_url); raise OSError("stop")
-    monkeypatch.setattr(mod.daily_agent.urllib.request, "urlopen", fake_open)
-    st, _, _, err = mod.daily_agent.http_fetch(SITE + "/jobs/type/בייביסיטר")
-    assert st == 0 and err == "stop" and seen[0].isascii() and "%D7%91" in seen[0]
+def test_hebrew_addresses_are_encoded(mod, crawler_http):
+    seen, responses = crawler_http
+    encoded = SITE + "/jobs/type/%D7%91"
+    responses[encoded] = (200, None)
+    assert mod.daily_agent.http_fetch(SITE + "/jobs/type/ב") == (200, "text/html", b"ok", None)
+    assert seen == [encoded]
     assert mod.daily_agent.Agent(SITE)._path(SITE + "/jobs/type/%D7%91") == "/jobs/type/ב"
+
+@pytest.mark.parametrize("destination", [
+    "//other.test/next", "https://site.test:8443/next", "http://site.test/next",
+    "ftp://site.test/next", "/%61dmin/settings", "/jobs/%2e%2e/login", "/static/style.css",
+])
+def test_crawler_blocks_disallowed_redirect_hops(mod, crawler_http, destination):
+    seen, responses = crawler_http
+    responses[SITE + "/health"] = (302, "/checks/start")
+    responses[SITE + "/checks/start"] = (307, destination)
+    status, _, body, error, _ = mod.daily_agent.Agent(SITE).get("/health")
+    assert (status, body, error is not None) == (307, b"", True)
+    assert seen == [SITE + "/health", SITE + "/checks/start"]
+
+def test_crawler_follows_relative_redirects_within_origin(mod, crawler_http):
+    seen, responses = crawler_http
+    responses[SITE + "/jobs/start"] = (301, "current?sort=new")
+    responses[SITE + "/jobs/current?sort=new"] = (200, None)
+    assert mod.daily_agent.http_fetch(SITE + "/jobs/start") == (200, "text/html", b"ok", None)
+    assert seen == [SITE + "/jobs/start", SITE + "/jobs/current?sort=new"]
 
 def test_run_button_is_admin_only(client, make, mod, monkeypatch):
     calls = []
