@@ -5,9 +5,11 @@ import os, sqlite3, time, secrets, io, re, json, math, hashlib, base64, threadin
 from datetime import timedelta, date, datetime
 from decimal import Decimal
 from functools import wraps
+from ipaddress import ip_address, ip_network
 from flask import (Flask, g, request, session, redirect, render_template as _rt,
                    flash, abort, send_from_directory)
 from jinja2 import DictLoader
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
 from itsdangerous import URLSafeTimedSerializer, BadData
 from markupsafe import escape, Markup
@@ -380,8 +382,25 @@ app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
 if DB_GEN: app.session_interface.salt = "cookie-session-" + DB_GEN      # אחרי העברת נתונים: כל החיבורים הישנים מתנתקים
-from werkzeug.middleware.proxy_fix import ProxyFix
-app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+class TrustedProxyFix(ProxyFix):
+    def __init__(self, wsgi_app, peers):
+        super().__init__(wsgi_app, x_for=1, x_proto=1, x_host=1)
+        self.peers = tuple(ip_network(peer.strip()) for peer in peers.split(",") if peer.strip())
+
+    def __call__(self, environ, start_response):
+        # Check the transport peer before ProxyFix can replace REMOTE_ADDR.
+        if self.peers:
+            try:
+                peer = ip_address(environ.get("REMOTE_ADDR", ""))
+            except ValueError:
+                pass
+            else:
+                if any(peer in network for network in self.peers):
+                    return super().__call__(environ, start_response)
+        return self.app(environ, start_response)
+
+app.wsgi_app = TrustedProxyFix(app.wsgi_app, os.environ.get("TRUSTED_PROXY_PEERS", ""))
 app.config.update(SEND_FILE_MAX_AGE_DEFAULT=604800, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SECURE=PROD, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
                   MAX_CONTENT_LENGTH=512 * 1024)      # אין באתר העלאת קבצים, אז טופס גדול מחצי מגה הוא ניסיון להעמיס על השרת

@@ -1,6 +1,9 @@
 """בדיקות לחיזוק האבטחה של גרסה 11.3."""
 import re
 
+from werkzeug.test import Client
+from werkzeug.wrappers import Request, Response
+
 
 def _csp(r): return r.headers["Content-Security-Policy"]
 
@@ -71,3 +74,20 @@ def test_security_txt(client):
 def test_extra_headers(client):
     h = client().get("/").headers
     assert h["X-Frame-Options"] == "SAMEORIGIN" and h["Cross-Origin-Opener-Policy"] == "same-origin-allow-popups"
+def test_forwarded_headers_require_a_trusted_transport_peer(mod):
+    @Request.application
+    def endpoint(request):
+        return Response(f"{request.remote_addr} {request.scheme} {request.host}")
+
+    headers = {"X-Forwarded-For": "203.0.113.4, 198.51.100.7",
+               "X-Forwarded-Proto": "https", "X-Forwarded-Host": "public.example"}
+    for peers, peer, expected in [
+        ("", "192.0.2.10", "192.0.2.10 http backend.example"),
+        ("192.0.2.10", "192.0.2.11", "192.0.2.11 http backend.example"),
+        ("192.0.2.10", "192.0.2.10", "198.51.100.7 https public.example"),
+        ("2001:db8::/64", "2001:db8::10", "198.51.100.7 https public.example"),
+    ]:
+        c = Client(mod.TrustedProxyFix(endpoint, peers))
+        response = c.get("/", base_url="http://backend.example", headers=headers,
+                         environ_overrides={"REMOTE_ADDR": peer})
+        assert response.get_data(as_text=True) == expected
