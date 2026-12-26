@@ -375,7 +375,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "15.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "16.0"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
@@ -4017,48 +4017,76 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 
 T["home"] = """{% extends 'base' %}{% block c %}
-{% set alljobs = (hero|list) + (rest|list) %}{% set post = '/switch/employer' if me else '/post' %}
+{% set alljobs = (hero|list) + (rest|list) %}{% set post = '/switch/employer' if me else '/post' %}{% set PER = {'month':'לחודש','job':'לעבודה'} %}
+{# 16.0: מפת גבהים חיה. ה"גובה" במפה הוא השכר: כל נקודה היא משרה פתוחה אמיתית #}
+<canvas id="topo" aria-hidden="true"></canvas>
 <section class="lp-hero full" id="top"><div class="lp-top">
 <div class="lp-tx"><h1>העבודה הראשונה שלך <span>מתחילה כאן.</span></h1>
-<p>הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך.</p></div>
-<form class="lp-sb" action="/jobs" role="search"><label class="fd lp-q"><small><svg class="i"><use href="#i-search"/></svg>מה מחפשים</small><input name="q" list="kw" placeholder="תפקיד, תחום או שם עסק" autocomplete="off" enterkeyhint="search"></label>
-<label class="fd"><small><svg class="i"><use href="#i-pin"/></svg>איפה</small>{{ sel('city', CITIES, '', '', 'כל הארץ') }}</label>
-<label class="fd"><small><svg class="i"><use href="#i-briefcase"/></svg>תחום</small>{{ sel('jtype', TYPES, '', '', 'כל התחומים') }}</label>
-<label class="fd f-age"><small><svg class="i"><use href="#i-user"/></svg>הגיל שלי</small><select name="age"><option value="">כל הגילאים</option>{% for n in range(14, 22) %}<option>{{ n }}</option>{% endfor %}</select></label>
-<button><svg class="i"><use href="#i-search"/></svg>חיפוש</button></form>
+<p><span>הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך.</span></p></div>
+{% if alljobs %}<ul class="pns">{% for j in alljobs[:4] %}<li><a href="/job/{{ j.id }}"><b><bdi>{{ j.wage|num }} ₪</bdi> <small>{{ PER.get(j.wage_period,'לשעה') }}</small></b><span dir="auto">{{ j.title }}</span><small>{{ j.city|tr }}</small></a></li>{% endfor %}</ul>{% endif %}
+<form class="lp-sb" action="/jobs" role="search"><label class="fd lp-q"><small>מה מחפשים</small><input name="q" list="kw" placeholder="תפקיד, תחום או שם עסק" autocomplete="off" enterkeyhint="search"></label>
+<label class="fd"><small>איפה</small>{{ sel('city', CITIES, '', '', 'כל הארץ') }}</label>
+<label class="fd"><small>תחום</small>{{ sel('jtype', TYPES, '', '', 'כל התחומים') }}</label>
+<label class="fd f-age"><small>הגיל שלי</small><select name="age"><option value="">כל הגילאים</option>{% for n in range(14, 22) %}<option>{{ n }}</option>{% endfor %}</select></label>
+<button>חיפוש</button></form>
 {% if lang!='en' %}<datalist id="kw">{% for t in TYPES %}<option value="{{t}}">{% endfor %}</datalist>{% endif %}
-<p class="lp-hire">מחפשים עובדים? <a href="{{ post }}">פרסום משרה</a></p></div>
-{# רחוב אחד: כל חנות היא תחום באתר, ומעל חנות שיש בה משרה פתוחה מופיעה המשרה עצמה #}
-<div class="strt"><div class="st-w"><img src="/static/3d/street.webp?v=2" srcset="/static/3d/street-1200.webp?v=2 1200w, /static/3d/street.webp?v=2 2400w" sizes="max(100vw, 940px)" alt="" width="2400" height="840" fetchpriority="high">
-{% for ti, x in [(2, 12.6), (5, 27.2), (4, 41.1), (6, 55.2), (1, 69.2)] %}{% set ty = TYPES[ti] %}{% set jj = alljobs|selectattr('jtype', 'equalto', ty)|list|first %}<a class="shp{{ ' on' if jj }}" style="--x:{{ x }}%;--n:{{ loop.index0 }}" href="{{ '/job/%d'|format(jj.id) if jj else TYPE_URL[ty] }}"><span>{% if jj %}<b dir="auto">{{ jj.title }}</b><small>{{ jj.wage|num }} ₪ {{ {'month':'לחודש','job':'לעבודה'}.get(jj.wage_period,'לשעה') }}</small>{% else %}<b>{{ ty|tr|short }}</b>{% endif %}</span></a>{% endfor %}</div></div></section>
+<div class="lp-u"><p class="lp-hire">מחפשים עובדים? <a href="{{ post }}">פרסום משרה</a></p><button type="button" id="mv" aria-pressed="false" hidden><span>עצירת התנועה</span><span>הפעלת התנועה</span></button></div></div></section>
 
-<section class="lp-s1" id="rec"><header class="lp-h"><h2>המשרות האחרונות</h2>{% if alljobs %}<a href="/jobs"><span>לכל המשרות</span>{% if st.jobs > 6 %} ({{ st.jobs }}){% endif %}<svg class="i i-f"><use href="#i-arrow"/></svg></a>{% endif %}</header>
-{% if alljobs %}<ul class="lp-jobs">{% for j in alljobs[:6] %}<li class="rv" style="--n:{{ loop.index0 % 3 }}">{% include 'card' %}</li>{% endfor %}</ul>
-<p class="lp-x"><a href="/surprise" rel="nofollow">משרה אקראית</a></p>
-{% else %}<div class="lp-none"><img src="/static/3d/bell.webp?v=1" alt="" width="305" height="360"><b>אין כרגע משרות פתוחות</b><p>משרות עולות לאתר אחרי בדיקה. אפשר להירשם ולקבל מייל כשעולה משרה באזור שלכם.</p>
+<div class="full hm-b"><section class="hm-s" id="rec"><h2>המשרות האחרונות</h2>
+{% if alljobs %}<ul class="lp-jobs">{% for j in alljobs[:6] %}<li><div class="hj-t"><a href="/job/{{ j.id }}" dir="auto">{{ j.title }}</a><span>{{ j.business }}{% if j.cnt %} ({{ '%.1f'|format(j.avg) }}★){% endif %}{% if promoted(j) %} <i>מקודמת</i>{% endif %}{% if not j.verified and not j.ai_ok %} <i class="w">לא מאומת</i>{% endif %}</span></div>
+<span class="hj-c">{{ j.city|tr }}</span><span class="hj-h"><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></span><span class="hj-a">{% if j.max_age %}גיל <bdi dir="ltr">{{ j.min_age }}–{{ j.max_age }}</bdi>{% else %}מגיל {{ j.min_age }}{% endif %}</span>
+<b class="hj-w"><bdi>{{ j.wage|num }} ₪</bdi> <small>{{ PER.get(j.wage_period,'לשעה') }}</small></b><form method="post" action="/fav/{{ j.id }}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה"><svg class="i"><use href="#i-heart"/></svg></button></form></li>{% endfor %}</ul>
+<p class="lp-x"><a href="/jobs"><span>לכל המשרות</span>{% if st.jobs > 6 %} ({{ st.jobs }}){% endif %}</a><a href="/surprise" rel="nofollow">משרה אקראית</a></p>
+{% else %}<div class="lp-none"><b>אין כרגע משרות פתוחות</b><p>משרות עולות לאתר אחרי בדיקה. אפשר להירשם ולקבל מייל כשעולה משרה באזור שלכם.</p>
 <p><a href="{{ '/me#alerts' if me else '/register?role=teen' }}">הרשמה והפעלת התראה</a> · <a href="{{ post }}">פרסום משרה</a></p></div>{% endif %}
 </section>
 
-<section class="lp-s1 rv" aria-label="לפי תחום"><header class="lp-h"><h2>באיזה תחום בא לך לעבוד?</h2></header>
-<ul class="lp-f">{% for t in TYPES if t != OTHER %}<li><a class="{{ t|tint }}" href="{{ TYPE_URL[t] }}"><span class="jb-i" aria-hidden="true"><svg class="i"><use href="#i-{{ TICON.get(t, 'briefcase') }}"/></svg></span><span>{{ t|tr|short }}</span>{% if cats.get(t) %} <small>{{ cats[t] }}</small>{% endif %}</a></li>{% endfor %}</ul>
+<section class="hm-s" aria-labelledby="hf"><h2 id="hf">באיזה תחום בא לך לעבוד?</h2>
+<ul class="lp-f">{% for t in TYPES if t != OTHER %}<li><a{% if cats.get(t) %} class="has"{% endif %} href="{{ TYPE_URL[t] }}"><span>{{ t|tr|short }}</span>{% if cats.get(t) %}<sup>{{ cats[t] }}</sup>{% endif %}</a></li>{% endfor %}</ul>
 <div class="lp-ct"><h3>לפי עיר</h3><ul class="lp-c">{% for c in CITY_TOP %}{% if CITY_URL.get(c) %}<li><a href="{{ CITY_URL[c] }}">{{ c|tr }}</a></li>{% endif %}{% endfor %}</ul></div></section>
 
-<div class="full"><section class="lp-law" id="trust"><div class="lw"><div class="rv">
-<h2>כמה חייבים לשלם לך לשעה</h2>
-<ul class="wg">{% for lab, v in [('עד גיל 16', YOUTH[15]), ('גיל 16', YOUTH[16]), ('גיל 17', YOUTH[17]), ('18 ומעלה', MIN)] %}<li style="--n:{{ loop.index0 }}"><b><bdi dir="ltr">{{ '%.2f'|format(v) }}</bdi> ₪</b><i style="--h:{{ (72 * v / MIN)|round|int }}" aria-hidden="true"></i><span>{{ lab }}</span></li>{% endfor %}</ul>
-<p>שכר המינימום לנוער, <span>מ-1 באפריל 2026</span>. <a href="/guides/youth-minimum-wage">טבלת השכר המלאה</a></p></div>
-<div class="rv" style="--n:2"><div class="lw-t"><img src="/static/3d/shield.webp?v=1" alt="" width="283" height="360" loading="lazy"><h2>מה נבדק לפני שמשרה עולה</h2></div>
-<ul class="ck"><li><svg class="i"><use href="#i-user"/></svg><b>גיל</b><p>המשרה מתאימה לגיל שהחוק מתיר, גם בחופש וגם בלימודים.</p></li>
-<li><svg class="i"><use href="#i-clock"/></svg><b>שעות</b><p>בלי משמרות לילה לקטינים ובלי ימים ארוכים מהמותר.</p></li>
-<li><svg class="i"><use href="#i-card"/></svg><b>שכר</b><p>משרה שמשלמת פחות מהמינימום לא מתפרסמת.</p></li>
-<li><svg class="i"><use href="#i-flag"/></svg><b>בלי כסף ובלי תעודת זהות</b><p>ביקשו מכם אחד מהם כדי להתקבל? דווחו לנו מדף המשרה.</p></li></ul></div>
-</div></section></div>
+<section class="lp-law" id="trust"><div class="hm-s"><h2>כמה חייבים לשלם לך לשעה</h2>
+<ul class="wg">{% for lab, v in [('עד גיל 16', YOUTH[15]), ('גיל 16', YOUTH[16]), ('גיל 17', YOUTH[17]), ('18 ומעלה', MIN)] %}<li style="--h:{{ (100 * (v - YOUTH[15]) / (MIN - YOUTH[15]))|round|int }}"><b><bdi dir="ltr">{{ '%.2f'|format(v) }}</bdi> ₪</b><span>{{ lab }}</span></li>{% endfor %}</ul>
+<p class="wg-n">שכר המינימום לנוער, <span>מ-1 באפריל 2026</span>. <a href="/guides/youth-minimum-wage">טבלת השכר המלאה</a></p>
+<h3 class="ck-h">מה נבדק לפני שמשרה עולה</h3>
+<dl class="ck"><div><dt>גיל</dt><dd>המשרה מתאימה לגיל שהחוק מתיר, גם בחופש וגם בלימודים.</dd></div>
+<div><dt>שעות</dt><dd>בלי משמרות לילה לקטינים ובלי ימים ארוכים מהמותר.</dd></div>
+<div><dt>שכר</dt><dd>משרה שמשלמת פחות מהמינימום לא מתפרסמת.</dd></div>
+<div><dt>בלי כסף ובלי תעודת זהות</dt><dd>ביקשו מכם אחד מהם כדי להתקבל? דווחו לנו מדף המשרה.</dd></div></dl></div></section>
 
-<section class="lp-g rv"><header class="lp-h"><h2>לפני היום הראשון</h2><a href="/guides"><span>כל המדריכים</span><svg class="i i-f"><use href="#i-arrow"/></svg></a></header>
-<ul class="g1">{% for s, x in guides[:4] %}<li>{% if loop.first %}<img src="/static/3d/coin.webp?v=1" alt="" width="318" height="360" loading="lazy"><div><a href="/guides/{{s}}">{{x.h1}}</a><p>{{x.desc}}</p></div>{% else %}<a href="/guides/{{s}}">{{x.h1}}</a><p>{{x.desc}}</p>{% endif %}</li>{% endfor %}</ul></section>
+<section class="hm-s hg"><div><h2>לפני היום הראשון</h2><a class="hg-a" href="/guides">כל המדריכים</a></div>
+<ul>{% for s, x in guides[:4] %}<li><a href="/guides/{{s}}">{{x.h1}}</a><p>{{x.desc}}</p></li>{% endfor %}</ul></section></div>
 
-<section class="lp-em rv"><div><h2>מחפשים עובדים צעירים?</h2><p>כותבים את המשרה, אנחנו בודקים אותה מול חוק עבודת הנוער, ומועמדים מהאזור פונים אליכם ישירות באתר.</p><div class="lp-b"><a class="btn lg white" href="{{ post }}">פרסום משרה</a></div></div><img src="/static/3d/briefcase.webp?v=1" alt="" width="520" height="504" loading="lazy"></section>
-{% if not me %}<p class="lp-reg"><span>כדי להגיש מועמדות צריך חשבון. ההרשמה בחינם.</span> <a href="/register?role=teen">הרשמה</a></p>{% endif %}
+<section class="full hm-e"><div class="hm-s"><h2>מחפשים עובדים צעירים?</h2><p><span>כותבים את המשרה, אנחנו בודקים אותה מול חוק עבודת הנוער, ומועמדים מהאזור פונים אליכם ישירות באתר.</span></p><a class="btn lg" href="{{ post }}">פרסום משרה</a>
+{% if not me %}<p class="lp-reg"><span>כדי להגיש מועמדות צריך חשבון. ההרשמה בחינם.</span> <a href="/register?role=teen">הרשמה</a></p>{% endif %}</div></section>
+<script>(()=>{const c=document.getElementById('topo'),g=c.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'low-power'});if(!g)return;
+const V='#version 300 es\\nin vec2 a;void main(){gl_Position=vec4(a,0.,1.);}',F=`#version 300 es
+precision highp float;uniform vec2 r;uniform float t,d;out vec4 o;
+vec4 pm(vec4 x){x=mod(x,289.);return mod((x*34.+1.)*x,289.);}
+float sn(vec3 v){const vec2 C=vec2(1./6.,1./3.);vec3 i=floor(v+dot(v,C.yyy)),x0=v-i+dot(i,C.xxx),q=step(x0.yzx,x0.xyz),l=1.-q,i1=min(q.xyz,l.zxy),i2=max(q.xyz,l.zxy),x1=x0-i1+C.xxx,x2=x0-i2+C.yyy,x3=x0-.5;
+i=mod(i,289.);vec4 p=pm(pm(pm(i.z+vec4(0.,i1.z,i2.z,1.))+i.y+vec4(0.,i1.y,i2.y,1.))+i.x+vec4(0.,i1.x,i2.x,1.));
+vec3 ns=.142857142857*vec3(2.,.5,1.)-vec3(0.,1.,0.);ns=vec3(.285714285714,-.928571428571,.142857142857);
+vec4 j=p-49.*floor(p*ns.z*ns.z),x_=floor(j*ns.z),y_=floor(j-7.*x_),x=x_*ns.x+ns.y,y=y_*ns.x+ns.y,h=1.-abs(x)-abs(y),b0=vec4(x.xy,y.xy),b1=vec4(x.zw,y.zw),s0=floor(b0)*2.+1.,s1=floor(b1)*2.+1.,sh=-step(h,vec4(0.)),a0=b0.xzyw+s0.xzyw*sh.xxyy,a1=b1.xzyw+s1.xzyw*sh.zzww;
+vec3 p0=vec3(a0.xy,h.x),p1=vec3(a0.zw,h.y),p2=vec3(a1.xy,h.z),p3=vec3(a1.zw,h.w);
+vec4 n=1.79284291400159-.85373472095314*vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3));p0*=n.x;p1*=n.y;p2*=n.z;p3*=n.w;
+vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m*=m;return 42.*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));}
+void main(){vec2 q=vec2(gl_FragCoord.x,r.y-gl_FragCoord.y)/d;float w=mix(330.,470.,smoothstep(400.,1400.,r.x/d));
+vec2 p=(q-vec2(30.,36.)*t*w/470.)/w;float e=sn(vec3(p*.8,t*.05))*.72+sn(vec3(p*1.7+7.3,t*.07))*.3+.12;
+float l=e*5.2,k=floor(l+.5),px=abs(l-k)/max(length(vec2(dFdx(l),dFdy(l))),1e-5)/d;
+float up=clamp((k+2.)/6.5,0.,1.),band=clamp((floor(l)+3.)/8.,0.,1.);
+vec3 bg=mix(vec3(.004,.024,.039),vec3(.024,.115,.108),band);
+vec3 ln=mix(vec3(.12,.46,.46),vec3(.50,.87,.71),up);
+vec3 col=mix(bg,ln,(1.-smoothstep(.55,1.5,px))*mix(.8,1.,up));
+col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)*.014;o=vec4(col,1.);}`;
+const P=g.createProgram();for(const [k,s] of [[g.VERTEX_SHADER,V],[g.FRAGMENT_SHADER,F]]){const h=g.createShader(k);g.shaderSource(h,s);g.compileShader(h);g.attachShader(P,h)}g.linkProgram(P);if(!g.getProgramParameter(P,g.LINK_STATUS))return;g.useProgram(P);
+g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);const A=g.getAttribLocation(P,'a');g.enableVertexAttribArray(A);g.vertexAttribPointer(A,2,g.FLOAT,false,0,0);
+const U=n=>g.getUniformLocation(P,n),ur=U('r'),ut=U('t'),ud=U('d'),b=document.getElementById('mv');let T=40,last=0,id=0,on=!matchMedia('(prefers-reduced-motion:reduce)').matches;try{const s=localStorage.getItem('mv');if(s)on=s=='1'}catch(e){}
+const draw=()=>{g.uniform2f(ur,c.width,c.height);g.uniform1f(ut,T);g.drawArrays(g.TRIANGLES,0,3)},
+size=()=>{const w=c.clientWidth,h=c.clientHeight,d=Math.min(devicePixelRatio||1,2,Math.sqrt(2600000/(w*h||1)));c.width=Math.round(w*d);c.height=Math.round(h*d);g.viewport(0,0,c.width,c.height);g.uniform1f(ud,d);draw()},
+tick=n=>{id=requestAnimationFrame(tick);if(n-last<31)return;T+=Math.min(n-last,60)/1000;last=n;draw()},
+set=()=>{cancelAnimationFrame(id);b.setAttribute('aria-pressed',!on);if(on){last=performance.now();id=requestAnimationFrame(tick)}};
+c.addEventListener('webglcontextlost',()=>{cancelAnimationFrame(id);c.classList.remove('go')});
+new ResizeObserver(size).observe(c);size();c.classList.add('go');b.hidden=false;b.onclick=()=>{on=!on;try{localStorage.setItem('mv',on?'1':'0')}catch(e){}set()};set()})()</script>
 {% endblock %}"""
 T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><header class="pgh"><div><h1>מדריכים לבני נוער</h1><p class="lead">מה החוק אומר על שכר, גיל, שעות וזכויות לפני העבודה הראשונה. המידע מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p></div><img src="/static/3d/coin.webp?v=1" alt="" width="318" height="360"></header>
 <section class="lp-g one"><ul>{% for s, x in items %}<li><a href="/guides/{{s}}">{{x.h1}}</a><p>{{x.desc}}</p></li>{% endfor %}</ul></section>
@@ -4415,6 +4443,8 @@ Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן ה�
 הרשמה חינם לבני נוער => Sign up free as a teen
 תפתיע אותי => Surprise me
 הכי מתאימות לי => Best match for me
+עצירת התנועה => Pause motion
+הפעלת התנועה => Play motion
 מחפשים עובדים? => Hiring?
 הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך. => New opportunities, jobs that fit your age, and your first step toward independence.
 לחיפוש עבודה => Find a job
