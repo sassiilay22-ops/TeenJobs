@@ -57,3 +57,72 @@ def test_health_runs_agent_once_a_day_only_live(client, mod, monkeypatch):
     monkeypatch.setattr(mod, "PROD", True); monkeypatch.setattr(mod, "warm", lambda: None); mod._TICK = 0
     client().get("/health"); mod._TICK = 0; client().get("/health")
     assert len(calls) == 1                                                            # פעם אחת ב-24 שעות
+
+
+def test_agent_stops_resolving_html_links_when_crawl_is_full(mod, monkeypatch):
+    agent_module = mod.daily_agent
+    monkeypatch.setattr(agent_module, "MAX_PAGES", 4)
+    pages = {
+        "/health": ("text/plain", "ok"),
+        "/robots.txt": ("text/plain", "Sitemap: /sitemap.xml"),
+        "/sitemap.xml": ("application/xml", "<urlset><loc>/seed</loc></urlset>"),
+        "/": ("text/html", '<a href="/seed">duplicate</a><a href="/admin">skip</a>'
+              '<a href="https://other.test/">external</a><a href="/first">first</a>'
+              '<a href="/%66irst?x=1">duplicate</a><a href="/second">second</a>'
+              '<a href="/extra">beyond budget</a><title>Home</title>'),
+        "/seed": ("text/html", '<a href="/more">beyond budget</a><title>Seed</title>'),
+    }
+    fetched, resolved = [], []
+
+    def fetch(url):
+        path = url[len(SITE):]
+        fetched.append(path)
+        kind, text = pages.get(path, ("text/plain", ""))
+        return 200, kind, text.encode(), None
+
+    agent = agent_module.Agent(SITE, fetch)
+    original_path = agent._path
+
+    def resolve(url):
+        path = original_path(url)
+        resolved.append(path)
+        return path
+
+    monkeypatch.setattr(agent, "_path", resolve)
+    assert agent.run()["pages"] == 4
+    assert fetched[3:] == ["/", "/seed", "/first", "/second"]
+    assert "/extra" not in resolved and "/more" not in resolved
+    assert agent.titles == {"Home": ["/"], "Seed": ["/seed"]}
+
+
+def test_agent_caps_sitemap_seeds_in_order(mod, monkeypatch):
+    agent_module = mod.daily_agent
+    monkeypatch.setattr(agent_module, "MAX_PAGES", 3)
+    sitemap = ("<urlset><loc>/</loc><loc>/first</loc><loc>/%66irst</loc>"
+               "<loc>/login</loc><loc>/second</loc><loc>/extra</loc>"
+               "<loc>https://other.test/</loc></urlset>")
+    fetched = []
+
+    def fetch(url):
+        path = url[len(SITE):]
+        fetched.append(path)
+        if path == "/sitemap.xml":
+            return 200, "application/xml", sitemap.encode(), None
+        return 200, "text/plain", b"ok Sitemap: /sitemap.xml", None
+
+    agent = agent_module.Agent(SITE, fetch)
+    original_path = agent._path
+
+    resolved = []
+
+    def resolve(url):
+        path = original_path(url)
+        resolved.append(path)
+        return path
+
+    monkeypatch.setattr(agent, "_path", resolve)
+    report = agent.run()
+    assert report["pages"] == 3
+    assert fetched[3:] == ["/", "/first", "/second"]
+    assert "/extra" not in resolved
+    assert any(i["detail"] == "https://other.test/" for i in report["issues"])
