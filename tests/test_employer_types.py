@@ -1,5 +1,8 @@
 """סיווג מעסיקים: עסק קטן / רשת / מעסיק פרטי, סניפים, הרשאות וניהול."""
 import sqlite3
+from types import SimpleNamespace
+
+import pytest
 
 
 def _emp(mod, uid):
@@ -159,6 +162,67 @@ def test_admin_review_tools(client, make, mod, sent):
     adm.post("/admin", {"act": "unflag", "id": str(uid)}); assert not _emp(mod, uid)["flagged"]
     adm.post("/admin", {"act": "delete_emp", "id": str(uid)})
     assert not mod.q("SELECT 1 FROM branches WHERE employer_id=?", (uid,), True)
+
+
+@pytest.fixture
+def employer_reviews(mod, monkeypatch):
+    pending = []
+    monkeypatch.setattr(mod, "threading", SimpleNamespace(
+        Thread=lambda **kw: SimpleNamespace(start=lambda: pending.append(kw["target"]))))
+    monkeypatch.setattr(mod, "registry_check", lambda reg: ("id", "registry result"))
+    monkeypatch.setattr(mod, "AI_AUTO_VERIFY", True)
+    return pending
+
+
+def test_only_current_employer_review_can_apply(client, make, mod, monkeypatch, employer_reviews):
+    c, uid = _new_employer(make, mod, client, "10.60.0.10")
+    assert c.post("/employer", _biz()).status_code == 302
+    old_review = employer_reviews.pop()
+
+    def review(kind, text, **kwargs):
+        if "הקפה של דנה" in text:
+            assert c.post("/employer", _biz(business="המאפייה של רון")).status_code == 302
+            employer_reviews.pop()()
+            return "approve", 0, "old identity", {}
+        return "review", 50, "new identity", {}
+
+    monkeypatch.setattr(mod, "ai_review", review)
+    old_review()
+    e = _emp(mod, uid)
+    assert e["business"] == "המאפייה של רון"
+    assert (e["verified"], e["verification_status"], e["ai_ok"]) == (0, "pending", 0)
+    assert "new identity" in e["ai_note"]
+
+    monkeypatch.setattr(mod, "ai_review", lambda *a, **kw: ("approve", 0, "current approval", {}))
+    assert c.post("/employer", _biz(business="המאפייה של רון")).status_code == 302
+    employer_reviews.pop()()
+    e = _emp(mod, uid)
+    assert (e["verified"], e["verification_status"], e["ai_ok"]) == (1, "verified", 1)
+    assert "current approval" in e["ai_note"]
+
+
+@pytest.mark.parametrize("action,status,verified", [
+    ("unverify", "pending", 0), ("vstatus", "rejected", 0),
+    ("verify", "verified", 1), ("approve", "verified", 1),
+])
+def test_admin_decision_invalidates_employer_review(
+        action, status, verified, client, make, mod, monkeypatch, employer_reviews):
+    email, uid = make.employer()
+    c = client(ip="10.60.0.11").login(email, "employer")
+    adm = client().login("", admin=True)
+    form = {"act": action, "id": str(uid), "v": status}
+    if action == "approve":
+        form.update(id=str(make.job(uid, approved=0)), verify_emp="1")
+
+    def review(*args, **kwargs):
+        assert adm.post("/admin", form).status_code == 302
+        return "approve", 0, "superseded approval", {}
+
+    monkeypatch.setattr(mod, "ai_review", review)
+    assert c.post("/employer", _biz()).status_code == 302
+    employer_reviews.pop()()
+    e = _emp(mod, uid)
+    assert (e["verified"], e["verification_status"], e["ai_ok"], e["ai_note"]) == (verified, status, 0, None)
 
 
 def test_migration_is_safe_and_repeatable(mod):
