@@ -1619,12 +1619,15 @@ def failed(k, em=""):
     if em: hit("failem:" + em)
 
 # כתובות האתר המותרות. Render מגדיר לבד את RENDER_EXTERNAL_HOSTNAME; דומיין נוסף אפשר להוסיף ב-ALLOWED_HOSTS (מופרד בפסיקים).
-_HOSTS = [h.strip().lower() for h in [urllib.parse.urlsplit(PUBLIC_URL).hostname or "", os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")]
+try:
+    _PUBLIC_HOST = urllib.parse.urlsplit(PUBLIC_URL).hostname
+except ValueError:
+    _PUBLIC_HOST = None
+_HOSTS = [h.strip().lower() for h in [_PUBLIC_HOST, os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")]
           + os.environ.get("ALLOWED_HOSTS", "").split(",") if h and h.strip()]
 
 def site():
-    """הכתובת שנכנסת לקישורים במיילים (איפוס סיסמה וכו'). לא סומכים על הכתובת שהדפדפן שלח:
-    תוקף יכול לשלוח בקשה עם כתובת מזויפת, ואז קישור האיפוס היה מוביל לאתר שלו."""
+    """Base URL for general site links. Do not use for password reset links."""
     if PUBLIC_URL: return PUBLIC_URL.rstrip("/")
     host = (request.host or "").split(":")[0].lower()
     if PROD and _HOSTS and host not in _HOSTS: return "https://" + _HOSTS[0]
@@ -1870,6 +1873,23 @@ def resend():
     return redirect("/verify")
 
 # ---------- איפוס סיסמה (קישור חתום, תקף לשעה, חד-פעמי) ----------
+def _password_reset_origin(public_url, render_url):
+    # Only deployment configuration may choose the origin for a reset token.
+    url = public_url.strip() or render_url.strip()
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if not re.fullmatch(rf"https://{label}(?:\.{label})*(?::[0-9]{{1,5}})?/?", url, re.ASCII | re.I):
+        return ""
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        if parsed.port == 0: return ""
+    except ValueError:
+        return ""
+    return "https://" + parsed.netloc.lower()
+
+PASSWORD_RESET_ORIGIN = _password_reset_origin(PUBLIC_URL, os.environ.get("RENDER_EXTERNAL_URL", ""))
+if not PASSWORD_RESET_ORIGIN and (PROD or not DEV_MODE):
+    app.logger.warning("Password reset email is disabled: configure PUBLIC_URL as a valid HTTPS origin.")
+
 def _signer():
     return URLSafeTimedSerializer(app.secret_key, salt="pw-reset")
 
@@ -1881,9 +1901,9 @@ def forgot():
         failed(k)
         u = q("SELECT id, pw FROM users WHERE email=?", (email,), True)
         if u and hits_count("forgot:" + email, 3600) >= 3: u = None      # אותה הודעה, בלי מייל נוסף
-        if u: hit("forgot:" + email)
-        if u:      # החתימה כוללת קצה של הסיסמה הנוכחית, כך שהקישור מתבטל ברגע שהסיסמה מוחלפת
-            link = site() + "/reset/" + _signer().dumps([u["id"], u["pw"][-10:]])
+        if u and PASSWORD_RESET_ORIGIN:      # החתימה כוללת קצה של הסיסמה הנוכחית, כך שהקישור מתבטל ברגע שהסיסמה מוחלפת
+            hit("forgot:" + email)
+            link = PASSWORD_RESET_ORIGIN + "/reset/" + _signer().dumps([u["id"], u["pw"][-10:]])
             mail_async(email, L(f"{BRAND} – איפוס סיסמה", f"{BRAND} - Reset your password"),
                        L(f"שלום!\nכדי לבחור סיסמה חדשה ל-{BRAND} היכנסו לקישור:\n{link}\nהקישור תקף לשעה. אם לא ביקשתם לאפס סיסמה – התעלמו מההודעה.",
                          f"Hello!\nTo choose a new password for {BRAND}, open this link:\n{link}\nThe link is valid for one hour. If you did not ask to reset your password, ignore this message."))
