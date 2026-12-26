@@ -29,14 +29,14 @@ def _queries(mod, make, count, n, fn):
     return len(count), uid, jids
 
 @pytest.mark.parametrize("name", ["stale_jobs", "nudge_apps", "purge_drafts", "purge_employer"])
-def test_constant_queries(mod, make, count, name):
+def test_constant_queries(mod, make, count, name, email_site):
     fns = {"stale_jobs": lambda uid: mod.stale_jobs(), "nudge_apps": lambda uid: mod.nudge_apps(),
            "purge_drafts": lambda uid: mod.purge_drafts(), "purge_employer": lambda uid: mod.purge_jobs("employer_id=?", (uid,))}
     small, _, _ = _queries(mod, make, count, 2, fns[name])
     big, uid, jids = _queries(mod, make, count, 12, fns[name])
     assert big == small, (name, small, big)
 
-def test_batched_jobs_still_do_the_work(mod, make, count):
+def test_batched_jobs_still_do_the_work(mod, make, count, email_site):
     uid, jids = _seed(mod, make, 4, "2020-01-01 00:00:00")
     ctx = mod.app.test_request_context(); ctx.push()
     mod.stale_jobs()

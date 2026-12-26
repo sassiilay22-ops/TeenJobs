@@ -112,7 +112,7 @@ def test_verification_code_limit(client, make, mod, sent):
         for _ in range(8): mod.send_code(uid)
     assert sum(1 for to, *_ in sent if to == e) == 6
 
-def test_forgot_password_limit(client, make, sent):
+def test_forgot_password_limit(client, make, sent, email_site):
     e = make.user(); c = client(ip="10.4.0.1")
     for _ in range(4): c.post("/forgot", {"email": e})
     assert sum(1 for to, *_ in sent if to == e) == 3
@@ -142,15 +142,18 @@ def test_full_job_flow(client, make, mod):
     assert o.get(f"/employer/job/{jid}/applicants").status_code in (403, 404)
 
 # ---------- התראות במייל ----------
-def test_job_alerts(client, make, mod, sent):
+def test_job_alerts(client, make, mod, sent, email_site):
     biz, uid = make.employer()
     match = make.user(age=17, city="רמת גן"); young = make.user(age=14, city="רמת גן"); far = make.user(age=17, city="אילת")
     for em, city in ((match, "רמת גן"), (young, "רמת גן"), (far, "אילת")): client().login(em, "teen").post("/alerts", {"city": city, "jtype": ""})
     jid = make.job(uid, city="רמת גן", approved=0)
-    sent.clear(); client().login("", admin=True).post(f"/admin/job/{jid}", {"act": "approve", "id": str(jid)}); time.sleep(.5)
-    to = [x[0] for x in sent if "משרה חדשה" in x[1]]
+    sent.clear()
+    client().login("", admin=True).post(f"/admin/job/{jid}", {"act": "approve", "id": str(jid)},
+                                       headers={"X-Forwarded-Host": "preview.example", "X-Forwarded-Proto": "http"})
+    time.sleep(.5)
+    to = [x[0] for x in sent if x[0] in (match, young, far) and "משרה חדשה" in x[1]]
     assert to == [match]
-    link = re.search(r"/alerts/off/(\S+)", [x[2] for x in sent if x[0] == match][0]).group(1)
+    link = re.search(re.escape(email_site) + r"/alerts/off/(\S+)", [x[2] for x in sent if x[0] == match][0]).group(1)
     sent.clear(); client().login("", admin=True).post(f"/admin/job/{jid}", {"act": "approve", "id": str(jid)}); time.sleep(.3)
     assert not [x for x in sent if "משרה חדשה" in x[1]]                       # לא שולחים פעמיים
     client().get("/alerts/off/" + link)

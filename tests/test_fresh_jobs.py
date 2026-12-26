@@ -19,14 +19,14 @@ def _run(mod, fn, days):
 def _to(sent, who, word): return [b for to, s, b in sent if to == who and word in s]
 
 
-def test_old_job_asks_then_hides_then_keep_link_restores(client, make, mod, sent):
+def test_old_job_asks_then_hides_then_keep_link_restores(client, make, mod, sent, email_site):
     biz, uid, jid = _job(make, mod, "בית הקפה הישן")
     _run(mod, mod.stale_jobs, 10); assert not _to(sent, biz, "עדיין רלוונטית")                 # 10 ימים: כלום
-    _run(mod, mod.stale_jobs, 31); ask = _to(sent, biz, "עדיין רלוונטית"); assert len(ask) == 1
+    mod.stale_jobs(now=time.time() + 31 * DAY); ask = _to(sent, biz, "עדיין רלוונטית"); assert len(ask) == 1
     _run(mod, mod.stale_jobs, 33); assert _j(mod, jid)["active"] == 1 and len(_to(sent, biz, "עדיין רלוונטית")) == 1
     _run(mod, mod.stale_jobs, 39); assert _j(mod, jid)["active"] == 0                           # לא ענה: ירדה
     assert _to(sent, biz, "הורדה מהאתר")
-    link = re.search(r"/job/keep/\S+", ask[0]).group(0)
+    link = re.search(re.escape(email_site) + r"(/job/keep/\S+)", ask[0]).group(1)
     assert client().get(link).status_code == 302                                               # בלי להתחבר
     j = _j(mod, jid); assert j["active"] == 1 and j["stale_sent"] is None and j["renewed"] >= time.time() - 60
     mod.ex("UPDATE jobs SET active=0 WHERE id=?", (jid,))

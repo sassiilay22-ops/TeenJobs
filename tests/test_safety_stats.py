@@ -46,11 +46,11 @@ def test_poll_only_writes_when_needed(client, make, mod, monkeypatch):
     assert any("seen=1" in c for c in calls)
 
 
-def test_parent_email_flow(client, make, mod, sent):
+def test_parent_email_flow(client, make, mod, sent, email_site):
     teen, emp, aid, tid, jid = _chat(mod, make, client)
     r = teen.post("/me", {"name": "יעל", "age": "16", "city": "חיפה", "skills": "", "experience": "", "bio": "", "parent_email": "mom@t.test"})
     assert r.status_code == 302 and mod.q("SELECT parent_email FROM users WHERE id=?", (tid,), True)["parent_email"] == "mom@t.test"
-    hello = [b for to, s, b in sent if to == "mom@t.test"]; assert hello and "/parent/stop/" in hello[0]
+    hello = [b for to, s, b in sent if to == "mom@t.test"]; assert hello and email_site + "/parent/stop/" in hello[0]
     sent.clear(); emp.post(f"/employer/app/{aid}", {"status": mod.STATUSES[1]})
     assert not [1 for to, *_ in sent if to == "mom@t.test"]          # "נצפתה" – לא מעדכנים הורה
     emp.post(f"/employer/app/{aid}", {"status": mod.STATUSES[2]})

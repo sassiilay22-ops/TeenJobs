@@ -65,7 +65,7 @@ def test_header_buttons_have_hebrew_names(client):
     assert 'aria-label="Menu"' not in b and 'aria-label="Theme"' not in b
 
 def test_login_code_email_is_text_with_big_code(mod, monkeypatch):
-    monkeypatch.setitem(mod._SITE, "url", "https://example.org")
+    monkeypatch.setattr(mod, "PUBLIC_URL", "https://example.org")
     h = mod.mail_html("TeenJobs – קוד הכניסה שלך: 482913", "שלום!\nקוד האימות שלך ל-TeenJobs הוא: 482913\nהקוד תקף ל-10 דקות.")
     assert ">482913</div>" in h and "code-top.jpg" not in h and "שלום!" in h
 
@@ -81,7 +81,7 @@ def test_previous_code_still_works_after_resend(client, make, mod, sent):
 
 def test_login_with_code_from_email(client, make, mod, sent, monkeypatch):
     """הזרימה המלאה: סיסמה -> מייל מעוצב -> מעתיקים את הקוד מהמייל -> נכנסים."""
-    monkeypatch.setitem(mod._SITE, "url", "https://example.org")
+    monkeypatch.setattr(mod, "PUBLIC_URL", "https://example.org")
     e = make.user()
     c = client(ip="10.41.0.1")
     r = c.post("/login", {"email": e, "pw": "kelev-gesher-7", "agree": "1"})

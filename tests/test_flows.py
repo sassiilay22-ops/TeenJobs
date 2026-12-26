@@ -35,10 +35,10 @@ def test_report_hides_unverified_job(client, make, mod, sent):
     assert mod.q("SELECT approved FROM jobs WHERE id=?", (jid,), True)["approved"] == 0
     assert client().get(f"/job/{jid}").status_code == 404
 
-def test_password_reset_flow(client, make, mod, sent):
+def test_password_reset_flow(client, make, mod, sent, email_site):
     e = make.user(); mod.ex("DELETE FROM hits")
     sent.clear(); client(ip="10.7.0.1").post("/forgot", {"email": e}); time.sleep(.3)
-    link = re.search(r"/reset/(\S+)", [m for m in sent if m[0] == e][0][2]).group(1)
+    link = re.search(re.escape(email_site) + r"/reset/(\S+)", [m for m in sent if m[0] == e][0][2]).group(1)
     c = client(ip="10.7.0.2")
     assert c.get("/reset/" + link).status_code == 200
     c.post("/reset/" + link, {"pw": "newpassword9"})

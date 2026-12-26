@@ -789,7 +789,7 @@ def job_brief(jid):
     return (f"משרה: {j['title']} ({j['jtype']}, {j['city']})\nעסק: {j['business']} · מספר עוסק: {j['reg_no'] or 'לא צוין'} · "
             f"{'מאומת' if j['verified'] else 'לא מאומת'}\nאימייל המעסיק: {j['email']}\nשכר: {j['wage']} · מגיל {j['min_age']} · "
             f"{j['start_h']}:00–{j['end_h']}:00\nתיאור: {(j['description'] or '')[:400]}\n\n"
-            f"לאישור או מחיקה בלחיצה: {site()}/admin/job/{jid}")
+            f"לאישור או מחיקה בלחיצה: {email_origin()}/admin/job/{jid}")
 
 def need(mode=None):
     def deco(fn):
@@ -871,7 +871,7 @@ def warm():
     _WARM["t"] = time.time()
     def go():
         for u in ("/", "/jobs"):
-            try: app.test_client().get(u, base_url=_SITE["url"] or "https://localhost", headers={"User-Agent": "uptime-warm"})
+            try: app.test_client().get(u, base_url=email_origin() or "https://localhost", headers={"User-Agent": "uptime-warm"})
             except Exception as err: print("⚠ חימום הדף נכשל:", type(err).__name__)
     threading.Thread(target=go, daemon=True).start()
 
@@ -1034,7 +1034,6 @@ MAINT_XMAS = (MAINT_HTML
 @app.before_request
 def _csrf():                       # הגנת CSRF לכל טופס POST
     if any(isinstance(v, int) and not 0 <= v < 2 ** 31 for v in (request.view_args or {}).values()): abort(404)
-    if not _SITE["url"]: _SITE["url"] = site()      # לזכור את כתובת האתר בשביל המיילים (רק כתובת מותרת)
     if request.path.startswith(_NO_SESS): return None
     if "t" not in session: session["t"] = secrets.token_hex(16)
     if request.method == "POST" and (request.headers.get("Sec-Fetch-Site") == "cross-site" or not secrets.compare_digest(request.form.get("_t", "").encode(), session["t"].encode())):
@@ -1384,7 +1383,7 @@ def _ai_job(jid):
         em = q("SELECT email FROM users WHERE id=?", (j["employer_id"],), True)
         if em: mail_async(em["email"], f"{BRAND} – המשרה שלך לא אושרה: {j['title']}",
                           f"שלום,\nהמשרה \"{j['title']}\" לא אושרה לפרסום בבדיקה האוטומטית.\nהסיבה: {note}\n"
-                          f"אפשר לתקן אותה ולשלוח שוב: {site()}/employer\nחושבים שזו טעות? השיבו למייל הזה.")
+                          f"אפשר לתקן אותה ולשלוח שוב: {email_origin()}/employer\nחושבים שזו טעות? השיבו למייל הזה.")
     return "published" if publish else v
 
 # ---------- אימות עסקים: בדיקה מול רשם החברות + Claude ----------
@@ -1443,7 +1442,7 @@ def _ai_emp(uid):
 def verify_async(uid):
     """מריץ את האימות ברקע, כדי שהשמירה לא תיתקע (חיפוש ברשת יכול לקחת יותר מה-timeout של gunicorn)."""
     ex("UPDATE employers SET ai_note=?, ai_ok=0 WHERE user_id=?", ("⏳ בבדיקה אוטומטית…", uid))
-    base = site()
+    base = email_origin()
     def run():
         with app.app_context():
             try: _ai_emp(uid)
@@ -1779,24 +1778,43 @@ def failed(k, em=""):
     hit("fail:" + k); hit("failip:" + ip())
     if em: hit("failem:" + em)
 
-# כתובות האתר המותרות. Render מגדיר לבד את RENDER_EXTERNAL_HOSTNAME; דומיין נוסף אפשר להוסיף ב-ALLOWED_HOSTS (מופרד בפסיקים).
-_HOSTS = [h.strip().lower() for h in [urllib.parse.urlsplit(PUBLIC_URL).hostname or "", os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")]
+def _https_origin(value):
+    """Validate a configured origin before using it in email URLs or HTML."""
+    label = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    if not re.fullmatch(rf"https://(?:{label}(?:\.{label})*|\[[0-9a-fA-F:.]+\])(?::[0-9]+)?/?", value):
+        return ""
+    try:
+        url = urllib.parse.urlsplit(value)
+        if url.port == 0: return ""
+    except ValueError:
+        return ""
+    return "https://" + url.netloc
+
+def email_origin():
+    """Use deployment settings only; never infer an email origin from a request."""
+    if PUBLIC_URL: return _https_origin(PUBLIC_URL)
+    host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")
+    return _https_origin("https://" + host) if host else ""
+
+# Additional hosts may be used for web pages, but do not select the email origin.
+try:
+    _PUBLIC_HOST = urllib.parse.urlsplit(PUBLIC_URL).hostname or ""
+except ValueError:
+    _PUBLIC_HOST = ""
+_HOSTS = [h.strip().lower() for h in [_PUBLIC_HOST, os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")]
           + os.environ.get("ALLOWED_HOSTS", "").split(",") if h and h.strip()]
 
 def site():
-    """הכתובת שנכנסת לקישורים במיילים (איפוס סיסמה וכו'). לא סומכים על הכתובת שהדפדפן שלח:
-    תוקף יכול לשלוח בקשה עם כתובת מזויפת, ואז קישור האיפוס היה מוביל לאתר שלו."""
+    """Base URL for web pages and browser flows."""
     if PUBLIC_URL: return PUBLIC_URL.rstrip("/")
     host = (request.host or "").split(":")[0].lower()
     if PROD and _HOSTS and host not in _HOSTS: return "https://" + _HOSTS[0]
     return request.host_url.rstrip("/")
 
-_SITE = {"url": PUBLIC_URL.rstrip("/")}      # כתובת האתר, גם למיילים שנשלחים ברקע (בלי בקשה פעילה)
-
 def mail_html(subject, text):
     """הופך מייל טקסט פשוט למייל מעוצב: לוגו, צבעי האתר, כפתורים לקישורים וקוד אימות גדול.
     בנוי מטבלאות וסגנון מוטמע, כדי שייראה טוב גם ב-Gmail, Outlook ובטלפון."""
-    base = _SITE["url"] or ""
+    base = email_origin()
     rtl = not re.fullmatch(r"[\x00-\x7F₪–\s]*", text or "")
     al, dr = ("right", "rtl") if rtl else ("left", "ltr")
     rows = []
@@ -2076,10 +2094,11 @@ def forgot():
         if locked(k): flash("יותר מדי ניסיונות. נסו שוב בעוד כמה דקות."); return redirect("/forgot")
         failed(k)
         u = q("SELECT id, pw FROM users WHERE email=?", (email,), True)
-        if u and hits_count("forgot:" + email, 3600) >= 3: u = None      # אותה הודעה, בלי מייל נוסף
+        base = email_origin()
+        if u and (not base or hits_count("forgot:" + email, 3600) >= 3): u = None      # אותה הודעה, בלי מייל נוסף
         if u: hit("forgot:" + email)
         if u:      # הקישור כולל חתימה של הסיסמה הנוכחית, כך שהקישור מתבטל ברגע שהסיסמה מוחלפת
-            link = site() + "/reset/" + _signer().dumps([u["id"], _tag("reset", u["pw"])])
+            link = base + "/reset/" + _signer().dumps([u["id"], _tag("reset", u["pw"])])
             mail_async(email, L(f"{BRAND} – איפוס סיסמה", f"{BRAND} - Reset your password"),
                        L(f"שלום!\nכדי לבחור סיסמה חדשה ל-{BRAND} היכנסו לקישור:\n{link}\nהקישור תקף לשעה. אם לא ביקשתם לאפס סיסמה – התעלמו מההודעה.",
                          f"Hello!\nTo choose a new password for {BRAND}, open this link:\n{link}\nThe link is valid for one hour. If you did not ask to reset your password, ignore this message."))
@@ -2104,8 +2123,8 @@ def reset(tok):
 
 def pw_notice(email):
     mail_async(email, L(f"{BRAND} – הסיסמה שלך הוחלפה", f"{BRAND} - Your password was changed"),
-               L(f"שלום!\nהסיסמה של החשבון שלך ב-{BRAND} הוחלפה עכשיו, וכל המכשירים המחוברים נותקו.\nלא עשית את זה? בחרו מיד סיסמה חדשה: {site()}/forgot",
-                 f"Hello!\nThe password of your {BRAND} account was just changed, and all other devices were signed out.\nWasn't you? Choose a new password now: {site()}/forgot"))
+               L(f"שלום!\nהסיסמה של החשבון שלך ב-{BRAND} הוחלפה עכשיו, וכל המכשירים המחוברים נותקו.\nלא עשית את זה? בחרו מיד סיסמה חדשה: {email_origin()}/forgot",
+                 f"Hello!\nThe password of your {BRAND} account was just changed, and all other devices were signed out.\nWasn't you? Choose a new password now: {email_origin()}/forgot"))
 
 # ---------- מחיקת חשבון ----------
 @app.route("/account", methods=["GET", "POST"])
@@ -2128,7 +2147,7 @@ def account():
         if q("SELECT 1 FROM payments WHERE user_id=? AND status='COMPLETED'", (uid,), True):
             em = q("SELECT email FROM users WHERE id=?", (uid,), True)["email"]
             mail_async(ADMIN_EMAIL, f"{BRAND} – עסק ששילם מחק את החשבון", f"המשתמש {em} מחק את החשבון, ויש לו תשלום ששולם.\n"
-                       f"אם ביקש ביטול (לפי חוק הגנת הצרכן), החזירו ב-PayPal וסמנו כהוחזר: {site()}/admin#pays")
+                       f"אם ביקש ביטול (לפי חוק הגנת הצרכן), החזירו ב-PayPal וסמנו כהוחזר: {email_origin()}/admin#pays")
         ex("DELETE FROM messages WHERE app_id IN (SELECT a.id FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.employer_id=?) OR app_id IN (SELECT id FROM apps WHERE user_id=?)", (uid, uid))
         for t in ("apps", "favs", "ratings", "reports"):      # קודם כל מה שקשור למשרות שהמשתמש פרסם
             ex(f"DELETE FROM {t} WHERE job_id IN (SELECT id FROM jobs WHERE employer_id=?)", (uid,))
@@ -2180,12 +2199,13 @@ def me_page():
             flash("האימייל של ההורה אינו תקין (וצריך להיות שונה מהאימייל שלך)."); return redirect("/me#edit")
         ex("UPDATE users SET name=?,age=?,city=?,skills=?,experience=?,bio=?,parent_email=? WHERE id=?",
            (f["name"][:40], age, pick(f, "city", CITIES), f["skills"][:300], f["experience"][:1000], f["bio"][:1000], pe or None, uid))
-        if pe and pe != (me_row["parent_email"] or "") and hits_count("parent:%d" % uid, 86400) < 3:
+        base = email_origin()
+        if base and pe and pe != (me_row["parent_email"] or "") and hits_count("parent:%d" % uid, 86400) < 3:
             hit("parent:%d" % uid)
             mail_async(pe, f"{BRAND} – {f['name'][:40]} הוסיף/ה אותך כהורה",
                        f"שלום,\n{f['name'][:40]} מחפש/ת עבודה ב-{BRAND} (אתר עבודות לבני נוער) והוסיף/ה את האימייל שלך כהורה.\n"
                        "מעכשיו תקבלו מייל קצר כשמזמינים אותו/ה לראיון עבודה או כשהוא/היא מתקבל/ת לעבודה – לא יותר מזה.\n\n"
-                       f"לא מכירים את {f['name'][:40]} או לא רוצים לקבל את המיילים? להסרה בלחיצה: {site()}/parent/stop/{_parent_ser().dumps([uid, pe])}")
+                       f"לא מכירים את {f['name'][:40]} או לא רוצים לקבל את המיילים? להסרה בלחיצה: {base}/parent/stop/{_parent_ser().dumps([uid, pe])}")
         flash("הפרופיל נשמר ")
         return redirect("/me")
     u = cur_user()
@@ -2278,7 +2298,7 @@ def apply(jid):
         session["celebrate"] = 1
         em = q("SELECT email FROM users WHERE id=?", (j["employer_id"],), True)
         if em: mail_async(em["email"], f"{BRAND} – מועמדות חדשה למשרה: {j['title']}",
-                          f"שלום,\nהתקבלה מועמדות חדשה למשרה \"{j['title']}\".\nלצפייה במועמדים: {site()}/employer/job/{jid}/applicants")
+                          f"שלום,\nהתקבלה מועמדות חדשה למשרה \"{j['title']}\".\nלצפייה במועמדים: {email_origin()}/employer/job/{jid}/applicants")
     return redirect(f"/job/{jid}")
 
 
@@ -2292,6 +2312,8 @@ def alert_ok_type(t): return t if t in TYPE_URL else ""
 def job_live(jid):
     """נקרא כשמשרה עולה לאוויר. שולח מייל לכל מי שההתראה שלו מתאימה, פעם אחת בלבד לכל משרה."""
     ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))      # השעון של "עדיין רלוונטית?" מתחיל מחדש
+    base = email_origin()
+    if not base: return
     try:
         if q("SELECT 1 FROM alert_log WHERE job_id=?", (jid,), True): return
         j = q(JOB_SQL + "AND j.id=?", (jid,), True)
@@ -2304,7 +2326,7 @@ def job_live(jid):
                     AND COALESCE(u.banned,0)=0 AND u.id<>? LIMIT ?""", (j["city"], j["jtype"], j["min_age"], j["employer_id"], left))
         ex("INSERT INTO alert_log(job_id, sent) VALUES(?,?)", (jid, len(rows)))
         if not rows: return
-        base, per = site(), {"month": "לחודש", "job": "לעבודה"}.get(j["wage_period"], "לשעה")
+        per = {"month": "לחודש", "job": "לעבודה"}.get(j["wage_period"], "לשעה")
         msgs = [(r["email"], f"{BRAND} – משרה חדשה שמתאימה לך: {j['title']}",
                  f"היי {r['name'] or ''},\nעלתה משרה חדשה שמתאימה להתראה שלך:\n\n{j['title']} · {j['business']}\n"
                  f"{j['city']} · {j['wage']:g} ₪ {per} · {j['start_h']:02d}:00–{j['end_h']:02d}:00 · מגיל {j['min_age']}\n\n"
@@ -2500,7 +2522,7 @@ def run_agent(base, fetch=None, wait=False):
                 rep = SiteAgent(base, fetch).run(); rep["when"] = _il_time()
                 put_setting("agent_report", json.dumps(rep, ensure_ascii=False))
                 if rep["status"] == "critical" and ADMIN_EMAIL:
-                    send_mail(ADMIN_EMAIL, f"{BRAND} – הסוכן היומי מצא בעיה באתר", rep["summary"] + f"\n\nכל הפרטים: {base}/admin#agent")
+                    send_mail(ADMIN_EMAIL, f"{BRAND} – הסוכן היומי מצא בעיה באתר", rep["summary"] + f"\n\nכל הפרטים: {email_origin()}/admin#agent")
             except Exception as err: print("⚠ הסוכן היומי נכשל:", err)
             finally: _AGENT["running"] = False
     if wait: go()
@@ -2527,13 +2549,15 @@ def stale_jobs(now=None):
     ex("UPDATE jobs SET renewed=? WHERE approved=1 AND active=1 AND renewed IS NULL", (now,))      # משרה מלפני העדכון: מתחילים לספור מהיום
     rows = q("SELECT j.id, j.title, j.renewed, j.stale_sent, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.approved=1 AND j.active=1 AND j.renewed<?",
              (now - min(STALE_DAYS, STALE_GRACE) * DAY + 1,))
-    ask = [j for j in rows if not j["stale_sent"] and now - j["renewed"] >= STALE_DAYS * DAY]
+    base = email_origin()
+    ask = [j for j in rows if not j["stale_sent"] and now - j["renewed"] >= STALE_DAYS * DAY] if base else []
     off = [j for j in rows if j["stale_sent"] and now - j["stale_sent"] >= STALE_GRACE * DAY]
     ex_in("UPDATE jobs SET stale_sent=? WHERE id IN ({in})", [j["id"] for j in ask], (now,))
     ex_in("UPDATE jobs SET active=0 WHERE id IN ({in})", [j["id"] for j in off])
     ask_ids = {j["id"] for j in ask}
+    if not base: return
     for j in ask + off:
-        keep = f"{site()}/job/keep/{_keep_ser().dumps(j['id'])}"
+        keep = f"{base}/job/keep/{_keep_ser().dumps(j['id'])}"
         if j["id"] in ask_ids:
             mail_async(j["email"], f"{BRAND} – המשרה \"{j['title']}\" עדיין רלוונטית?",
                        f"שלום,\nהמשרה \"{j['title']}\" מפורסמת אצלנו כבר חודש.\n"
@@ -2580,9 +2604,9 @@ def nudge_apps(now=None):
         mail_async(a["teen_email"], f"{BRAND} – עדכון על המועמדות שלך: {a['title']}",
                    f"שלום!\nהגשת מועמדות למשרה \"{a['title']}\" לפני שבועיים, והמעסיק עוד לא ענה.\n"
                    "זה קורה, ולא אומר שום דבר עליך. לפעמים המשרה כבר אוישה או שהמעסיק עמוס.\n"
-                   f"כדאי להגיש מועמדות גם למשרות נוספות. הנה משרות פתוחות עכשיו:\n{site()}/jobs\n\nבהצלחה!")
+                   f"כדאי להגיש מועמדות גם למשרות נוספות. הנה משרות פתוחות עכשיו:\n{email_origin()}/jobs\n\nבהצלחה!")
     for em, jobs in emp.items():
-        lines = "\n".join(f"• {t}: {n} {'מועמד/ת' if n == 1 else 'מועמדים'} – {site()}/employer/job/{jid}/applicants" for (jid, t), n in jobs.items())
+        lines = "\n".join(f"• {t}: {n} {'מועמד/ת' if n == 1 else 'מועמדים'} – {email_origin()}/employer/job/{jid}/applicants" for (jid, t), n in jobs.items())
         mail_async(em, f"{BRAND} – יש מועמדים שמחכים לתשובה",
                    f"שלום,\nיש מועמדים שהגישו מועמדות לפני כמה ימים ועוד לא קיבלו תשובה:\n{lines}\n\n"
                    "גם תשובה קצרה עוזרת: אפשר לשנות סטטוס (למשל \"זימון לראיון\" או \"לא התקדמנו\") או לכתוב בצ'אט. "
@@ -2599,7 +2623,7 @@ def pro_reminders(now=None):
         put_setting(k, "1")
         mail_async(e["email"], f"{BRAND} – מנוי הפרו שלכם מסתיים בעוד כמה ימים",
                    f"שלום,\nמנוי הפרו שלכם מסתיים ב-{dmy_f(e['pro_until'])}. אחרי זה המשרות יחזרו להופיע לפי הסדר הרגיל.\n"
-                   f"המנוי לא מתחדש לבד. רוצים להמשיך? {site()}/employer/pro")
+                   f"המנוי לא מתחדש לבד. רוצים להמשיך? {email_origin()}/employer/pro")
 
 def jobs_tick():
     """נקרא מ-/health: פעם ב-6 שעות בודק משרות ישנות ומועמדויות בלי תשובה, ברקע. רק באתר החי."""
@@ -2608,7 +2632,7 @@ def jobs_tick():
         if time.time() - float(get_setting("jobtick_last") or 0) < 6 * 3600: return
         put_setting("jobtick_last", str(time.time()))
         def go():
-            with app.test_request_context(base_url=_SITE["url"] or "http://localhost/"):
+            with app.test_request_context(base_url=email_origin() or "http://localhost/"):
                 for fn in (stale_jobs, nudge_apps, purge_drafts, purge_stats, pro_reminders):
                     try: fn()
                     except Exception as err: print("⚠", fn.__name__, err)
@@ -2672,9 +2696,9 @@ def _apply_purpose(row, cap_id, payer):
         what = f"הקפצת המשרה \"{j['title']}\" עד {time.strftime('%d/%m/%Y', time.gmtime(until + 3 * 3600))}"
     if u:
         mail_async(u["email"], f"{BRAND} – התשלום התקבל, תודה!",
-                   f"שלום,\nקיבלנו את התשלום: {row['amount']} ₪.\n{what}.\nמספר אישור PayPal: {cap_id}\nלאזור העסק: {site()}/employer")
+                   f"שלום,\nקיבלנו את התשלום: {row['amount']} ₪.\n{what}.\nמספר אישור PayPal: {cap_id}\nלאזור העסק: {email_origin()}/employer")
     mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום חדש ({row['amount']} ₪): {'פרו' if pur == 'pro' else 'הקפצה'}",
-               f"{what}\nאימייל: {u['email'] if u else '?'}\nמשלם ב-PayPal: {payer or '?'}\nמספר הזמנה: {row['order_id']}\nלניהול: {site()}/admin#pays")
+               f"{what}\nאימייל: {u['email'] if u else '?'}\nמשלם ב-PayPal: {payer or '?'}\nמספר הזמנה: {row['order_id']}\nלניהול: {email_origin()}/admin#pays")
 
 def _money(v):
     try: return Decimal(str(v)).quantize(Decimal("0.01"))
@@ -2723,11 +2747,11 @@ def _finish_payment(row, status, cap_id, payer):
         if u:
             mail_async(u["email"], f"{BRAND} – התשלום התקבל, תודה!",
                        f"שלום,\nקיבלנו את התשלום על פרסום העסק \"{u['business']}\" ב-{BRAND}: {row['amount']} ₪.\n"
-                       f"מספר אישור PayPal: {cap_id}\nעכשיו אפשר לפרסם משרות: {site()}/employer/job/0\n"
+                       f"מספר אישור PayPal: {cap_id}\nעכשיו אפשר לפרסם משרות: {email_origin()}/employer/job/0\n"
                        "שימו לב: עסק חדש עובר אימות של הצוות לפני שהמשרות הראשונות שלו עולות לאתר.")
             mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום חדש: {u['business']} ({row['amount']} ₪)",
                        f"עסק חדש שילם על פרסום.\nעסק: {u['business']}\nאימייל: {u['email']}\nמשלם ב-PayPal: {payer or '?'}\n"
-                       f"סכום: {row['amount']} {row['currency']}\nמספר הזמנה: {row['order_id']} · מספר גבייה: {cap_id}\nלניהול: {site()}/admin#pays")
+                       f"סכום: {row['amount']} {row['currency']}\nמספר הזמנה: {row['order_id']} · מספר גבייה: {cap_id}\nלניהול: {email_origin()}/admin#pays")
 
 @app.route("/employer/pay")
 @need("employer")
@@ -2840,7 +2864,7 @@ def _pp_fail_notice(stage, err):
         if hits_count("ppfail", 1800) == 0:
             hit("ppfail")
             hint = pp_explain(err)
-            mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום PayPal נכשל ({stage})", f"ניסיון תשלום נכשל.\nשלב: {stage}\nשגיאה: {str(err)[:400]}\n\n{hint}\nבדיקה מהירה: {site()}/admin#sys")
+            mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום PayPal נכשל ({stage})", f"ניסיון תשלום נכשל.\nשלב: {stage}\nשגיאה: {str(err)[:400]}\n\n{hint}\nבדיקה מהירה: {email_origin()}/admin#sys")
     except Exception as e2:
         print("⚠", e2)
 
@@ -2895,17 +2919,17 @@ def pay_capture():
     try: o = _full_order(o, oid)
     except Exception as err:      # נגבה, אבל לא הצלחנו לקרוא את הפרטים. ההזמנה נשארת פתוחה, והמנהל יכול לבדוק שוב בלחיצה
         print("⚠ קריאת ההזמנה מ-PayPal נכשלה:", err)
-        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום לבדיקה", f"תשלום {oid} נגבה אבל לא הצלחנו לאמת אותו. בדיקה חוזרת בלחיצה: {site()}/admin#pays")
+        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום לבדיקה", f"תשלום {oid} נגבה אבל לא הצלחנו לאמת אותו. בדיקה חוזרת בלחיצה: {email_origin()}/admin#pays")
         return {"error": tr("לא הצלחנו לאמת את התשלום. אם חויבתם, הוא יאומת בקרוב. אל תשלמו שוב.")}, 502
     st, cap, payer = _check_order(o, row)
     if st == "BAD":
         print("⚠ תשלום לא תואם:", oid, json.dumps(o)[:500])
         ex("UPDATE payments SET status=?, capture_id=? WHERE order_id=?", ("MISMATCH", cap, oid))
-        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום חשוד לבדיקה", f"הזמנת PayPal {oid} לא תאמה לסכום/משתמש. בדקו ב-PayPal.\n{site()}/admin#pays")
+        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום חשוד לבדיקה", f"הזמנת PayPal {oid} לא תאמה לסכום/משתמש. בדקו ב-PayPal.\n{email_origin()}/admin#pays")
         return {"error": tr("משהו בתשלום לא תאם. הצוות יבדוק ויחזור אליכם.")}, 400
     _finish_payment(row, st, cap, payer)
     if st == "PENDING":
-        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום ממתין", f"תשלום {oid} ממתין לאישור של PayPal. אפשר לבדוק שוב מדף הניהול.\n{site()}/admin#pays")
+        mail_async(ADMIN_EMAIL, f"{BRAND} – תשלום ממתין", f"תשלום {oid} ממתין לאישור של PayPal. אפשר לבדוק שוב מדף הניהול.\n{email_origin()}/admin#pays")
         return {"ok": False, "pending": True}
     return {"ok": True}
 
@@ -2962,7 +2986,7 @@ def pay_tick():
         if not q("SELECT 1 FROM payments WHERE status IN ('PENDING','CAPTURING')", (), True): return
         put_setting("paytick_last", str(time.time()))
         def go():
-            with app.test_request_context(base_url=_SITE["url"] or "http://localhost/"): recheck_stuck()
+            with app.test_request_context(base_url=email_origin() or "http://localhost/"): recheck_stuck()
         threading.Thread(target=go, daemon=True).start()
     except Exception as err: print("⚠ בדיקת תשלומים נכשלה:", err)
 
@@ -2986,7 +3010,7 @@ def refund_alert(uid, why):
     mail_async(ADMIN_EMAIL, f"{BRAND} – לבדוק החזר כספי ({total:.2f} ₪)",
                f"{why}\nאימייל: {u.get('email', '?')}\nשולם: {total:.2f} ₪ · מספרי גבייה ב-PayPal: {caps}\n\n"
                "לפי התנאים: עסק שלא אושר לפרסום, או שביקש ביטול לפי חוק הגנת הצרכן, מקבל החזר. עסק שהוסר בגלל הפרת התנאים לא מקבל.\n"
-               f"איך מחזירים: ב-PayPal, Activity, פותחים את התשלום ולוחצים Issue a refund. אחר כך בדף הניהול: סימון כהוחזר.\n{site()}/admin#pays")
+               f"איך מחזירים: ב-PayPal, Activity, פותחים את התשלום ולוחצים Issue a refund. אחר כך בדף הניהול: סימון כהוחזר.\n{email_origin()}/admin#pays")
 
 # ===================== אזור מעסיקים =====================
 @app.route("/employer", methods=["GET", "POST"])
@@ -3292,16 +3316,17 @@ def notify_parent(a, status):
     if status not in (STATUSES[2], STATUSES[3]): return
     t = q("""SELECT u.name, u.parent_email, j.title, j.city, j.start_h, j.end_h, j.wage, j.wage_period, e.business, e.verified
              FROM users u, jobs j JOIN employers e ON e.user_id=j.employer_id WHERE u.id=? AND j.id=?""", (a["user_id"], a["job_id"]), True)
-    if not t or not t["parent_email"]: return
+    base = email_origin()
+    if not base or not t or not t["parent_email"]: return
     what = "הוזמן/ה לראיון עבודה" if status == STATUSES[2] else "התקבל/ה לעבודה"
     per = {"month": "לחודש", "job": "לעבודה"}.get(t["wage_period"] or "hour", "לשעה")
     mail_async(t["parent_email"], f"{BRAND} – {t['name']} {what}",
                f"שלום,\n{t['name']} {what} ב-{t['business']}{' (עסק מאומת)' if t['verified'] else ''}.\n"
                f"המשרה: {t['title']} · {t['city']} · {t['start_h']:02d}:00–{t['end_h']:02d}:00 · {'%g' % t['wage']} ₪ {per}\n"
-               f"פרטי המשרה: {site()}/job/{a['job_id']}\n\n"
+               f"פרטי המשרה: {base}/job/{a['job_id']}\n\n"
                "כדאי לדעת: ראיון עושים במקום העבודה או במקום ציבורי. לפי חוק עבודת הנוער מגיע לנער/ה שכר מינימום לנוער, "
                "הפסקות, ואיסור על עבודת לילה. משהו נראה לא בסדר? אפשר לדווח לנו דרך דף המשרה.\n\n"
-               f"להפסקת המיילים האלה: {site()}/parent/stop/{_parent_ser().dumps([a['user_id'], t['parent_email']])}")
+               f"להפסקת המיילים האלה: {base}/parent/stop/{_parent_ser().dumps([a['user_id'], t['parent_email']])}")
 
 @app.route("/apps/<int:aid>/withdraw", methods=["POST"])
 @need("teen")
@@ -3313,7 +3338,7 @@ def withdraw(aid):
     ex("UPDATE apps SET status=? WHERE id=?", (WITHDRAWN, aid))
     me_ = q("SELECT name FROM users WHERE id=?", (session["uid"],), True)
     mail_async(a["email"], f"{BRAND} – מועמדות בוטלה: {a['title']}",
-               f"שלום,\n{me_['name'] or 'מועמד/ת'} ביטל/ה את המועמדות למשרה \"{a['title']}\". אין צורך לעשות דבר.\n{site()}/employer")
+               f"שלום,\n{me_['name'] or 'מועמד/ת'} ביטל/ה את המועמדות למשרה \"{a['title']}\". אין צורך לעשות דבר.\n{email_origin()}/employer")
     flash("המועמדות בוטלה."); return redirect("/me#apps")
 
 @app.route("/employer/app/<int:aid>", methods=["POST"])
@@ -3329,7 +3354,7 @@ def app_status(aid):
         hit("appst:%d" % aid)
         t = q("SELECT u.email, j.title FROM users u, jobs j WHERE u.id=? AND j.id=?", (a["user_id"], a["job_id"]), True)
         if t: mail_async(t["email"], f"{BRAND} – עדכון במועמדות שלך: {t['title']}",
-                         f"שלום!\nהסטטוס של המועמדות שלך למשרה \"{t['title']}\" התעדכן ל: {status}\nלפרטים: {site()}/me#apps")
+                         f"שלום!\nהסטטוס של המועמדות שלך למשרה \"{t['title']}\" התעדכן ל: {status}\nלפרטים: {email_origin()}/me#apps")
         notify_parent(a, status)
     return redirect(f"/employer/job/{a['job_id']}/applicants")
 
@@ -3395,7 +3420,7 @@ def chat_report(aid):
     side = "בן/בת הנוער" if uid == a["user_id"] else "המעסיק"
     mail_async(ADMIN_EMAIL, f"{BRAND} – ⚠ דיווח על שיחה ({a['business']})",
                f"{side} דיווח/ה על שיחה.\nמשרה: {a['title']} · עסק: {a['business']} · נער/ה: {a['tname']}\nסיבה: {why or 'לא צוינה'}\n"
-               f"לקריאת השיחה (כמנהל): {site()}/chat/{aid}")
+               f"לקריאת השיחה (כמנהל): {email_origin()}/chat/{aid}")
     flash("הדיווח נשלח לצוות. נבדוק בהקדם. אם יש סכנה מיידית, התקשרו למשטרה (100)."); return redirect(f"/chat/{aid}")
 
 @app.route("/chat/<int:aid>", methods=["GET", "POST"])
@@ -3414,7 +3439,7 @@ def chat(aid):
                 side = "בן/בת הנוער" if uid == a["user_id"] else "המעסיק"
                 mail_async(ADMIN_EMAIL, f"{BRAND} – ⚠ הודעה חשודה נחסמה בצ'אט ({a['business']})",
                            f"המסנן חסם הודעה ש{side} ניסה/תה לשלוח.\nמשרה: {a['title']} · עסק: {a['business']} · נער/ה: {a['tname']}\n"
-                           f"ההודעה: {body[:400]}\n\nלקריאת השיחה (כמנהל): {site()}/chat/{aid}")
+                           f"ההודעה: {body[:400]}\n\nלקריאת השיחה (כמנהל): {email_origin()}/chat/{aid}")
         else:
             err = ""; hit("msg:%d" % uid)
             last = q("SELECT sender_id, seen FROM messages WHERE app_id=? ORDER BY id DESC LIMIT 1", (aid,), True)
@@ -3424,7 +3449,7 @@ def chat(aid):
                 who = a["tname"] if uid == a["user_id"] else a["business"]
                 em = q("SELECT email FROM users WHERE id=?", (other,), True)
                 if em: mail_async(em["email"], f"{BRAND} – הודעה חדשה מ{who}",
-                                  f"שלום!\nקיבלת הודעה חדשה מ{who} לגבי המשרה \"{a['title']}\".\nלקריאה ולתשובה: {site()}/chat/{aid}")
+                                  f"שלום!\nקיבלת הודעה חדשה מ{who} לגבי המשרה \"{a['title']}\".\nלקריאה ולתשובה: {email_origin()}/chat/{aid}")
         if request.form.get("ajax"): return ({"ok": not err, "err": tr(err) if err else ""}, 400 if err else 200)
         if err: flash(err)
         return redirect(f"/chat/{aid}#end")
@@ -3444,8 +3469,8 @@ def chat(aid):
 def notify_decision(jid, ok):
     j = q("SELECT j.title, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.id=?", (jid,), True)
     if j: mail_async(j["email"], f"{BRAND} – המשרה שלך {'אושרה' if ok else 'לא אושרה'}: {j['title']}",
-                     (f"המשרה \"{j['title']}\" אושרה ומפורסמת עכשיו באתר:\n{site()}/job/{jid}" if ok else
-                      f"המשרה \"{j['title']}\" לא אושרה לפרסום. אפשר לערוך אותה ולשלוח שוב:\n{site()}/employer"))
+                     (f"המשרה \"{j['title']}\" אושרה ומפורסמת עכשיו באתר:\n{email_origin()}/job/{jid}" if ok else
+                      f"המשרה \"{j['title']}\" לא אושרה לפרסום. אפשר לערוך אותה ולשלוח שוב:\n{email_origin()}/employer"))
 
 def admin_action(f):
     """כל הפעולות של המנהל, מכל דפי הניהול. מחזיר True אם בוצעה פעולה."""
@@ -3509,8 +3534,8 @@ def admin_action(f):
         if v in ("verified", "rejected") and vstatus(old) != v:
             u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (n,), True)
             if u: mail_async(u["email"], f"{BRAND} – {'החשבון שלך אומת' if v == 'verified' else 'עדכון לגבי אימות החשבון'}",
-                             (f"שלום,\nהחשבון \"{u['business']}\" אומת על ידי הצוות של {BRAND}. מעכשיו מופיע אצלכם תג \"מעסיק מאומת\".\n{site()}/employer" if v == "verified" else
-                              f"שלום,\nלא הצלחנו לאמת את החשבון \"{u['business']}\". אפשר לעדכן את הפרטים באזור העסק, או לכתוב לנו בדף התמיכה.\n{site()}/employer"))
+                             (f"שלום,\nהחשבון \"{u['business']}\" אומת על ידי הצוות של {BRAND}. מעכשיו מופיע אצלכם תג \"מעסיק מאומת\".\n{email_origin()}/employer" if v == "verified" else
+                              f"שלום,\nלא הצלחנו לאמת את החשבון \"{u['business']}\". אפשר לעדכן את הפרטים באזור העסק, או לכתוב לנו בדף התמיכה.\n{email_origin()}/employer"))
         flash(f"סטטוס האימות עודכן: {VLABEL[v]}.")
     elif act == "plan":
         p = f.get("plan", "")

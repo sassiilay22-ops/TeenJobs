@@ -72,3 +72,9 @@ def make():
                  " VALUES(?,?,?,?,40,?,9,15,'ה',?,1,0,'הגשה ללקוחות בבית קפה שכונתי ונעים','',?,1)", (uid, title, city, jtype or A.TYPES[5], min_age, A.DURS[0], approved))
             return A.q("SELECT id FROM jobs ORDER BY id DESC LIMIT 1", (), True)["id"]
     return M
+
+@pytest.fixture
+def email_site(mod, monkeypatch):
+    origin = "https://teenjobs.example"
+    monkeypatch.setattr(mod, "PUBLIC_URL", origin + "/")
+    return origin

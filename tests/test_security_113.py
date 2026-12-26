@@ -1,6 +1,8 @@
 """בדיקות לחיזוק האבטחה של גרסה 11.3."""
 import re
 
+import pytest
+
 
 def _csp(r): return r.headers["Content-Security-Policy"]
 
@@ -71,3 +73,28 @@ def test_security_txt(client):
 def test_extra_headers(client):
     h = client().get("/").headers
     assert h["X-Frame-Options"] == "SAMEORIGIN" and h["Cross-Origin-Opener-Policy"] == "same-origin-allow-popups"
+
+
+@pytest.mark.parametrize("public_url", ["", "http://jobs.example", "https://jobs.example/path",
+                                        "https://user@jobs.example", "https://jobs.example:99999",
+                                        "https://jobs.example/?", "https://[::1"])
+def test_reset_email_requires_a_trusted_https_origin(mod, monkeypatch, client, make, sent, public_url, request):
+    monkeypatch.setattr(mod, "PUBLIC_URL", public_url)
+    monkeypatch.delenv("RENDER_EXTERNAL_HOSTNAME", raising=False)
+    email = make.user()
+    c = client(ip=f"10.77.1.{request.node.callspec.indices['public_url'] + 1}")
+    response = c.post("/forgot", {"email": email}, headers={"X-Forwarded-Host": "preview.example"})
+    assert response.headers["Location"] == "/login"
+    assert not [msg for msg in sent if msg[0] == email]
+    assert "preview.example" not in mod.mail_html("Sign in", "Your login code: 123456")
+
+
+def test_reset_email_uses_render_hostname(mod, monkeypatch, client, make, sent):
+    monkeypatch.setattr(mod, "PUBLIC_URL", "")
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "jobs.example")
+    email = make.user()
+    client(ip="10.77.0.4").post("/forgot", {"email": email},
+                               headers={"X-Forwarded-Host": "preview.example", "X-Forwarded-Proto": "http"})
+    [body] = [body for to, _, body in sent if to == email]
+    assert "https://jobs.example/reset/" in body
+    assert "preview.example" not in body
