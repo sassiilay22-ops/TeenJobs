@@ -1,5 +1,5 @@
 """בדיקות לתהליכים שעוד לא נבדקו: פרופיל, שמירת משרות, דירוג, דיווח, איפוס סיסמה, מחיקת חשבון ועריכת משרות."""
-import re, time
+import re
 
 def _uid(mod, email): return mod.q("SELECT id FROM users WHERE email=?", (email,), True)["id"]
 
@@ -35,10 +35,15 @@ def test_report_hides_unverified_job(client, make, mod, sent):
     assert mod.q("SELECT approved FROM jobs WHERE id=?", (jid,), True)["approved"] == 0
     assert client().get(f"/job/{jid}").status_code == 404
 
-def test_password_reset_flow(client, make, mod, sent):
+def test_password_reset_flow(client, make, mod, sent, monkeypatch):
+    monkeypatch.setattr(mod, "PASSWORD_RESET_ORIGIN", "https://teenjobs.example")
     e = make.user(); mod.ex("DELETE FROM hits")
-    sent.clear(); client(ip="10.7.0.1").post("/forgot", {"email": e}); time.sleep(.3)
-    link = re.search(r"/reset/(\S+)", [m for m in sent if m[0] == e][0][2]).group(1)
+    request_client = client(ip="10.7.0.1")
+    request_client.post("/forgot", {"email": e}, headers={
+        "X-Forwarded-Host": "alias.example", "X-Forwarded-Proto": "http",
+    })
+    body = [m for m in sent if m[0] == e][0][2]
+    link = re.search(r"\nhttps://teenjobs\.example/reset/(\S+)", body).group(1)
     c = client(ip="10.7.0.2")
     assert c.get("/reset/" + link).status_code == 200
     c.post("/reset/" + link, {"pw": "newpassword9"})

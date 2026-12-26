@@ -1,5 +1,6 @@
 """בדיקות לחיזוק האבטחה של גרסה 11.3."""
 import re
+import pytest
 
 
 def _csp(r): return r.headers["Content-Security-Policy"]
@@ -38,7 +39,7 @@ def test_injected_script_in_job_text_gets_no_nonce(client, make):
     assert "&lt;script&gt;alert(1)" in page and "<script nonce" not in page.split("&lt;script&gt;alert(1)")[0][-40:]
 
 
-def test_reset_links_ignore_forged_host(mod, monkeypatch):
+def test_general_site_links_fall_back_for_unlisted_host(mod, monkeypatch):
     monkeypatch.setattr(mod, "PROD", True)
     monkeypatch.setattr(mod, "PUBLIC_URL", "")
     monkeypatch.setattr(mod, "_HOSTS", ["teenjobs.example"])
@@ -46,6 +47,29 @@ def test_reset_links_ignore_forged_host(mod, monkeypatch):
         assert mod.site() == "https://teenjobs.example"
     with mod.app.test_request_context("/forgot", base_url="https://teenjobs.example"):
         assert mod.site() == "https://teenjobs.example"
+
+
+@pytest.mark.parametrize("public_url, render_url, expected", [
+    ("https://teenjobs.example/", "https://service.onrender.com", "https://teenjobs.example"),
+    ("", "https://service.onrender.com", "https://service.onrender.com"),
+    ("", "", ""),
+    ("http://teenjobs.example", "https://service.onrender.com", ""),
+    ("https://user@teenjobs.example", "", ""),
+    ("https://teenjobs.example/extra", "", ""),
+    ("https://teenjobs.example?campaign=1", "", ""),
+    ("https://teenjobs.example#fragment", "", ""),
+    ("https://teenjobs.example:99999", "", ""),
+])
+def test_password_reset_origin_config(mod, public_url, render_url, expected):
+    assert mod._password_reset_origin(public_url, render_url) == expected
+
+
+def test_forgot_without_reset_origin_sends_no_mail(mod, client, make, sent, monkeypatch):
+    monkeypatch.setattr(mod, "PASSWORD_RESET_ORIGIN", "")
+    c = client(ip="10.77.0.3")
+    response = c.post("/forgot", {"email": make.user()})
+    assert response.status_code == 302 and response.location == "/login"
+    assert not sent
 
 
 def test_short_admin_code_is_refused(mod, client, monkeypatch):

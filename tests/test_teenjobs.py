@@ -112,7 +112,8 @@ def test_verification_code_limit(client, make, mod, sent):
         for _ in range(8): mod.send_code(uid)
     assert sum(1 for to, *_ in sent if to == e) == 6
 
-def test_forgot_password_limit(client, make, sent):
+def test_forgot_password_limit(client, make, sent, mod, monkeypatch):
+    monkeypatch.setattr(mod, "PASSWORD_RESET_ORIGIN", "https://teenjobs.example")
     e = make.user(); c = client(ip="10.4.0.1")
     for _ in range(4): c.post("/forgot", {"email": e})
     assert sum(1 for to, *_ in sent if to == e) == 3

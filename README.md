@@ -17,7 +17,15 @@ Flask + PostgreSQL (Neon) + Resend. מיועד להרצה ב-Render.
 | `EMAIL_FROM` | למשל `TeenJob <noreply@your-domain.co.il>` (דורש דומיין מאומת ב-Resend) |
 | `BRAND` | (לא חובה) שם האתר |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:de157b82f8c8f33a0186a236527789aa323d1fd28190d9c64f53c5ee5b705e15 -->
+
 אסור לשים סודות בקוד או ב-GitHub – רק במשתני הסביבה.
+
+לאיפוס סיסמה הגדירו את `PUBLIC_URL` לכתובת HTTPS של האתר, ללא נתיב, פרטי התחברות, שאילתה או מקטע. אם לא הוגדרה, נעשה שימוש ב-`RENDER_EXTERNAL_URL` של Render. ללא כתובת תקינה לא יישלחו קישורי איפוס.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## הרצה מקומית לבדיקה
 `pip install -r requirements.txt && python app.py` (משתמש ב-SQLite, וקודי האימות מודפסים בטרמינל).
