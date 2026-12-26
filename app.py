@@ -13,6 +13,9 @@ from itsdangerous import URLSafeTimedSerializer, BadData
 from markupsafe import escape, Markup
 
 # ===================== הגדרות =====================
+SECRET_KEY = os.environ.get("SECRET_KEY", "")
+if not SECRET_KEY.strip():
+    raise RuntimeError("Set SECRET_KEY to a long, randomly generated value before starting TeenJobs.")
 ADMIN_CODE = os.environ.get("ADMIN_CODE", "")      # קוד כניסה לדף /admin (חובה להגדיר, אחרת הדף נעול)
 BRAND = os.environ.get("BRAND", "TeenJobs")
 SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", "")
@@ -377,8 +380,7 @@ DB_GEN = _db_gen()
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
 APP_VER = "14.6.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER
-if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
-app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(("tj" + DATABASE_URL + DB).encode()).hexdigest()
+app.secret_key = SECRET_KEY
 if DB_GEN: app.session_interface.salt = "cookie-session-" + DB_GEN      # אחרי העברת נתונים: כל החיבורים הישנים מתנתקים
 from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)

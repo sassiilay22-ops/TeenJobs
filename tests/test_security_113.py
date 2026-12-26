@@ -1,5 +1,29 @@
 """בדיקות לחיזוק האבטחה של גרסה 11.3."""
+import os
+from pathlib import Path
 import re
+import subprocess
+import sys
+
+import pytest
+
+
+@pytest.mark.parametrize("key", [None, "", "   "])
+def test_startup_requires_secret_key(key, tmp_path):
+    db = tmp_path / "startup.db"
+    env = dict(os.environ, SQLITE_PATH=str(db), DATABASE_URL="")
+    if key is None:
+        env.pop("SECRET_KEY", None)
+    else:
+        env["SECRET_KEY"] = key
+    result = subprocess.run(
+        [sys.executable, "-c", "import app"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode != 0
+    assert "RuntimeError: Set SECRET_KEY" in result.stderr
+    assert not db.exists()
 
 
 def _csp(r): return r.headers["Content-Security-Policy"]

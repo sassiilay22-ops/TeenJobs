@@ -1,10 +1,11 @@
 """הגדרות משותפות לבדיקות: האתר רץ על מסד SQLite זמני, בלי מיילים אמיתיים, בלי PayPal ובלי Claude.
 אף בדיקה לא נוגעת במסד הנתונים האמיתי (Neon)."""
-import os, sys, tempfile, pytest
+import os, secrets, sys, tempfile, pytest
 
 for k in ("DATABASE_URL", "BREVO_API_KEY", "RESEND_API_KEY", "PAYPAL_CLIENT_ID", "PAYPAL_SECRET", "ANTHROPIC_API_KEY", "RENDER", "PRODUCTION"):
     os.environ.pop(k, None)
 _tmp = tempfile.mkdtemp()
+os.environ["SECRET_KEY"] = secrets.token_hex(32)
 os.environ["SQLITE_PATH"] = os.path.join(_tmp, "test.db")
 os.environ["LOGIN_CODE"] = "1"      # רוב הבדיקות בודקות גם את הקוד במייל
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
