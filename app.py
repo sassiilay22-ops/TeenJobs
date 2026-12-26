@@ -781,10 +781,10 @@ def purge_job(jid):
     """מוחק משרה לגמרי, עם כל המועמדויות, השמירות, הדירוגים והדיווחים שלה."""
     purge_jobs("id=?", (jid,))
 
-def job_brief(jid):
+def job_brief(jid, employer_id=None):
     """תקציר משרה למיילים למנהל."""
     j = q("""SELECT j.*, e.business, e.city ecity, e.reg_no, e.verified, u.email FROM jobs j JOIN employers e ON e.user_id=j.employer_id
-             JOIN users u ON u.id=j.employer_id WHERE j.id=?""", (jid,), True)
+             JOIN users u ON u.id=j.employer_id WHERE j.id=? AND j.employer_id=COALESCE(?, j.employer_id)""", (jid, employer_id), True)
     if not j: return ""
     return (f"משרה: {j['title']} ({j['jtype']}, {j['city']})\nעסק: {j['business']} · מספר עוסק: {j['reg_no'] or 'לא צוין'} · "
             f"{'מאומת' if j['verified'] else 'לא מאומת'}\nאימייל המעסיק: {j['email']}\nשכר: {j['wage']} · מגיל {j['min_age']} · "
@@ -1367,8 +1367,10 @@ def ai_review(kind, text, search=False, facts=""):
     except Exception as err:
         print("⚠ בדיקת Claude נכשלה:", err); return None
 
-def _ai_job(jid):
-    j = q("SELECT j.*, e.business, e.about, e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.id=?", (jid,), True)
+def _ai_job(jid, employer_id=None):
+    j = q("""SELECT j.*, e.business, e.about, e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id
+             WHERE j.id=? AND j.employer_id=COALESCE(?, j.employer_id)""", (jid, employer_id), True)
+    if not j: return None
     cols = ("business", "about", "title", "jtype", "city", "min_age", "start_h", "end_h", "wage", "wage_period", "days", "duration", "description", "requirements")
     r = ai_review("משרה", "\n".join(f"{k}: {j[k]}" for k in cols))
     if not r: return None
@@ -1376,9 +1378,10 @@ def _ai_job(jid):
     # רק אישור ברור של מעסיק שכבר אימתת מתפרסם לבד. מעסיק חדש (גם אם Claude אישר) מחכה לאישור שלך,
     # כך שאי אפשר לפתוח עסק מומצא ולהעלות משרה ישר לאתר
     publish = v == "approve" and risk <= 30 and AI_AUTO_APPROVE and bool(j["verified"])
-    ex("UPDATE jobs SET ai_verdict=?, ai_note=?, approved=? WHERE id=?",
-       (v, f"{risk}/100 · {note}", -1 if v == "reject" else (1 if publish else 0), jid))
-    if publish: job_live(jid)
+    if ex_n("UPDATE jobs SET ai_verdict=?, ai_note=?, approved=? WHERE id=? AND employer_id=?",
+            (v, f"{risk}/100 · {note}", -1 if v == "reject" else (1 if publish else 0), jid, j["employer_id"])) != 1:
+        return None
+    if publish: job_live(jid, j["employer_id"])
     if v == "reject":
         flash("הבדיקה האוטומטית זיהתה בעיה במשרה: " + note)
         em = q("SELECT email FROM users WHERE id=?", (j["employer_id"],), True)
@@ -2289,12 +2292,13 @@ def _alert_ser(): return URLSafeTimedSerializer(app.secret_key, salt="alerts-off
 def alert_ok_city(c): return c if c in CITY_URL else ""
 def alert_ok_type(t): return t if t in TYPE_URL else ""
 
-def job_live(jid):
+def job_live(jid, employer_id=None):
     """נקרא כשמשרה עולה לאוויר. שולח מייל לכל מי שההתראה שלו מתאימה, פעם אחת בלבד לכל משרה."""
-    ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))      # השעון של "עדיין רלוונטית?" מתחיל מחדש
+    if ex_n("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=? AND employer_id=COALESCE(?, employer_id)",
+            (int(time.time()), jid, employer_id)) != 1: return      # השעון של "עדיין רלוונטית?" מתחיל מחדש
     try:
         if q("SELECT 1 FROM alert_log WHERE job_id=?", (jid,), True): return
-        j = q(JOB_SQL + "AND j.id=?", (jid,), True)
+        j = q(JOB_SQL + "AND j.id=? AND j.employer_id=COALESCE(?, j.employer_id)", (jid, employer_id), True)
         if not j: return
         # משאירים תמיד 80 מיילים ליום לקודי כניסה, איפוס סיסמה והודעות. קודם משרה אחת יכלה לשרוף את כל המכסה היומית
         sent_today = (q("SELECT n FROM stats WHERE d=? AND k='mail'", (il_day(),), True) or {"n": 0})["n"]
@@ -2302,7 +2306,8 @@ def job_live(jid):
         rows = q("""SELECT DISTINCT u.id, u.email, u.name FROM alerts a JOIN users u ON u.id=a.user_id
                     WHERE (a.city='' OR a.city=?) AND (a.jtype='' OR a.jtype=?) AND (u.age IS NULL OR u.age>=?)
                     AND COALESCE(u.banned,0)=0 AND u.id<>? LIMIT ?""", (j["city"], j["jtype"], j["min_age"], j["employer_id"], left))
-        ex("INSERT INTO alert_log(job_id, sent) VALUES(?,?)", (jid, len(rows)))
+        if ex_n("INSERT INTO alert_log(job_id, sent) SELECT id, ? FROM jobs WHERE id=? AND employer_id=?",
+                (len(rows), jid, j["employer_id"])) != 1: return
         if not rows: return
         base, per = site(), {"month": "לחודש", "job": "לעבודה"}.get(j["wage_period"], "לשעה")
         msgs = [(r["email"], f"{BRAND} – משרה חדשה שמתאימה לך: {j['title']}",
@@ -3231,14 +3236,18 @@ def job_form(jid):
              " ".join(f.get("address", "").split())[:80], bid)
         v += (int(f["max_age"]) if (f.get("max_age") or "").strip().isdigit() else None,)
         cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,branch_id=?,max_age=?,approved=0"
-        if jid: ex(f"UPDATE jobs SET {cols} WHERE id=?", v + (jid,)); jx = jid
+        if jid:
+            if ex_n(f"UPDATE jobs SET {cols} WHERE id=? AND employer_id=?", v + (jid, uid)) != 1: abort(404)
+            jx = jid
         else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
         hit("job:%d" % uid)
         if not jid: drop_draft()
-        verdict = _ai_job(jx)
+        verdict = _ai_job(jx, uid)
         if verdict == "published": flash("המשרה פורסמה באתר.")
         elif verdict != "reject":      # ספק או שה-AI לא זמין – מחכה לאישור ידני, והמנהל מקבל מייל
-            mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + job_brief(jx))
+            brief = job_brief(jx, uid)
+            if not brief: abort(404)
+            mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + brief)
             flash("המשרה נשלחה לבדיקה ותפורסם מיד לאחר האישור.")
         return redirect("/employer")
     cp = session.pop("copy", None) if not jid else None

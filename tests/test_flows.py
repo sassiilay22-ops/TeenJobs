@@ -70,6 +70,36 @@ def test_employer_edit_and_toggle(client, make, mod):
     assert o.get(f"/employer/job/{jid}").status_code == 404
     assert c.get("/employer").status_code == 200
 
+def _edited_job(mod):
+    return dict(title="מלצרות במשמרת בוקר", city="חיפה", jtype=mod.TYPES[5], wage="40",
+                min_age="16", start_h="9", end_h="15", duration=mod.DURS[0],
+                description="הגשה ללקוחות בבית קפה שכונתי ונעים", requirements="")
+
+
+def test_owned_job_edit_returns_to_moderation(client, make, mod, sent):
+    biz, uid = make.employer()
+    jid = make.job(uid)
+    data = _edited_job(mod)
+    r = client().login(biz, "employer").post(f"/employer/job/{jid}", data)
+    assert r.status_code == 302 and r.headers["Location"] == "/employer"
+    row = mod.q("SELECT title, approved FROM jobs WHERE id=?", (jid,), True)
+    assert (row["title"], row["approved"]) == (data["title"], 0)
+    assert any(data["title"] in body for _, _, body in sent)
+
+
+def test_job_edit_stops_if_save_updates_no_row(client, make, mod, sent, monkeypatch):
+    biz, uid = make.employer()
+    jid = make.job(uid)
+    original = dict(mod.q("SELECT * FROM jobs WHERE id=?", (jid,), True))
+    monkeypatch.setattr(mod, "ex_n", lambda sql, args: 0)
+    reviewed = []
+    monkeypatch.setattr(mod, "ai_review", lambda *args: reviewed.append(args))
+    r = client().login(biz, "employer").post(f"/employer/job/{jid}", _edited_job(mod))
+    assert r.status_code == 404
+    assert dict(mod.q("SELECT * FROM jobs WHERE id=?", (jid,), True)) == original
+    assert not reviewed and not sent
+
+
 def test_logout(client, make):
     c = client().login(make.user(), "teen"); assert c.get("/me").status_code == 200
     c.post("/logout"); assert c.get("/me").status_code == 302
