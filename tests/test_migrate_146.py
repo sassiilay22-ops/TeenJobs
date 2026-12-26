@@ -59,3 +59,44 @@ def test_migrate_keeps_old_data_and_adds_new_rows(mod):
 def test_site_is_open_by_default_outside_production(mod, client):
     assert mod.MAINTENANCE is False          # באתר החי (PROD) ברירת המחדל היא מצב שיפוץ
     assert "האתר בשיפוץ" not in client().get("/").get_data(as_text=True)
+
+
+def test_sqlite_user_ids_survive_upgrade_and_restart(mod, tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "DB", str(tmp_path / "legacy.db"))
+    c = sqlite3.connect(mod.DB)
+    c.executescript("""
+        CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, banned INTEGER DEFAULT 0);
+        INSERT INTO users VALUES(7, 'existing@test', 1);
+        CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT);
+        INSERT INTO settings VALUES('db_gen', 'legacy');
+    """)
+    mod.init_db()
+    generation = mod._db_gen()
+    assert generation and generation != "legacy"
+    assert c.execute("SELECT id, email, banned FROM users").fetchone() == (7, "existing@test", 1)
+    with c:
+        c.execute("DELETE FROM users")
+    mod.init_db()
+    assert mod._db_gen() == generation
+    with c:
+        assert _ins(c, "users", email="new@test") > 7
+    c.close()
+
+
+def test_sqlite_retires_legacy_account_credentials(mod, client, make):
+    from flask.sessions import SecureCookieSessionInterface
+    from itsdangerous import URLSafeTimedSerializer
+
+    email = make.user()
+    uid = mod.q("SELECT id FROM users WHERE email=?", (email,), True)["id"]
+    mod.ex("INSERT INTO alerts(user_id) VALUES(?)", (uid,))
+    legacy = URLSafeTimedSerializer(mod.app.secret_key, salt="alerts-off").dumps(uid)
+    c = client()
+    c.get("/alerts/off/" + legacy)
+    assert mod.q("SELECT 1 FROM alerts WHERE user_id=?", (uid,), True)
+    cookie = SecureCookieSessionInterface().get_signing_serializer(mod.app).dumps({"uid": uid, "mode": "teen"})
+    c.c.set_cookie("session", cookie)
+    assert c.get("/me").headers["Location"].startswith("/login")
+    mod.ex("DELETE FROM users WHERE id=?", (uid,))
+    assert mod.ex("INSERT INTO users(email) VALUES(?)", (email,)) > uid
+    mod.ex("DELETE FROM alerts WHERE user_id=?", (uid,))
