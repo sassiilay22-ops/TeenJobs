@@ -45,3 +45,41 @@ def test_csrf_failure_never_redirects_offsite(client):
 
 def test_permissions_policy_header(client):
     assert "camera=()" in client().get("/").headers["Permissions-Policy"]
+
+
+def test_deleted_account_id_stays_reserved(mod, make, client):
+    email, uid = make.employer()
+    mod.ex("INSERT INTO payments(user_id,amount,status) VALUES(?, '99', 'COMPLETED')", (uid,))
+    client().login(email, "employer").post("/account", {"pw": "password1"})
+    assert not mod.q("SELECT 1 FROM users WHERE id=?", (uid,))
+    _, replacement = make.employer()
+    assert replacement > uid
+    assert mod.q("SELECT 1 FROM payments WHERE user_id=?", (uid,))
+    assert not mod.q("SELECT 1 FROM payments WHERE user_id=?", (replacement,))
+
+
+def test_sqlite_upgrade_reserves_deleted_payment_owner(mod, monkeypatch, tmp_path):
+    import sqlite3
+
+    monkeypatch.setattr(mod, "DB", str(tmp_path / "legacy.db"))
+    c = sqlite3.connect(mod.DB)
+    c.executescript("""
+        CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, pw TEXT, name TEXT, google_sub TEXT);
+        INSERT INTO users(id,email,google_sub) VALUES(1,'old@t.test','sub');
+        CREATE TABLE payments(id INTEGER PRIMARY KEY, user_id INTEGER, status TEXT);
+        INSERT INTO payments(user_id,status) VALUES(2,'PENDING');
+        CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT);
+        INSERT INTO settings VALUES('db_gen','legacy');
+    """)
+    mod.init_db()
+    generation = mod._db_gen()
+    assert generation and generation != "legacy"
+    assert c.execute("SELECT id,google_sub FROM users").fetchone() == (1, "sub")
+    with c:
+        first = c.execute("INSERT INTO users(email) VALUES('first@t.test')").lastrowid
+        assert first > 2
+        c.execute("DELETE FROM users")
+    mod.init_db()
+    assert mod._db_gen() == generation
+    assert c.execute("INSERT INTO users(email) VALUES('next@t.test')").lastrowid > first
+    c.close()
