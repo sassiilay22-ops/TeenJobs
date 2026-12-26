@@ -1791,6 +1791,7 @@ def _g_identity(code):
 @app.route("/auth/google/callback")
 def google_cb():
     state, nonce = session.pop("g_state", None), session.pop("g_nonce", None)
+    session.pop("g_new", None)
     if not G_ON or not state or request.args.get("state") != state:
         flash("ההתחברות עם Google לא הושלמה. נסו שוב."); return redirect("/login")
     if request.args.get("error") or not request.args.get("code"): return redirect("/login")
@@ -1801,32 +1802,45 @@ def google_cb():
     ok = (c.get("aud") == GOOGLE_CLIENT_ID and c.get("iss") in ("accounts.google.com", "https://accounts.google.com")
           and float(c.get("exp") or 0) > time.time() and c.get("nonce") == nonce and c.get("email_verified") in (True, "true") and email and sub)
     if not ok: flash("Google לא אישר את כתובת האימייל. נסו שוב, או התחברו עם אימייל וסיסמה."); return redirect("/login")
-    u = q("SELECT id, banned, google_sub FROM users WHERE google_sub=?", (sub,), True) or q("SELECT id, banned, google_sub FROM users WHERE email=?", (email,), True)
+    # Only the provider subject identifies an existing account. Email never links accounts.
+    u = q("SELECT id, banned FROM users WHERE google_sub=?", (sub,), True)
     if u:
         if u["banned"]: flash("החשבון הזה נחסם."); return redirect("/")
-        if not u["google_sub"]: ex("UPDATE users SET google_sub=? WHERE id=?", (sub, u["id"]))
         session["g_at"] = time.time(); return finish_login(u["id"])
+    if q("SELECT 1 FROM users WHERE email=?", (email,), True): return _google_email_in_use()
+    # For new accounts, only use an email address Google can still vouch for.
+    if not (email.endswith("@gmail.com") or c.get("hd")):
+        flash(L("לכתובת הזו, הירשמו עם אימייל וסיסמה.", "For this email address, sign up with email and password."))
+        return redirect("/register")
     # משתמש חדש: לפני יצירת החשבון מאשרים את התנאים (ובוחרים שם, אם השם מ-Google לא מתאים)
-    session["g_new"] = {"email": email, "sub": sub, "name": (c.get("given_name") or c.get("name") or "")[:40], "t": time.time()}
+    session["g_new"] = {"email": email, "sub": sub, "name": (c.get("given_name") or c.get("name") or "")[:40],
+                        "t": time.time(), "hosted_email": True}
     return redirect("/auth/google/new")
+
+def _google_email_in_use():
+    flash(L("כבר קיים חשבון עם כתובת זו. התחברו בדרך הרגילה או אפסו את הסיסמה.",
+            "An account already uses this email. Sign in as usual or reset your password."))
+    return redirect("/login")
 
 @app.route("/auth/google/new", methods=["GET", "POST"])
 def google_new():
     g = session.get("g_new")
-    if not g or time.time() - g["t"] > 900: session.pop("g_new", None); flash("נסו להתחבר עם Google שוב."); return redirect("/register")
+    if not G_ON or not g or not g.get("hosted_email") or time.time() - g["t"] > 900: session.pop("g_new", None); flash("נסו להתחבר עם Google שוב."); return redirect("/register")
     err = field = ""
     if request.method == "POST":
         f = request.form; name = f.get("name", "").strip()
         if hits_count("reg:" + ip(), 3600) >= 5: err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
         elif not name_ok(name): err, field = "השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).", "name"
         elif not f.get("agree"): err, field = "כדי להירשם צריך לאשר את תנאי השימוש ומדיניות הפרטיות.", "agree"
-        elif q("SELECT 1 FROM users WHERE email=?", (g["email"],), True): session.pop("g_new", None); return redirect("/auth/google")
+        elif q("SELECT 1 FROM users WHERE google_sub=?", (g["sub"],), True): session.pop("g_new", None); return redirect("/auth/google")
         else:
             hit("reg:" + ip()); session.pop("g_new", None)
-            uid = ex("INSERT INTO users(email,pw,name,terms_at,google_sub) VALUES(?,?,?,?,?)",
-                     (g["email"], generate_password_hash(secrets.token_hex(24)), name[:40], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), g["sub"]))
+            u = _run("INSERT INTO users(email,pw,name,terms_at,google_sub) VALUES(?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id",
+                     (g["email"], generate_password_hash(secrets.token_hex(24)), name[:40], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), g["sub"])).fetchone()
+            db().commit()
+            if not u: return _google_email_in_use()
             if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]
-            session["g_at"] = time.time(); return finish_login(uid)
+            session["g_at"] = time.time(); return finish_login(u["id"])
     role = request.form.get("role") or (session.get("next") or "").replace("/switch/", "")
     return render_template("gnew", g=g, err=err, field=field, role=role, v_name=request.form.get("name", g["name"]), title="השלמת ההרשמה"), (400 if err else 200)
 
