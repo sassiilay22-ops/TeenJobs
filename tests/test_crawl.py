@@ -43,9 +43,9 @@ def test_dashboards_have_side_menu_in_both_languages(client, make, mod):
             assert yes in side and no not in side, (url, lang)
             assert 'aria-current=page' in side
 
-def test_every_3d_image_exists(mod):
-    """כל תמונה שהעיצוב מפנה אליה באמת נמצאת בתיקייה."""
+def test_every_design_file_exists(mod):
+    """כל קובץ עיצוב שהאתר מפנה אליו באמת נמצאת בתיקייה."""
     import os
     root = os.path.dirname(os.path.abspath(mod.__file__)); src = open(os.path.join(root, "app.py"), encoding="utf-8").read() + mod.CSS
-    names = set(re.findall(r"/static/3d/([\w-]+\.webp)", src)); assert len(names) >= 8
-    assert not [n for n in names if not os.path.exists(os.path.join(root, "static", "3d", n))]
+    names = set(re.findall(r"/static/([\w/-]+\.(?:webp|js|png|jpg))", src)); assert {"topo.webp", "topo.js"} <= names
+    assert not [n for n in names if not os.path.exists(os.path.join(root, "static", n))]
