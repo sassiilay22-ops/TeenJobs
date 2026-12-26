@@ -69,6 +69,21 @@ def test_login_code_email_is_text_with_big_code(mod, monkeypatch):
     h = mod.mail_html("TeenJobs – קוד הכניסה שלך: 482913", "שלום!\nקוד האימות שלך ל-TeenJobs הוא: 482913\nהקוד תקף ל-10 דקות.")
     assert ">482913</div>" in h and "code-top.jpg" not in h and "שלום!" in h
 
+def test_mail_links_preserve_labels_and_escape_html(mod, monkeypatch):
+    monkeypatch.setitem(mod._SITE, "url", "")
+    h = mod.mail_html("Links", 'https://example.org/reset\n'
+                      'Open <details>\t:\thttp://example.org/?a=1&b="2"\n'
+                      'Attached:https://example.org/job\n'
+                      'https://example.org is mentioned here\n'
+                      'https://')
+    assert re.findall(r'<a href="([^"]+)"[^>]*>([^<]+)</a>', h) == [
+        ("https://example.org/reset", "Open"),
+        ("http://example.org/?a=1&amp;b=&#34;2&#34;", "Open &lt;details&gt;"),
+        ("https://example.org/job", "Attached"),
+    ]
+    assert "https://example.org is mentioned here" in h
+    assert ">https://</td>" in h
+
 def test_previous_code_still_works_after_resend(client, make, mod, sent):
     e = make.user(); c = client(ip="10.41.0.2")
     c.post("/login", {"email": e, "pw": "password1", "agree": "1"}); first = re.search(r"\d{6}", sent[-1][1]).group(0)
