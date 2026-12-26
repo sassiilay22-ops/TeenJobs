@@ -255,7 +255,8 @@ def copy_tables(sc, s_pg, dc, d_pg, skip=("hits",)):
         qc = ",".join('"%s"' % c for c in cols)
         sc.execute('SELECT %s FROM "%s"' % (qc, t)); rows = [tuple(r) for r in sc.fetchall()]
         dc.execute('DELETE FROM "%s"' % t)
-        if rows: dc.executemany('INSERT INTO "%s"(%s) VALUES(%s)' % (t, qc, ",".join([ph] * len(cols))), rows)
+        if rows and d_pg: psycopg2.extras.execute_values(dc, 'INSERT INTO "%s"(%s) VALUES %%s' % (t, qc), rows, page_size=500)      # בקבוצות: שורה-שורה מול מסד מרוחק לוקח דקות, ו-Render מוותר על העלייה
+        elif rows: dc.executemany('INSERT INTO "%s"(%s) VALUES(%s)' % (t, qc, ",".join([ph] * len(cols))), rows)
         if d_pg and "id" in cols:      # שהמספור של שורות חדשות ימשיך מהמספר הגבוה ביותר שהועתק
             dc.execute("SELECT setval(pg_get_serial_sequence(%s,'id'), COALESCE((SELECT MAX(id) FROM \"" + t + "\"),0)+1, false)", ('"%s"' % t,))
         done[t] = len(rows)
@@ -321,6 +322,7 @@ def migrate(sc, s_pg, dc, d_pg):
     הסימון מחליף גם את "דור" המסד: כל החיבורים לאתר מתנתקים, כי מספרי המשתמשים השתנו."""
     saved = _read_all(dc, d_pg, None)
     done = copy_tables(sc, s_pg, dc, d_pg)
+    for x in EMP_BACKFILL: dc.execute(x)      # מעסיקים ממסד ישן מגרסה קודמת: סוג חשבון, אימות ופטור מתשלום. לפני שמחזירים את ההגדרות של המסד החדש
     saved = {t: v for t, v in saved.items() if t in done}      # טבלה שלא הועתקה נשארה כמו שהיא
     back = merge_rows(saved, dc, d_pg)
     if d_pg:
@@ -333,25 +335,37 @@ def migrate(sc, s_pg, dc, d_pg):
     done.update({"new:" + k: v for k, v in back.items() if v})
     return done
 
+def clean_dsn(s):
+    """הכתובת כמו שמעתיקים אותה מ-Neon: לפעמים בתוך psql '...', עם מרכאות או עם שם המשתנה לפניה. מחזיר רק את הכתובת."""
+    m = re.search(r"postgres(?:ql)?://[^\s'\"]+", s or ""); return m.group(0) if m else ""
+
+COPY_STATE = {}      # מה קרה בהעברה בעלייה הזו: {"ok": bool, "msg": str}. מוצג למנהל
+
 def copy_from_old_db():
     """העברה חד-פעמית: כשמוגדר ב-Render המשתנה COPY_FROM_DATABASE_URL (הכתובת של המסד הישן), מעתיקים ממנו הכול
     למסד החדש (DATABASE_URL), ואז מחזירים את מה שנוצר במסד החדש בינתיים (משתמשים, משרות, מועמדויות...) עם מספרים חדשים.
     רץ פעם אחת בלבד (לפי סימון במסד). המסד הישן נפתח לקריאה בלבד ולא משתנה."""
-    src = os.environ.get("COPY_FROM_DATABASE_URL", "").strip()
-    if not (PG and src) or src == DATABASE_URL: return None
+    raw = os.environ.get("COPY_FROM_DATABASE_URL", "").strip()
+    if not (PG and raw): return None
+    src = clean_dsn(raw)
+    if not src or src == clean_dsn(DATABASE_URL):
+        COPY_STATE.update(ok=False, msg="זו אותה כתובת של המסד החדש" if src else "הכתובת לא נראית כמו כתובת של מסד נתונים")
+        print("⚠ העברת הנתונים לא התחילה (COPY_FROM_DATABASE_URL):", COPY_STATE["msg"]); return None
     s = d = None
     try:
-        s = psycopg2.connect(src, connect_timeout=20); s.set_session(readonly=True)
+        s = psycopg2.connect(src, connect_timeout=20); s.set_session(isolation_level="REPEATABLE READ", readonly=True)      # תמונת מצב אחת של כל הטבלאות
         d = psycopg2.connect(DATABASE_URL, connect_timeout=20); dc = d.cursor()
         dc.execute("SELECT pg_advisory_xact_lock(731409)")      # שני תהליכי השרת עולים יחד – רק אחד מעתיק
         dc.execute("SELECT 1 FROM settings WHERE k='old_db_copied'")
         if dc.fetchone():
-            print("העברת נתונים: כבר בוצעה, לא מעתיקים שוב. אפשר למחוק את COPY_FROM_DATABASE_URL."); d.rollback(); return None
-        done = migrate(s.cursor(), True, dc, True); d.commit()
+            print("העברת נתונים: כבר בוצעה, לא מעתיקים שוב. אפשר למחוק את COPY_FROM_DATABASE_URL."); d.rollback(); COPY_STATE.update(ok=True, msg=""); return None
+        done = migrate(s.cursor(), True, dc, True); d.commit(); COPY_STATE.update(ok=True, msg="")
         print("✓ העברת נתונים הושלמה:", ", ".join("%s=%d" % kv for kv in sorted(done.items())))
         return done
     except Exception as err:
-        print("⚠ העברת הנתונים נכשלה (המסד הישן לא השתנה):", type(err).__name__, str(err).split("\n")[0][:200])
+        why = re.sub(r"postgres(ql)?://\S+", "[כתובת]", str(err).split("\n")[0])[:200]      # הודעת שגיאה של החיבור עלולה לכלול את הסיסמה
+        COPY_STATE.update(ok=False, msg=type(err).__name__)
+        print("⚠ העברת הנתונים נכשלה (שני המסדים לא השתנו):", type(err).__name__, why)
         if d is not None:
             try: d.rollback()
             except Exception: pass
@@ -379,8 +393,8 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "18.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
-app.jinja_env.globals["APP_VER"] = APP_VER
+APP_VER = "18.2"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
     """בלי SECRET_KEY: המפתח נגזר מכתובת המסד (שיש בה סיסמה). אם גם היא ריקה באתר חי – מפתח אקראי בקובץ, כי מפתח שאפשר לנחש מאפשר לזייף התחברות."""
@@ -3948,6 +3962,7 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 {% else %}<div class="dash"><nav class="side" aria-label="לוח הניהול">{% for h, ic, n, c in [('pend', 'clock', 'ממתינות לאישור', stats.pend), ('reps', 'flag', 'דיווחים', stats.reps), ('live', 'briefcase', 'כל המשרות', 0), ('emps', 'store', 'מעסיקים', 0), ('pays', 'card', 'תשלומים', 0), ('free', 'check', 'כניסה חינם', 0), ('sys', 'gear', 'מצב המערכת', 0), ('agent', 'shield', 'סוכן בדיקה', 0)] %}<a href="#{{h}}"><svg class="i"><use href="#i-{{ic}}"/></svg><span>{{n}}</span>{% if c %} <span class="badge">{{c}}</span>{% endif %}</a>{% endfor %}<hr><a href="/admin/ui"><svg class="i"><use href="#i-grid"/></svg><span>שפה עיצובית</span></a></nav><div class="dm"><section class="hello"><div><h1>שלום {{ me.name if me and me.name else 'אדמין' }}</h1>
 <p>{% if stats.pend or stats.reps %}יש לך עבודה: {% if stats.pend %}{{stats.pend}} משרות מחכות לאישור{% endif %}{% if stats.pend and stats.reps %} ו-{% endif %}{% if stats.reps %}{{stats.reps}} משרות עם דיווחים{% endif %}.{% else %}הכול שקט באתר. אין משרות שמחכות לך ואין דיווחים פתוחים.{% endif %}</p></div>
 <span class="tag {{ 'g' if ai else 'o' }}">{{ 'Claude מחובר ובודק משרות' if ai else 'Claude לא מחובר (ANTHROPIC_API_KEY)' }}</span></section>
+{% if COPY_STATE %}<div class="paybar"><div>{% if COPY_STATE.ok %}<b>הנתונים מהמסד הישן כבר הועברו.</b><br><span>אפשר למחוק ב-Render את COPY_FROM_DATABASE_URL.</span>{% else %}<b>העברת הנתונים מהמסד הישן לא הצליחה.</b><br><span>{{COPY_STATE.msg}}. שום דבר לא השתנה באף אחד מהמסדים. בודקים ב-Render את COPY_FROM_DATABASE_URL ומפעילים מחדש כדי לנסות שוב.</span>{% endif %}</div></div>{% endif %}
 {% if not pay_on %}<div class="paybar"><div><b>התשלום על פרסום עסק עדיין כבוי.</b><br><span>חסרים ב-Render המפתחות PAYPAL_CLIENT_ID ו-PAYPAL_SECRET. עד שתוסיף אותם, עסקים מפרסמים בחינם. (אתה כמנהל פטור מתשלום בכל מקרה, אז גם אז לא תראה את דף התשלום מהחשבון שלך.)</span></div><a class="btn" href="/admin/pay-preview">איך נראה דף התשלום</a></div>{% endif %}
 <div class="kpis adm"><a class="kpi" href="#pend"><b>{{stats.pend}}</b>ממתינות לאישור</a><a class="kpi" href="#reps"><b>{{stats.reps}}</b>משרות עם דיווחים</a><a class="kpi" href="#live"><b>{{stats.live}}</b>משרות באוויר</a><a class="kpi" href="#emps"><b>{{stats.emps}}</b>עסקים</a><div class="kpi"><b>{{stats.users}}</b>משתמשים</div></div>
 <details class="card grw" open><summary><h2>צמיחה ב-14 הימים האחרונים</h2></summary>
@@ -4122,7 +4137,7 @@ T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" di
 setTimeout(()=>window.TJ||document.documentElement.classList.remove('js'),5000)</script></head><body{{ ' class=adm-pg' if request.path.startswith('/admin') }}><a class="skip" href="#mn">דלג לתוכן</a><canvas id="topo" aria-hidden="true"></canvas>
 <svg width="0" height="0" style="position:absolute"><defs><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-4.2A8.5 8.5 0 1 1 8 19.4z"/><path d="M9 8.6c.3 2.6 2.4 4.9 5.1 5.5l1.2-1.3 2 .9c-.2 1.3-1.3 2.1-2.6 1.9C10.6 15 8 12.3 7.6 9.4c-.2-1.3.6-2.4 1.9-2.6l.9 2z"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></symbol><symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.1A8 8 0 1 1 21 12z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V4m0 0h13l-2 4 2 4H4"/></symbol><symbol id="i-chev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.500z"/><path d="M4 18.500A2.500 2.500 0 0 1 6.500 16H20M8.500 7.500h7"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></symbol><symbol id="i-cart" viewBox="0 0 24 24"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></symbol><symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 6 0V2M6 2v20M19 2c-2 2-3 5-3 8h3v12"/></symbol><symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-3 2-5 5-5 8-2-1-3-3-3-5-2 2-2 4-2 6a7 7 0 0 0 7 8z"/></symbol><symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="6" width="14" height="10" rx="1"/><path d="M15 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-6 7-10 16-10 0 9-4 16-9 17z"/><path d="M4 21c4-6 7-9 12-12"/></symbol><symbol id="i-paw" viewBox="0 0 24 24"><circle cx="5.5" cy="11" r="1.8"/><circle cx="9.5" cy="6.5" r="1.8"/><circle cx="14.5" cy="6.5" r="1.8"/><circle cx="18.5" cy="11" r="1.8"/><path d="M12 12c-2.6 0-5 2.6-5 5 0 1.600 1.200 2.500 2.600 2.500 1 0 1.500-.5 2.400-.5s1.400.5 2.400.5c1.400 0 2.600-.9 2.600-2.500 0-2.400-2.400-5-5-5z"/></symbol><symbol id="i-headset" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.500" y="13" width="4.500" height="6.500" rx="2"/><rect x="17" y="13" width="4.500" height="6.500" rx="2"/><path d="M19.500 19.500c0 1.500-2 2.500-5 2.500"/></symbol><symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 6v2.500M14 11v2M14 15.500V18"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.200"/><path d="M12 2v2.500M12 19.500V22M4.900 4.900l1.800 1.800M17.300 17.300l1.800 1.800M2 12h2.500M19.500 12H22M4.900 19.100l1.800-1.800M17.300 6.700l1.800-1.800"/></symbol><symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.500v3M12 18.500v3M21.500 12h-3M5.500 12h-3M18.700 5.300l-2.100 2.100M7.400 16.600l-2.100 2.100M18.700 18.700l-2.100-2.100M7.400 7.400 5.300 5.300"/></symbol><symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.500" y="3.500" width="7" height="7" rx="2"/><rect x="13.500" y="3.500" width="7" height="7" rx="2"/><rect x="3.500" y="13.500" width="7" height="7" rx="2"/><rect x="13.500" y="13.500" width="7" height="7" rx="2"/></symbol><symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="16" rx="3"/><path d="M8 2.500v5M16 2.500v5M3.500 10.500h17"/></symbol><symbol id="i-card" viewBox="0 0 24 24"><rect x="2.500" y="5" width="19" height="14" rx="3"/><path d="M2.500 10h19M6.500 15h4"/></symbol><symbol id="i-store" viewBox="0 0 24 24"><path d="M4 10v10h16V10M3 7l1.500-4h15L21 7c0 1.700-1.300 3-3 3s-3-1.300-3-3c0 1.700-1.300 3-3 3S9 8.700 9 7c0 1.700-1.300 3-3 3S3 8.700 3 7z"/><path d="M10 20v-5h4v5"/></symbol></defs></svg>
 <header class="nav" id="nv"><a class="logo" href="/"><span class="mark" aria-hidden="true">TJ{% if XMAS %}<svg class="hat" viewBox="0 0 40 30" aria-hidden="true"><path d="M5 23C6 10 15 2 24 4c6 1 10 6 11 12-3-2-6-3-8-2 3 3 5 6 5 9z" fill="#E5484D"/><rect x="2" y="21" width="33" height="7.500" rx="3.750" fill="#fff"/><circle cx="35.500" cy="17" r="4" fill="#fff"/></svg>{% endif %}</span>{{BRAND}}</a>
-<nav class="links" id="lk" aria-label="תפריט ראשי"><a class="l-job" href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}><svg class="i"><use href="#i-search"/></svg>חיפוש עבודה</a><a href="/map"{{ ' aria-current=page' if request.path == '/map' }}>ערים</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a>{% if not me %}<div class="m-o"><a class="btn ghost" href="/login">התחברות</a><a class="btn" href="/register">הרשמה</a></div>{% endif %}</nav>
+<nav class="links" id="lk" aria-label="תפריט ראשי"><a class="l-job" href="/jobs"{{ ' aria-current=page' if request.path.startswith('/jobs') }}><svg class="i"><use href="#i-search"/></svg>חיפוש עבודה</a><a href="/map"{{ ' aria-current=page' if request.path == '/map' }}>ערים</a><a href="/employers"{{ ' aria-current=page' if request.path == '/employers' }}>למעסיקים</a><a href="/guides"{{ ' aria-current=page' if request.path.startswith('/guides') }}>מדריכים</a>{% if is_admin and not me %}<div class="m-o"><a class="btn ghost" href="/admin">לוח הניהול</a><form method="post" action="/logout"><button class="btn" style="width:100%">התנתקות</button></form></div>{% elif not me %}<div class="m-o"><a class="btn ghost" href="/login">התחברות</a><a class="btn" href="/register">הרשמה</a></div>{% endif %}</nav>
 <div class="nav-r"><button class="ib" type="button" id="thm" aria-label="מצב כהה או בהיר" data-tip="מצב כהה או בהיר"><svg class="i"><use href="#i-moon"/></svg></button>
 <a class="ib" href="/lang/{{ 'he' if lang=='en' else 'en' }}" lang="{{ 'he' if lang=='en' else 'en' }}" aria-label="{{ 'עברית' if lang=='en' else 'English' }}" title="{{ 'עברית' if lang=='en' else 'English' }}"><span class="lng">{{ 'עברית' if lang=='en' else 'EN' }}</span></a>
 {% if me %}<div class="user"><button class="ubtn" type="button" aria-haspopup="true" aria-expanded="false" data-menu><span class="av">{{ (me.name or me.email)[0]|upper }}</span><b>{{ me.name or me.email.split('@')[0] }}</b>{% if is_admin %} <span class="crown">מנהל</span>{% endif %}</button>
@@ -4131,14 +4146,14 @@ setTimeout(()=>window.TJ||document.documentElement.classList.remove('js'),5000)<
 {% if is_admin %}<a class="adm-l" href="/admin"><b>לוח הניהול</b></a>{% endif %}<a href="/account">הגדרות חשבון</a>
 <a href="/switch/{{ 'teen' if mode=='employer' else 'employer' }}">{{ 'מעבר לחשבון נוער' if mode=='employer' else 'מעבר לחשבון עסק' }}</a>
 <form method="post" action="/logout"><button class="out">התנתקות</button></form></div></div>
-{% else %}<a href="/login">התחברות</a><a class="btn sm" href="/register">הרשמה</a>{% endif %}
+{% elif is_admin %}<a href="/admin">לוח הניהול</a><form method="post" action="/logout"><button class="btn ghost sm">התנתקות</button></form>{% else %}<a href="/login">התחברות</a><a class="btn sm" href="/register">הרשמה</a>{% endif %}
 <button class="ib burger" type="button" id="bg" aria-label="תפריט" aria-controls="lk" aria-expanded="false"><svg class="i"><use href="#i-menu"/></svg></button></div></header>
 {% if is_admin and request.path != '/admin' %}<div class="adminbar"><span>מחובר כ<b>מנהל האתר</b>{% if ast.pend %} · <b>{{ast.pend}}</b> משרות מחכות לאישור שלך{% endif %}{% if ast.reps %} · <b>{{ast.reps}}</b> משרות עם דיווחים{% endif %}</span><a href="/admin">ללוח הניהול</a></div>{% endif %}
 {% for m in get_flashed_messages()|unique %}<div class="flash" role="status">{{m|tr}}</div>{% endfor %}
 <main id="mn">{% block c %}{% endblock %}</main>
 <footer data-v="{{ APP_VER }}"><div class="ft"><div><a class="logo" href="/"><span class="mark" aria-hidden="true">TJ</span>{{BRAND}}</a><p>העבודה הראשונה, בלי כאב ראש. לגילאי 14–21.</p></div><div><b>לנוער</b><a href="/jobs">חיפוש עבודה</a><a href="/map">משרות לפי עיר</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a></div><div><b>למעסיקים</b><a href="/employers">פרסום משרה</a><a href="/pricing">מחירים</a></div><div><b>האתר</b><a href="/support">תמיכה ויצירת קשר</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/accessibility">הצהרת נגישות</a></div></div>
 <div class="ft-c"><small>© {{BRAND}}{% if XMAS %} · <span>חג מולד שמח</span>{% endif %}</small><button type="button" class="mv" data-mv aria-pressed="false" hidden><span>עצירת התנועה</span><span>הפעלת התנועה</span></button></div></footer>
-<nav class="tabbar" aria-label="ניווט מהיר"><a href="/"{{ ' aria-current=page' if request.path == '/' }}><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/job') }}><svg class="i"><use href="#i-search"/></svg>חיפוש</a>{% if mode == 'employer' %}<a href="/employer/job/0"><svg class="i"><use href="#i-plus"/></svg>פרסום</a>{% else %}<a href="{{ '/me#saved' if me else '/login?next=/me' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a>{% endif %}<a href="{{ '/employer' if mode == 'employer' else '/me' if me else '/login?next=/me' }}"{{ ' aria-current=page' if request.path in ('/me', '/employer') }}><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
+<nav class="tabbar" aria-label="ניווט מהיר"><a href="/"{{ ' aria-current=page' if request.path == '/' }}><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/job') }}><svg class="i"><use href="#i-search"/></svg>חיפוש</a>{% if mode == 'employer' %}<a href="/employer/job/0"><svg class="i"><use href="#i-plus"/></svg>פרסום</a>{% else %}<a href="{{ '/me#saved' if me else '/login?next=/me' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a>{% endif %}<a href="{{ '/employer' if mode == 'employer' else '/me' if me else '/admin' if is_admin else '/login?next=/me' }}"{{ ' aria-current=page' if request.path in ('/me', '/employer', '/admin') }}><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
 <script src="/static/topo.js?v=1" defer></script><script src="/s/app-{{ JS_V }}.js" defer></script>{% if XMAS and request.path == '/' %}<script src="/static/xmas.js?v=1" defer></script>{% endif %}</body></html>"""
 
 T["card"] = """<article class="jb"><a class="stretch" href="/job/{{j.id}}" aria-label="{{j.title}}"></a>
