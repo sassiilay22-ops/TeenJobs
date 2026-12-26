@@ -11,16 +11,17 @@ Flask + PostgreSQL (Neon) + Resend. מיועד להרצה ב-Render.
 | שם | תיאור |
 |---|---|
 | `DATABASE_URL` | כתובת החיבור ל-PostgreSQL (מ-Neon) |
-| `SECRET_KEY` | מחרוזת אקראית ארוכה (למשל 40+ תווים) |
+| `SECRET_KEY` | חובה בכל סביבה. מפתח אקראי עצמאי, זהה בכל התהליכים של אותה סביבה. מתקינים אותו לפני הפעלת האתר. |
 | `ADMIN_CODE` | קוד כניסה לדף הניהול `/admin` |
 | `RESEND_API_KEY` | מפתח API מ-Resend לשליחת קודי אימות |
 | `EMAIL_FROM` | למשל `TeenJob <noreply@your-domain.co.il>` (דורש דומיין מאומת ב-Resend) |
 | `BRAND` | (לא חובה) שם האתר |
 
 אסור לשים סודות בקוד או ב-GitHub – רק במשתני הסביבה.
+אפשר ליצור מפתח עם `python -c 'import secrets; print(secrets.token_hex(32))'` ולשמור אותו כמשתנה סביבה. החלפת מפתח מנתקת משתמשים ומבטלת קישורים חתומים שנשלחו בעבר.
 
 ## הרצה מקומית לבדיקה
-`pip install -r requirements.txt && python app.py` (משתמש ב-SQLite, וקודי האימות מודפסים בטרמינל).
+אחרי הגדרת `SECRET_KEY` בסביבה המקומית: `pip install -r requirements.txt && python app.py` (משתמש ב-SQLite, וקודי האימות מודפסים בטרמינל).
 
 
 ## בדיקות אוטומטיות
