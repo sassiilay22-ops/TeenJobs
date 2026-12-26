@@ -7,6 +7,7 @@
 """
 import sys
 import json
+import re
 import time
 import urllib.request
 import urllib.error
@@ -47,24 +48,64 @@ class PageParser(HTMLParser):
         if self.in_title: self.title += data
 
 
-def http_fetch(url):
-    """מחזיר (קוד, סוג תוכן, גוף, שגיאה)."""
-    url = urllib.parse.quote(url, safe=":/?&=%#")          # כתובות בעברית (למשל /jobs/type/בייביסיטר)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xml,*/*"})
+def _origin(url):
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        p = urllib.parse.urlsplit(url)
+        if p.scheme in ("http", "https") and re.fullmatch(
+            r"(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]+)?", p.netloc, re.IGNORECASE | re.ASCII
+        ):
+            port = p.port
+            return p.scheme, p.hostname, port if port is not None else {"http": 80, "https": 443}[p.scheme]
+    except ValueError:
+        pass
+    return None
+
+
+def canonical_site(value):
+    """Accept only an explicit HTTP(S) origin, with an optional trailing slash."""
+    value = value.strip()
+    if not _origin(value) or any(c.isspace() or ord(c) < 32 or c in "?#" for c in value):
+        return None
+    p = urllib.parse.urlsplit(value)
+    if p.path in ("", "/"):
+        return f"{p.scheme}://{p.netloc}"
+    return None
+
+
+class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, origin):
+        self.origin = origin
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _origin(newurl) != self.origin:
+            raise urllib.error.HTTPError(req.full_url, code, "Cross-origin redirect blocked", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def http_fetch(url, origin):
+    """מחזיר (קוד, סוג תוכן, גוף, שגיאה)."""
+    try:
+        url = urllib.parse.quote(url, safe=":/?&=%#[]")       # כתובות בעברית (למשל /jobs/type/בייביסיטר)
+        if origin is None or _origin(url) != origin:
+            return 0, "", b"", "Cross-origin request blocked"
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xml,*/*"})
+        opener = urllib.request.build_opener(_SameOriginRedirect(origin))
+        with opener.open(req, timeout=TIMEOUT) as r:
             return r.status, r.headers.get("Content-Type", ""), r.read(1_500_000), None
     except urllib.error.HTTPError as err:
-        return err.code, (err.headers.get("Content-Type", "") if err.headers else ""), b"", str(err)
+        with err:
+            return err.code, (err.headers.get("Content-Type", "") if err.headers else ""), b"", str(err)
     except Exception as err:
         return 0, "", b"", str(err)
 
 
 class Agent:
     def __init__(self, site_url, fetch=None):
-        self.site = site_url.strip().rstrip("/")
-        self.host = urllib.parse.urlsplit(self.site).netloc.lower()
-        self.fetch = fetch or http_fetch
+        self.site = canonical_site(site_url)
+        if not self.site:
+            raise ValueError("Expected an HTTP(S) site origin")
+        self.origin = _origin(self.site)
+        self.fetch = fetch or (lambda url: http_fetch(url, self.origin))
         self.issues, self._seen, self.pages, self.titles, self.slowest = [], set(), 0, {}, (0.0, "")
 
     # ---------- עזרים ----------
@@ -79,8 +120,7 @@ class Agent:
         return urllib.parse.unquote(p.path) or "/"          # אותו עמוד, בין אם כתוב בעברית ובין אם מקודד
 
     def _internal(self, url):
-        p = urllib.parse.urlsplit(url)
-        return p.scheme in ("http", "https") and p.netloc.lower() == self.host
+        return _origin(url) == self.origin
 
     def _skip(self, path):
         path = path.lower()

@@ -23,7 +23,17 @@ Flask + PostgreSQL (Supabase) + Brevo למיילים. רץ ב-Render.
 
 אסור לשים סודות בקוד או ב-GitHub, רק במשתני הסביבה.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d01f7b3786bbd1dfdf3cbe1544d53cb53663845bc392fd3a83d9ca214ca70fd5 -->
+
+## הגדרת הסוכן היומי
+
+יש להגדיר `PUBLIC_URL` לכתובת האתר הקבועה (למשל `https://teenjobs.example`), בלי נתיב, פרמטרים או סיומת `#`. בלי כתובת תקינה, הבדיקה היומית והכפתור בלוח הניהול לא יפעילו את הסוכן, אבל `/health` ימשיך לענות כרגיל. הסוכן עוקב אחרי הפניות רק באותו פרוטוקול, שם מארח ופורט.
+
 ## הקבצים
+
+<!-- /coderabbit-ai-generated:v1 -->
 - `app.py` – האתר (נתיבים ותבניות). `design.css` ו-`site.js` – העיצוב והקוד של הדפדפן, נשלחים פעם אחת ונשמרים אצל הגולש.
 - `daily_agent.py` – בדיקה יומית של האתר. `tests/` – בדיקות אוטומטיות.
 
