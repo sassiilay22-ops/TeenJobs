@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # TeenJobs – פלטפורמת עבודה לבני נוער (Flask). גרסת Production: Render + PostgreSQL (Neon) + Resend.
 # הגדרות דרך משתני סביבה – ראו README.md
-import os, sqlite3, time, secrets, io, re, json, math, hashlib, hmac, ipaddress, base64, threading, functools, urllib.request, urllib.parse, urllib.error
+import collections.abc, os, sqlite3, time, secrets, io, re, json, math, hashlib, hmac, ipaddress, base64, threading, functools, urllib.request, urllib.parse, urllib.error
 from datetime import timedelta, date, datetime
 from decimal import Decimal
 from functools import wraps
@@ -393,7 +393,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "18.4"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "18.5"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -535,6 +535,9 @@ JOB_SQL = """SELECT j.*, e.business, e.verified, e.ai_ok, e.account_type, e.pro_
  (SELECT AVG(stars) FROM ratings WHERE job_id=j.id) avg,
  (SELECT COUNT(*) FROM ratings WHERE job_id=j.id) cnt
  FROM jobs j JOIN employers e ON e.user_id=j.employer_id LEFT JOIN branches br ON br.id=j.branch_id AND br.employer_id=j.employer_id WHERE j.active=1 AND j.approved=1 """
+
+# לרשימות (חיפוש, דף הבית, שמורות): בלי התיאור והדרישות. הם מוצגים רק בדף המשרה, ועם מאות משרות הם רוב המידע שעובר מהמסד
+LIST_SQL = JOB_SQL.replace("j.*", "j.id, j.employer_id, j.title, j.city, j.jtype, j.wage, j.wage_period, j.min_age, j.max_age, j.start_h, j.end_h, j.days, j.days_per_week, j.duration, j.no_exp, j.weekend, j.branch_id, j.boost_until, j.created")
 
 # ===================== לוגיקה: חוקי עבודת נוער =====================
 def hours_txt(j, none="לא צוין"):
@@ -1528,7 +1531,7 @@ got_request_exception.connect(_on_error, app)
 @app.route("/")
 @page_cache
 def home():
-    latest = qc(JOB_SQL + "ORDER BY j.id DESC LIMIT 10")          # משרות אמיתיות בלבד: 4 במסך הפתיחה, השאר ברצועה מתחת
+    latest = qc(LIST_SQL + "ORDER BY j.id DESC LIMIT 10")          # משרות אמיתיות בלבד: 4 במסך הפתיחה, השאר ברצועה מתחת
     st = dict(qc("""SELECT (SELECT COUNT(*) FROM jobs WHERE active=1 AND approved=1) jobs, (SELECT COUNT(*) FROM employers) biz,
                   (SELECT COUNT(*) FROM users) users, (SELECT COUNT(DISTINCT job_id) FROM apps WHERE status=?) filled""", (STATUSES[3],), True))   # שאילתה אחת במקום 4
     cats = {r["jtype"]: r["c"] for r in qc("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
@@ -1554,7 +1557,7 @@ def job_map():
 HOURLY = ("(CASE WHEN j.wage_period='month' THEN j.wage/NULLIF((j.end_h-j.start_h)*(CASE WHEN j.days_per_week>0 THEN j.days_per_week*4.33e0 WHEN j.days_per_week=-2 THEN 2 ELSE 1 END),0) "
           "WHEN j.wage_period='job' THEN j.wage/NULLIF(j.end_h-j.start_h,0) ELSE j.wage END)")      # שכר לשעה, גם למשרות עם שכר חודשי או לעבודה
 def search_jobs(a):
-    sql = JOB_SQL; p = []
+    sql = LIST_SQL; p = []
     if a.get("q"):
         # כל מילה בחיפוש צריכה להופיע איפשהו במשרה (שם, עסק, תיאור, תחום או עיר). % ו-_ הם תווים רגילים ולא "הכול"
         words = re.findall(r"[^\s,()./]+", a["q"][:80])[:6] or [a["q"][:80]]
@@ -1588,7 +1591,7 @@ def search_jobs(a):
     order, op = promo + "j.id DESC", [now, now]
     u = cur_user()
     if a.get("sort") == "pay":
-        order = HOURLY + " DESC, j.id DESC"
+        order, op = HOURLY + " DESC, j.id DESC", []
     elif a.get("sort") in ("near", "rel") and u and u["city"]:
         order, op = promo + "(CASE WHEN j.city=? THEN 0 ELSE 1 END), j.id DESC", [now, now, u["city"]]
     res = qc(sql + "ORDER BY " + order + " LIMIT 1000", p + op)
@@ -1735,12 +1738,13 @@ def job(jid):
         abort(404)
     rv = qc("SELECT r.*, u.name FROM ratings r JOIN users u ON u.id=r.user_id WHERE job_id=? ORDER BY r.created DESC LIMIT 50", (jid,))
     uid = session.get("uid")
-    ap = uid and q("SELECT * FROM apps WHERE user_id=? AND job_id=?", (uid, jid), True)
+    ap = uid and q("""SELECT a.*, r.stars my_stars, r.comment my_comment FROM apps a LEFT JOIN ratings r ON r.user_id=a.user_id AND r.job_id=a.job_id
+                      WHERE a.user_id=? AND a.job_id=?""", (uid, jid), True)
     if ap and ap["status"] == WITHDRAWN: ap = None      # ביטלו מועמדות? אפשר להגיש שוב
-    myr = q("SELECT stars, comment FROM ratings WHERE user_id=? AND job_id=?", (uid, jid), True) if ap else None
+    myr = {"stars": ap["my_stars"], "comment": ap["my_comment"]} if ap and ap["my_stars"] is not None else None
     if uid and session.get("mode") == "teen" and not (cur_user() or {"age": 1})["age"]: session["after_me"] = f"/job/{jid}"      # אחרי השלמת הגיל חוזרים למשרה
     emp = qc("SELECT * FROM employers WHERE user_id=?", (j["employer_id"],), True)
-    more = qc(JOB_SQL + "AND j.city=? AND j.id<>? ORDER BY j.id DESC LIMIT 3", (j["city"], jid))
+    more = qc(LIST_SQL + "AND j.city=? AND j.id<>? ORDER BY j.id DESC LIMIT 3", (j["city"], jid))
     where = L(f" ב{j['city']}", f" in {EX.get(j['city'], j['city'])}") if j["city"] in CITY_URL else ""
     desc = L(f"{j['title']}{where} אצל {j['business']}{', מגיל %d' % j['min_age'] if j['min_age'] else ''}. ",
              f"{j['title']}{where} at {j['business']}{', from age %d' % j['min_age'] if j['min_age'] else ''}. ") + cut(j["description"], 110)
@@ -2258,7 +2262,7 @@ def me_page():
 
 def me_view(uid, pf=None, perr=""):
     u = cur_user()
-    favs = q(JOB_SQL + "AND j.id IN (SELECT job_id FROM favs WHERE user_id=?)", (uid,))
+    favs = q(LIST_SQL + "AND j.id IN (SELECT job_id FROM favs WHERE user_id=?)", (uid,))
     aps = q("""SELECT a.*, j.title, j.wage, j.wage_period, j.start_h, j.end_h, j.days, j.days_per_week, j.duration, j.city, e.business,
                (SELECT COUNT(*) FROM messages m WHERE m.app_id=a.id AND m.sender_id<>? AND m.seen=0) unread FROM apps a
                JOIN jobs j ON j.id=a.job_id JOIN employers e ON e.user_id=j.employer_id WHERE a.user_id=? ORDER BY a.id DESC""", (uid, uid))
@@ -2268,7 +2272,7 @@ def me_view(uid, pf=None, perr=""):
     pct = round(100 * (len(fields) - len(missing)) / len(fields))
     # משרות מומלצות: לפי העיר והגיל, בלי משרות שכבר הגישו אליהן
     applied = {a["job_id"] for a in aps}
-    rec_sql, rp = JOB_SQL, []
+    rec_sql, rp = LIST_SQL, []
     if u["age"]: rec_sql += "AND j.min_age<=? AND (j.max_age IS NULL OR j.max_age>=?) "; rp += [u["age"]] * 2
     rec = [j for j in qc(rec_sql + "ORDER BY CASE WHEN j.city=? THEN 0 ELSE 1 END, j.id DESC LIMIT 12", tuple(rp) + (u["city"] or "",)) if j["id"] not in applied][:3]
     # הכנסות ומשמרות: מהמשרות שהתקבלו אליהן
@@ -3359,11 +3363,12 @@ def toggle(jid):
 @need("employer")
 def applicants(jid):
     j = q("SELECT * FROM jobs WHERE id=? AND employer_id=?", (jid, session["uid"]), True) or abort(404)
-    if not session.get("admin"):      # המעסיק פתח את רשימת המועמדים: מי שעוד "נשלחה" עובר ל"נצפתה" (המועמד/ת רואה את זה באזור האישי)
-        ex("UPDATE apps SET status=? WHERE job_id=? AND status=?", (STATUSES[1], jid, STATUSES[0]))
     aps = q("""SELECT a.*, u.name,u.age,u.city,u.skills,u.experience,u.bio,
                (SELECT COUNT(*) FROM messages m WHERE m.app_id=a.id AND m.sender_id<>? AND m.seen=0) unread FROM apps a
                JOIN users u ON u.id=a.user_id WHERE a.job_id=? ORDER BY a.id DESC""", (session["uid"], jid))
+    if not session.get("admin") and any(x["status"] == STATUSES[0] for x in aps):      # המעסיק פתח את רשימת המועמדים: מי שעוד "נשלחה" עובר ל"נצפתה" (המועמד/ת רואה את זה באזור האישי)
+        ex("UPDATE apps SET status=? WHERE job_id=? AND status=?", (STATUSES[1], jid, STATUSES[0]))
+        aps = [{**dict(x), "status": STATUSES[1] if x["status"] == STATUSES[0] else x["status"]} for x in aps]
     return render_template("applicants", j=j, aps=aps, raw=True, title=L("מועמדים: ", "Applicants: ") + cut(j["title"], 60))
 
 def _parent_ser(): return URLSafeTimedSerializer(app.secret_key, salt="parent-stop")
@@ -3527,8 +3532,8 @@ def chat(aid):
         if err: flash(err)
         return redirect(f"/chat/{aid}#end")
     after = request.args.get("after", type=int)
-    msgs = q("SELECT id, sender_id, body, t FROM messages WHERE app_id=? AND id>? ORDER BY id", (aid, after or 0))
-    if uid and (after is None or any(m["sender_id"] != uid for m in msgs)):      # כותבים למסד רק כשבאמת יש משהו חדש לסמן כנקרא
+    msgs = q("SELECT id, sender_id, body, t, seen FROM messages WHERE app_id=? AND id>? ORDER BY id", (aid, after or 0))
+    if uid and any(m["sender_id"] != uid and not m["seen"] for m in msgs):      # כותבים למסד רק כשבאמת יש משהו חדש לסמן כנקרא
         ex("UPDATE messages SET seen=1 WHERE app_id=? AND sender_id<>? AND seen=0", (aid, uid))
     if after is not None:      # בדיקה שקטה של הדף: רק הודעות חדשות
         return {"m": [{"id": m["id"], "mine": m["sender_id"] == uid, "body": m["body"], "t": _hm(m["t"])} for m in msgs]}
@@ -3666,24 +3671,20 @@ def admin_traffic(days=7):
                 mail_pct=min(100, round(100 * today["mail"] / MAIL_DAY_LIMIT)), src_total=max(sum(src.values()), 1),
                 blocks=sum(per[k]["chat_block"] for k in keys))
 
-def admin_growth(days=14):
+def admin_growth(cn, days=14):
     """נתונים אמיתיים מהמסד, בלי כלים חיצוניים: משרות ומועמדויות לפי יום, והמשפך מהרשמה ועד גיוס."""
     today = date.today(); keys = [(today - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
     def per_day(sql):
-        c = dict.fromkeys(keys, 0)
-        for r in q(sql):
-            k = str(r["created"])[:10]
-            if k in c: c[k] += 1
-        return [c[k] for k in keys]
-    jobs = per_day("SELECT created FROM jobs ORDER BY id DESC LIMIT 3000")
-    apps = per_day("SELECT created FROM apps ORDER BY id DESC LIMIT 5000")
-    one = lambda s, a=(): q(s, a, True)["c"]
-    funnel = [("נרשמו לאתר", one("SELECT COUNT(*) c FROM users")),
-              ("בני נוער עם פרופיל (גיל)", one("SELECT COUNT(*) c FROM users WHERE age IS NOT NULL")),
-              ("הגישו מועמדות", one("SELECT COUNT(DISTINCT user_id) c FROM apps")),
-              ("התקבלו לעבודה", one("SELECT COUNT(DISTINCT user_id) c FROM apps WHERE status=?", (STATUSES[3],)))]
-    extra = dict(alerts=one("SELECT COUNT(*) c FROM alerts"), alert_users=one("SELECT COUNT(DISTINCT user_id) c FROM alerts"),
-                 apps_total=one("SELECT COUNT(*) c FROM apps"), jobs_total=one("SELECT COUNT(*) c FROM jobs"))
+        c = {r["d"]: r["n"] for r in q(sql)}
+        return [c.get(k, 0) for k in keys]
+    jobs = per_day("SELECT SUBSTR(CAST(created AS TEXT),1,10) d, COUNT(*) n FROM (SELECT created FROM jobs ORDER BY id DESC LIMIT 3000) x GROUP BY SUBSTR(CAST(created AS TEXT),1,10)")
+    apps = per_day("SELECT SUBSTR(CAST(created AS TEXT),1,10) d, COUNT(*) n FROM (SELECT created FROM apps ORDER BY id DESC LIMIT 5000) x GROUP BY SUBSTR(CAST(created AS TEXT),1,10)")
+    funnel = [("נרשמו לאתר", cn["users"]),
+              ("בני נוער עם פרופיל (גיל)", cn["aged"]),
+              ("הגישו מועמדות", cn["appliers"]),
+              ("התקבלו לעבודה", cn["hired"])]
+    extra = dict(alerts=cn["alerts"], alert_users=cn["alert_users"],
+                 apps_total=cn["apps"], jobs_total=cn["jobs"])
     top = max(jobs + apps + [1])
     return dict(days=[k[8:10] + "/" + k[5:7] for k in keys], jobs=jobs, apps=apps, top=top, funnel=funnel, f0=max(funnel[0][1], 1), **extra)
 
@@ -3709,11 +3710,11 @@ def admin():
     live_sql = ("SELECT j.id,j.title,j.city,j.active,j.created,e.business,e.verified,(SELECT COUNT(*) FROM reports WHERE job_id=j.id) nrep "
                 "FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.approved=1")
     live = q(live_sql + " AND (j.title LIKE ? OR e.business LIKE ?) ORDER BY j.id DESC LIMIT 200", (f"%{qs}%", f"%{qs}%")) if qs else q(live_sql + " ORDER BY j.id DESC LIMIT 200")
-    stats = dict(live=q("SELECT COUNT(*) c FROM jobs WHERE approved=1 AND active=1", one=True)["c"],
-                 pend=q("SELECT COUNT(*) c FROM jobs WHERE approved=0", one=True)["c"],
-                 reps=q("SELECT COUNT(DISTINCT job_id) c FROM reports", one=True)["c"],
-                 users=q("SELECT COUNT(*) c FROM users", one=True)["c"],
-                 emps=q("SELECT COUNT(*) c FROM employers", one=True)["c"])
+    cn = dict(q("""SELECT (SELECT COUNT(*) FROM jobs WHERE approved=1 AND active=1) live, (SELECT COUNT(*) FROM jobs WHERE approved=0) pend, (SELECT COUNT(*) FROM jobs) jobs,
+                   (SELECT COUNT(DISTINCT job_id) FROM reports) reps, (SELECT COUNT(*) FROM users) users, (SELECT COUNT(*) FROM users WHERE age IS NOT NULL) aged,
+                   (SELECT COUNT(*) FROM employers) emps, (SELECT COUNT(*) FROM apps) apps, (SELECT COUNT(DISTINCT user_id) FROM apps) appliers,
+                   (SELECT COUNT(DISTINCT user_id) FROM apps WHERE status=?) hired, (SELECT COUNT(*) FROM alerts) alerts, (SELECT COUNT(DISTINCT user_id) FROM alerts) alert_users""", (STATUSES[3],), True))      # פנייה אחת למסד במקום 13
+    stats = {k: cn[k] for k in ("live", "pend", "reps", "users", "emps")}
     emps = q("SELECT e.*, u.email, u.banned FROM employers e JOIN users u ON u.id=e.user_id ORDER BY COALESCE(e.flagged,0) DESC, e.verified, e.user_id DESC")
     ekc = dict(private=sum(emp_kind(e) == "private" for e in emps), small=sum(emp_size(e) == "small" for e in emps),
                enterprise=sum(emp_size(e) == "enterprise" for e in emps), pending=sum(vstatus(e) == "pending" for e in emps),
@@ -3722,9 +3723,10 @@ def admin():
     test = {"private": lambda e: emp_kind(e) == "private", "small": lambda e: emp_size(e) == "small", "enterprise": lambda e: emp_size(e) == "enterprise",
             "pending": lambda e: vstatus(e) == "pending", "flagged": lambda e: bool(e["flagged"])}.get(ek)
     if test: emps = [e for e in emps if test(e)]
+    epn = max(1, math.ceil(len(emps) / 50)); ep = min(epn, max(1, request.args.get("ep", 1, type=int))); emps = emps[(ep - 1) * 50:ep * 50]      # 50 בעמוד: עם מאות עסקים הדף הגיע כמעט למגה
     brmap = {}
     for b in q("SELECT * FROM branches ORDER BY employer_id, active DESC, id"): brmap.setdefault(b["employer_id"], []).append(b)
-    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(), trf=admin_traffic(), qs=qs, live=live, ek=ek, ekc=ekc, brmap=brmap,
+    return render_template("admin", ok=True, ai=AI_ON, stats=stats, gr=admin_growth(cn), ep=ep, epn=epn, trf=admin_traffic(), qs=qs, live=live, ek=ek, ekc=ekc, brmap=brmap,
                            emps=emps,
                            pend=q("SELECT j.id,j.title,j.city,j.description,j.min_age,j.ai_verdict,j.ai_note,e.business,e.verified FROM jobs j JOIN employers e ON e.user_id=j.employer_id WHERE j.approved=0 ORDER BY j.id DESC"),
                            reps=q("""SELECT j.id job_id, j.title, j.approved, COUNT(*) n, MAX(r.reason) reason FROM reports r JOIN jobs j ON j.id=r.job_id
@@ -4012,7 +4014,7 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 {% if e.flagged %}<button class="btn sm ghost" name="act" value="unflag">סימון כתקין</button>{% else %}<button class="btn sm ghost" name="act" value="flag">סימון לבדיקה</button>{% endif %}
 <button class="btn sm ghost" name="act" value="recheck_emp">בדיקת Claude</button>{% if e.paid %}<button class="btn sm ghost" name="act" value="mark_unpaid">סימון כלא שילם</button>{% else %}<button class="btn sm" name="act" value="mark_paid">כניסה חינם</button>{% endif %}
 <button class="btn sm danger" name="act" value="delete_emp" data-confirm="למחוק את העסק ואת כל המשרות שלו?">מחיקת העסק</button><button class="btn sm danger" name="act" value="ban" data-confirm="לחסום את המשתמש ולמחוק את כל המשרות שלו?">חסימה</button></form></div>
-{% else %}<div class="card empty">אין עסקים</div>{% endfor %}
+{% else %}<div class="card empty">אין עסקים</div>{% endfor %}{% if epn > 1 %}<nav class="pgr" aria-label="עמודי עסקים">{% if ep > 1 %}<a href="/admin?ek={{ek}}&ep={{ep-1}}#emps" rel="prev">לעמוד הקודם</a>{% endif %}<span aria-current="page"><bdi dir="ltr">{{ep}} / {{epn}}</bdi></span>{% if ep < epn %}<a href="/admin?ek={{ek}}&ep={{ep+1}}#emps" rel="next">לעמוד הבא</a>{% endif %}</nav>{% endif %}
 <h2 id="sys">מצב המערכת</h2><div class="card sys">
 <div><span class="tag {{ 'g' if diag.pp_id and diag.pp_sec else 'p' }}">{{ '✔' if diag.pp_id and diag.pp_sec else '✖' }}</span> <b>PayPal:</b>
 {% if diag.pp_id and diag.pp_sec %}מוגדר · {{ 'כסף אמיתי (live)' if diag.live else 'מצב בדיקה (sandbox)' }} <form method="post" style="display:inline"><input type="hidden" name="act" value="pp_test"><button class="btn sm white">בדיקת חיבור</button></form> <a class="btn sm white" href="/admin/pay-preview">תשלום בדיקה</a>{% else %}לא מחובר – {% if not diag.pp_id %}חסר PAYPAL_CLIENT_ID{% endif %}{% if not diag.pp_id and not diag.pp_sec %} ו-{% endif %}{% if not diag.pp_sec %}חסר PAYPAL_SECRET{% endif %} ב-Render (השם צריך להיות בדיוק כך, באותיות גדולות){% endif %}</div>
@@ -4167,7 +4169,7 @@ setTimeout(()=>window.TJ||document.documentElement.classList.remove('js'),5000)<
 <footer data-v="{{ APP_VER }}"><div class="ft"><div><a class="logo" href="/"><span class="mark" aria-hidden="true">TJ</span>{{BRAND}}</a><p>העבודה הראשונה, בלי כאב ראש. לגילאי 14–21.</p></div><div><b>לנוער</b><a href="/jobs">חיפוש עבודה</a><a href="/map">משרות לפי עיר</a><a href="/guides">מדריכים</a><a href="/guides/youth-minimum-wage">שכר מינימום לנוער</a><a href="/faq">שאלות נפוצות</a></div><div><b>למעסיקים</b><a href="/employers">פרסום משרה</a><a href="/pricing">מחירים</a></div><div><b>האתר</b><a href="/support">תמיכה ויצירת קשר</a><a href="/terms">תנאי שימוש</a><a href="/privacy">מדיניות פרטיות</a><a href="/accessibility">הצהרת נגישות</a></div></div>
 <div class="ft-c"><small>© {{BRAND}}</small><button type="button" class="mv" data-mv aria-pressed="false" hidden><span>עצירת התנועה</span><span>הפעלת התנועה</span></button></div></footer>
 <nav class="tabbar" aria-label="ניווט מהיר"><a href="/"{{ ' aria-current=page' if request.path == '/' }}><svg class="i"><use href="#i-home"/></svg>בית</a><a href="/jobs"{{ ' aria-current=page' if request.path.startswith('/job') }}><svg class="i"><use href="#i-search"/></svg>חיפוש</a>{% if mode == 'employer' %}<a href="/employer/job/0"><svg class="i"><use href="#i-plus"/></svg>פרסום</a>{% else %}<a href="{{ '/me#saved' if me else '/login?next=/me' }}"><svg class="i"><use href="#i-heart"/></svg>שמורות</a>{% endif %}<a href="{{ '/employer' if mode == 'employer' else '/me' if me else '/admin' if is_admin else '/login?next=/me' }}"{{ ' aria-current=page' if request.path in ('/me', '/employer', '/admin') }}><svg class="i"><use href="#i-user"/></svg>החשבון</a></nav>
-<script src="/static/topo.js?v=1" defer></script><script src="/s/app-{{ JS_V }}.js" defer></script></body></html>"""
+<script src="/static/topo.js?v=2" defer></script><script src="/s/app-{{ JS_V }}.js" defer></script></body></html>"""
 
 T["card"] = """<article class="jb"><a class="stretch" href="/job/{{j.id}}" aria-label="{{j.title}}"></a>
 <div class="jb-h"><div class="jb-t"><b dir="auto">{{j.title}}</b><span class="jb-b">{{j.business}}{% if j.cnt %} ({{ '%.1f'|format(j.avg) }}★){% endif %}</span></div><form method="post" action="/fav/{{j.id}}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה: {{j.title}}" aria-pressed="{{ 'true' if j.id in favs else 'false' }}"><svg class="i"><use href="#i-heart"/></svg></button></form></div>
@@ -6350,6 +6352,7 @@ Google לא אישר את כתובת האימייל. נסו שוב, או התח�
 אנו פועלים לפי חוק עבודת הנוער, התשי"ג-1953 => We follow Israel's Youth Labor Law, 1953
 גרסה => Version
 הדף לא נמצא => Page not found
+עמודי עסקים => Business pages
 הסיסמה של החשבון הוחלפה. התחברו מחדש. => The password of this account was changed. Please log in again.
 הטופס ששלחתם גדול מדי. קצרו את הטקסט ונסו שוב. => The form you sent is too large. Shorten the text and try again.
 השלמת ההרשמה => Complete your sign-up
@@ -6554,11 +6557,11 @@ def manifest():
 # שומר רק קבצים קבועים (עיצוב, תמונות) ודף "אין חיבור". דפים עם מידע אישי לא נשמרים אף פעם.
 SW_JS = """const C='tj-%s',OFF='/offline',WAKE='/waking';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll([OFF,WAKE,'/static/icon-192.png','/static/topo.webp?v=1'])));self.skipWaiting()});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))));self.clients.claim()});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.registration.navigationPreload&&self.registration.navigationPreload.enable()));self.clients.claim()});
 self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==location.origin)return;
 if(r.mode==='navigate'){
 // השרת החינמי "נרדם" אחרי זמן בלי כניסות ומתעורר לאט: אם אין תשובה תוך 4 שניות (או שהשרת עונה 502/503), מציגים מסך המתנה שמתרענן לבד
-const net=fetch(r);let t;const slow=new Promise(ok=>{t=setTimeout(()=>ok('slow'),4000)});
+const net=Promise.resolve(e.preloadResponse).then(p=>p||fetch(r));let t;const slow=new Promise(ok=>{t=setTimeout(()=>ok('slow'),4000)});
 e.respondWith(Promise.race([net,slow]).then(x=>{clearTimeout(t);if(x==='slow'||x.status===502||(x.status===503&&!x.headers.get('X-Maintenance')))return caches.match(WAKE).then(w=>w||net);return x})
 .catch(()=>{clearTimeout(t);return caches.match(OFF)}));return}
 if(u.pathname.startsWith('/static/')||u.pathname.startsWith('/s/')){e.respondWith(caches.match(r).then(m=>m||fetch(r).then(res=>{if(res.ok){const cp=res.clone();caches.open(C).then(c=>c.put(r,cp))}return res})))}});"""
@@ -6615,18 +6618,37 @@ def _a11y_labels(t):
     return re.sub(r'<label>([^<>]{1,80}?)</label>(\s*)<(input|select|textarea)(?=[\s>])(?![^>]*aria-label)', fix, t)
 T = {n: _csrf_field(_a11y_labels(t)) for n, t in T.items()}
 
-T_all = dict(T)
 def en_tpl(t):
     keep = []
     def hold(m): keep.append(m.group(0)); return "\x00%d\x00" % (len(keep) - 1)
     t = re.sub(r'(?:href|value)="[^"]*[\u0590-\u05FF][^"]*"', hold, t)
     return re.sub("\x00(\\d+)\x00", lambda m: keep[int(m.group(1))], en(t))
 
-T_all.update({"en/" + n: en_tpl(t.replace("extends 'base'", "extends 'en/base'").replace("include 'card'", "include 'en/card'").replace("include 'side'", "include 'en/side'")) for n, t in T.items()})
+class _Tpls(collections.abc.Mapping):
+    """כל התבניות. הגרסה באנגלית נבנית בפעם הראשונה שצריך אותה: התרגום של כולן יחד היה רוב הזמן שלקח לשרת לעלות."""
+    def __init__(self): self.en = {}
+    def __iter__(self): yield from T; yield from ("en/" + n for n in T)
+    def __len__(self): return 2 * len(T)
+    def __contains__(self, k): return k in T or (k.startswith("en/") and k[3:] in T)
+    def __getitem__(self, k):
+        if k in T: return T[k]
+        if k not in self: raise KeyError(k)
+        if k not in self.en: self.en[k] = en_tpl(re.sub("(extends|include) '(base|card|side)'", r"\1 'en/\2'", T[k[3:]]))
+        return self.en[k]
+T_all = _Tpls()
 app.jinja_loader = DictLoader(T_all)
 # חובה: Flask מפעיל escaping אוטומטי רק לתבניות ששמן נגמר ב-.html, והתבניות כאן בלי סיומת.
 # בלי השורה הזו כל טקסט שמשתמש כותב (שם משרה, תיאור, הודעה) היה מוצג כ-HTML חי ומאפשר הרצת קוד אצל גולשים אחרים.
 app.jinja_env.autoescape = True
+
+def warm_templates(pause=.05):
+    """מכין מראש את כל הדפים, מהנפוצים לנדירים. בלי זה המבקר הראשון בכל דף אחרי עלייה של השרת חיכה להכנה שלו."""
+    first = ["base", "card", "home", "jobs", "job", "jpeek", "auth", "me", "emp", "jobform", "chat"]
+    for n in [x for x in first if x in T] + ["en/" + x for x in first[:7] if x in T] + list(T_all):
+        try: app.jinja_env.get_template(n)
+        except Exception as err: print("⚠ הכנת הדף נכשלה:", n, type(err).__name__)
+        time.sleep(pause)      # רווח קטן, כדי לא להפריע לבקשות אמיתיות
+if PROD and not MAINTENANCE: threading.Thread(target=warm_templates, daemon=True).start()
 
 if __name__ == "__main__":      # הרצה מקומית לבדיקה; בשרת מריצים עם gunicorn
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
