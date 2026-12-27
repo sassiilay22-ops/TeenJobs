@@ -13,7 +13,8 @@ import app as A  # noqa: E402
 
 SENT = []
 A.send_mail = lambda to, subj, body: SENT.append((to, subj, body)) or True
-A.mail_async = lambda to, subj, body: SENT.append((to, subj, body))
+A.mail_async = lambda to, subj, body, keep=True: SENT.append((to, subj, body))
+A.mail_many = lambda msgs: SENT.extend(msgs)
 
 @A.app.route("/_test/boom")
 def _boom():          # נתיב שנשבר בכוונה, כדי לבדוק שהמנהל מקבל מייל על תקלה
