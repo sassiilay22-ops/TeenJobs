@@ -393,7 +393,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "18.2"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "18.3"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -537,11 +537,20 @@ JOB_SQL = """SELECT j.*, e.business, e.verified, e.ai_ok, e.account_type, e.pro_
  FROM jobs j JOIN employers e ON e.user_id=j.employer_id LEFT JOIN branches br ON br.id=j.branch_id AND br.employer_id=j.employer_id WHERE j.active=1 AND j.approved=1 """
 
 # ===================== לוגיקה: חוקי עבודת נוער =====================
+def hours_txt(j, none="לא צוין"):
+    """שעות המשרה. במשרה ישנה שחסרות בה שעות כותבים "לא צוין" ולא מפילים את הדף."""
+    return none if j["start_h"] is None or j["end_h"] is None else "%02d:00–%02d:00" % (j["start_h"], j["end_h"])
+
+WAGE_FROM = date(2026, 4, 1)      # ממתי הסכומים של MIN_WAGE ו-YOUTH_HOURLY בתוקף. לעדכן יחד איתם
+def wage_check_due():
+    """שכר המינימום מתעדכן בדרך כלל ב-1 באפריל. משבועיים לפני כן לוח הניהול מזכיר לבדוק את הסכומים."""
+    return date.today() >= date(WAGE_FROM.year + 1, 4, 1) - timedelta(days=14)
+
 def fit_score(u, j):
     """כמה המשרה מתאימה לנער/ה (0–100): גיל (חובה), מרחק (עיר/מחוז), מתאימה למתחילים או שיש ניסיון, ומשרה טרייה.
     בלי גיל בפרופיל אין חישוב (None)."""
     if not u or not u["age"]: return None
-    age_ok = j["min_age"] <= u["age"] and (not j["max_age"] or u["age"] <= j["max_age"])
+    age_ok = (j["min_age"] or 0) <= u["age"] and (not j["max_age"] or u["age"] <= j["max_age"])
     s = 45 if age_ok else 0
     uc = u["city"] or ""
     s += 35 if uc and uc == j["city"] else 20 if uc and CITY_REGION.get(uc) and CITY_REGION.get(uc) == CITY_REGION.get(j["city"]) else 5
@@ -802,8 +811,8 @@ def job_brief(jid):
              JOIN users u ON u.id=j.employer_id WHERE j.id=?""", (jid,), True)
     if not j: return ""
     return (f"משרה: {j['title']} ({j['jtype']}, {j['city']})\nעסק: {j['business']} · מספר עוסק: {j['reg_no'] or 'לא צוין'} · "
-            f"{'מאומת' if j['verified'] else 'לא מאומת'}\nאימייל המעסיק: {j['email']}\nשכר: {j['wage']} · מגיל {j['min_age']} · "
-            f"{j['start_h']}:00–{j['end_h']}:00\nתיאור: {(j['description'] or '')[:400]}\n\n"
+            f"{'מאומת' if j['verified'] else 'לא מאומת'}\nאימייל המעסיק: {j['email']}\nשכר: {j['wage'] or 'לא צוין'} · מגיל {j['min_age'] or 'לא צוין'} · "
+            f"{hours_txt(j)}\nתיאור: {(j['description'] or '')[:400]}\n\n"
             f"לאישור או מחיקה בלחיצה: {site()}/admin/job/{jid}")
 
 def need(mode=None):
@@ -954,8 +963,11 @@ def en(s):
 
 @app.template_filter("tr")
 def tr(s):
+    if s is None: s = "לא צוין"      # שדה חסר במשרה ישנה: לא מציגים None
     if session.get("lang") != "en" or not isinstance(s, str): return s
     return EX.get(s) or en(s)
+
+app.jinja_env.filters["hours"] = lambda j: hours_txt(j, tr("לא צוין")); app.jinja_env.globals["wage_check_due"] = wage_check_due
 
 @app.template_filter("num")
 def num_f(v):
@@ -1163,7 +1175,7 @@ GUIDE_UPDATED = {"he": "נובמבר 2026", "en": "November 2026"}
 KZ = "https://www.kolzchut.org.il/he/"
 GUIDES = {
  "youth-minimum-wage": {"cta_type": None, "src": [("כל זכות – שכר מינימום לנוער", "Kol Zchut – Youth minimum wage", KZ + "שכר_מינימום_לנוער"), ("כל זכות – זכותון נוער עובד", "Kol Zchut – Working youth rights guide", KZ + "זכותון_נוער_עובד")],
-  "he": {"title": "שכר מינימום לנוער 2026 – טבלה לפי גיל", "h1": "שכר מינימום לנוער 2026",
+  "he": {"title": "שכר מינימום לנוער – טבלה לפי גיל", "h1": "שכר מינימום לנוער",
          "desc": "כמה צריך להרוויח נער או נערה לשעה? טבלת שכר המינימום לנוער לפי גיל, בתוקף מ-1.4.2026, ומה עוד מגיע לכם מעבר לשכר.",
          "intro": "בני נוער עד גיל 18 זכאים לשכר מינימום לנוער, שתלוי בגיל. הסכומים בטבלה בתוקף מ-1 באפריל 2026.",
          "sections": [
@@ -1175,7 +1187,7 @@ GUIDES = {
              "מי שעובד רק בחופשות מקבל תוספת של 4% לשכר במקום ימי חופשה."]},
            {"h": "משהו לא בסדר?", "p": ["אם משלמים לכם פחות משכר המינימום, לא נותנים תלוש או לא משלמים על הדרכה, אפשר לפנות ליחידה לאכיפת חוקי עבודה (‎*2570) או להסתדרות הנוער העובד והלומד (‎*1121)."]}],
          "cta": "משרות עם שכר כתוב מראש", "cta_btn": "לחיפוש משרות"},
-  "en": {"title": "Youth minimum wage in Israel 2026 – table by age", "h1": "Youth minimum wage 2026",
+  "en": {"title": "Youth minimum wage in Israel – table by age", "h1": "Youth minimum wage",
          "desc": "How much should a teen earn per hour? The youth minimum wage table by age, valid from 1.4.2026, and what else you are entitled to.",
          "intro": "Teens under 18 are entitled to a youth minimum wage that depends on their age. The amounts in the table are valid from 1 April 2026.",
          "sections": [
@@ -1693,7 +1705,7 @@ def job_ld(j):
     url = f"{site()}/job/{j['id']}"
     html = "<p>" + str(escape(j["description"] or "")).replace("\n", "<br>") + "</p>"
     if j["requirements"]: html += "<p><b>דרישות:</b> " + str(escape(j["requirements"])).replace("\n", "<br>") + "</p>"
-    html += f"<p>גיל מינימלי: {j['min_age']}. שעות: {j['start_h']:02d}:00–{j['end_h']:02d}:00.</p>"
+    html += "<p>" + (f"גיל מינימלי: {j['min_age']}. " if j["min_age"] else "") + f"שעות: {hours_txt(j)}.</p>"
     d = {"@context": "https://schema.org", "@type": "JobPosting", "title": j["title"], "description": html, "url": url,
          "datePosted": str(j["created"])[:10], "employmentType": "TEMPORARY" if j["duration"] == "חד-פעמית" else "PART_TIME",
          "hiringOrganization": {"@type": "Organization", "name": j["business"]},
@@ -1706,7 +1718,7 @@ def job_ld(j):
     start = start or _epoch(j["created"])
     d["validThrough"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start + (STALE_DAYS + STALE_GRACE) * DAY))
     unit = {"hour": "HOUR", "month": "MONTH"}.get(j["wage_period"] or "hour")
-    if unit: d["baseSalary"] = {"@type": "MonetaryAmount", "currency": "ILS",
+    if unit and j["wage"]: d["baseSalary"] = {"@type": "MonetaryAmount", "currency": "ILS",
                                 "value": {"@type": "QuantitativeValue", "value": j["wage"], "unitText": unit}}
     crumbs = [("בית", site() + "/"), ("משרות", site() + "/jobs"), (j["city"], site() + urllib.parse.quote(CITY_URL[j["city"]])), (j["title"], url)]
     return [d, {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
@@ -1745,8 +1757,8 @@ def job(jid):
     emp = qc("SELECT * FROM employers WHERE user_id=?", (j["employer_id"],), True)
     more = qc(JOB_SQL + "AND j.city=? AND j.id<>? ORDER BY j.id DESC LIMIT 3", (j["city"], jid))
     where = L(f" ב{j['city']}", f" in {EX.get(j['city'], j['city'])}") if j["city"] in CITY_URL else ""
-    desc = L(f"{j['title']}{where} אצל {j['business']}, מגיל {j['min_age']}. ",
-             f"{j['title']}{where} at {j['business']}, from age {j['min_age']}. ") + cut(j["description"], 110)
+    desc = L(f"{j['title']}{where} אצל {j['business']}{', מגיל %d' % j['min_age'] if j['min_age'] else ''}. ",
+             f"{j['title']}{where} at {j['business']}{', from age %d' % j['min_age'] if j['min_age'] else ''}. ") + cut(j["description"], 110)
     return render_template("job", j=j, rv=rv, ap=ap, emp=emp, more=more, celebrate=session.pop("celebrate", None), raw=True, rawd=True, myr=myr, draft_msg=session.pop("amsg", ""),
                            title=f"{j['title']}{where} – {j['business']}", desc=desc, ld=job_ld(j))
 
@@ -2334,7 +2346,7 @@ def apply(jid):
         session["amsg"] = request.form.get("message", "")[:500]      # מה שנכתב לא הולך לאיבוד
         flash("ההודעה למעסיק אינה ברורה. כתבו כמה מילים, או השאירו ריק."); return redirect(f"/job/{jid}#apply")
     old = q("SELECT id, status FROM apps WHERE user_id=? AND job_id=?", (u["id"], jid), True)
-    if u["age"] < j["min_age"]: flash(f"המשרה מיועדת מגיל {j['min_age']}.")
+    if j["min_age"] and u["age"] < j["min_age"]: flash(f"המשרה מיועדת מגיל {j['min_age']}.")
     elif j["max_age"] and u["age"] > j["max_age"]: flash(f"המשרה מיועדת עד גיל {j['max_age']}.")
     elif j["employer_id"] == u["id"]: flash("זו משרה שפרסמת בעצמך, ולכן אי אפשר להגיש אליה מועמדות.")
     elif old and old["status"] != WITHDRAWN: flash("כבר הגשת מועמדות למשרה הזו.")
@@ -2378,7 +2390,7 @@ def job_live(jid):
         base, per = site(), {"month": "לחודש", "job": "לעבודה"}.get(j["wage_period"], "לשעה")
         msgs = [(r["email"], f"{BRAND} – משרה חדשה שמתאימה לך: {j['title']}",
                  f"היי {r['name'] or ''},\nעלתה משרה חדשה שמתאימה להתראה שלך:\n\n{j['title']} · {j['business']}\n"
-                 f"{j['city']} · {j['wage']:g} ₪ {per} · {j['start_h']:02d}:00–{j['end_h']:02d}:00 · מגיל {j['min_age']}\n\n"
+                 f"{j['city']} · {'%g ₪ %s' % (j['wage'], per) if j['wage'] else 'השכר לא צוין'} · {hours_txt(j)}{' · מגיל %d' % j['min_age'] if j['min_age'] else ''}\n\n"
                  f"לפרטים ולהגשת מועמדות: {base}/job/{jid}\n\nלא רוצים יותר התראות? לביטול בלחיצה: {base}/alerts/off/{_alert_ser().dumps(r['id'])}")
                 for r in rows]
         threading.Thread(target=lambda: [send_mail(*m) for m in msgs], daemon=True).start()
@@ -3383,7 +3395,7 @@ def notify_parent(a, status):
     per = {"month": "לחודש", "job": "לעבודה"}.get(t["wage_period"] or "hour", "לשעה")
     mail_async(t["parent_email"], f"{BRAND} – {t['name']} {what}",
                f"שלום,\n{t['name']} {what} ב-{t['business']}{' (עסק מאומת)' if t['verified'] else ''}.\n"
-               f"המשרה: {t['title']} · {t['city']} · {t['start_h']:02d}:00–{t['end_h']:02d}:00 · {'%g' % t['wage']} ₪ {per}\n"
+               f"המשרה: {t['title']} · {t['city']} · {hours_txt(t)} · {'%g ₪ %s' % (t['wage'], per) if t['wage'] else 'השכר לא צוין'}\n"
                f"פרטי המשרה: {site()}/job/{a['job_id']}\n\n"
                "כדאי לדעת: ראיון עושים במקום העבודה או במקום ציבורי. לפי חוק עבודת הנוער מגיע לנער/ה שכר מינימום לנוער, "
                "הפסקות, ואיסור על עבודת לילה. משהו נראה לא בסדר? אפשר לדווח לנו דרך דף המשרה.\n\n"
@@ -3808,7 +3820,7 @@ T["me"] = """{% extends 'base' %}{% block c %}<div class="dash">{% include 'side
 <div class="tr s{{ k if k < 5 else 'x' }}"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">{{a.business}} · נשלחה {{ a.created|ago }}</span></span><span><span class="stx">{{ ('נשלחה' if a.status == STATUSES[0] else a.status)|tr|replace('!', '') }}</span><a class="lk" href="/chat/{{a.id}}">צ'אט עם המעסיק{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a>{% if a.status not in (STATUSES[4], WITHDRAWN) %} <form class="wd" method="post" action="/apps/{{a.id}}/withdraw" data-qconfirm data-q="לבטל את המועמדות למשרה הזו?"><button class="lk" aria-label="ביטול המועמדות: {{a.title}}">ביטול</button></form>{% endif %}</span></div>
 {% if k < 4 %}<ol class="stp" aria-hidden="true">{% for s in ['נשלחה', STATUSES[1], STATUSES[2], STATUSES[3]] %}<li{{ ' class=on' if loop.index0 <= k }}>{{ s|tr|replace('!', '') }}</li>{% endfor %}</ol>{% endif %}</div>
 {% else %}<div class="nores n-apps"><h2>עוד לא הגשת מועמדות</h2><p>מוצאים משרה שמתאימה לך, שולחים הודעה קצרה, והסטטוס יופיע כאן.</p><a class="btn" href="/jobs">למציאת עבודה</a></div>{% endfor %}</div>
-{% if shifts %}<h2>משמרות קרובות</h2><ul class="shl">{% for sh in shifts %}<li><span class="dt"><b>{{sh.d.strftime('%d')}}</b><span>{{ sh.heb|days }}</span></span><b>{{sh.a.title}}</b><span>{{sh.a.business}}</span><bdi dir="ltr">{{'%02d'|format(sh.a.start_h)}}:00–{{'%02d'|format(sh.a.end_h)}}:00</bdi></li>{% endfor %}</ul>{% endif %}
+{% if shifts %}<h2>משמרות קרובות</h2><ul class="shl">{% for sh in shifts %}<li><span class="dt"><b>{{sh.d.strftime('%d')}}</b><span>{{ sh.heb|days }}</span></span><b>{{sh.a.title}}</b><span>{{sh.a.business}}</span><bdi dir="ltr">{{ sh.a|hours }}</bdi></li>{% endfor %}</ul>{% endif %}
 {% if earn %}<h2>הכנסה חודשית משוערת</h2><ul class="shl">{% for e in earn %}<li><b>{{e.title}}</b><span class="hb" aria-hidden="true"><i style="width:{{ (100 * e.m / top)|round|int }}%"></i></span><span>{{ '{:,}'.format(e.m) }} ₪</span></li>{% endfor %}{% if earn|length > 1 %}<li><b>סך הכול</b><span>{{ '{:,}'.format(total) }} ₪</span></li>{% endif %}</ul><p class="mut sm">הערכה חודשית לפי השכר והשעות במשרות שהתקבלת אליהן</p>{% endif %}
 <h2 id="saved">משרות שמורות</h2>{% if favs %}<div class="jlist">{% for j in favs %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="nores n-saved"><h2>אין עדיין משרות שמורות</h2><p>לוחצים על הלב בכרטיס משרה כדי לשמור אותה לכאן.</p></div>{% endif %}
 {% if rec %}<h2>משרות שמתאימות לגיל ולעיר שלך</h2><div class="jlist">{% for j in rec %}{% include 'card' %}{% endfor %}</div>{% endif %}
@@ -3916,15 +3928,15 @@ T["jobform"] = """{% extends 'base' %}{% block c %}{% if not guest %}<div class=
 <fieldset class="jf-sec"><legend>מתי ולמי</legend><div class="grid">
 <div><label>גיל מינימלי (14 עד 21)</label><input type="number" min="14" max="21" step="1" name="min_age" required value="{{j.min_age or 16}}"></div>
 <div><label>גיל מקסימלי (לא חובה)</label><input type="number" min="14" max="21" step="1" name="max_age" value="{{j.max_age or ''}}" placeholder="בלי הגבלה"></div>
-<div><label>משעה</label><input type="number" min="0" max="23" step="1" name="start_h" required value="{{j.start_h or 16}}"></div>
+<div><label>משעה</label><input type="number" min="0" max="23" step="1" name="start_h" required value="{{ 0 if j.start_h == 0 else j.start_h or 16 }}"></div>
 <div><label>עד שעה</label><input type="number" min="1" max="24" step="1" name="end_h" required value="{{j.end_h or 20}}"></div>
 {% set dw = j.days_per_week if j.days_per_week is defined and j.days_per_week is not none else 3 %}<div><label>תדירות</label><select name="days_per_week">{% for k, v in FREQ.items() %}<option value="{{k}}" {{'selected' if dw|string == k|string}}>{{v|tr}}</option>{% endfor %}</select></div>
 <div><label>ימי עבודה</label><div class="days">{% for d in DAYS %}<label class="chk"><input type="checkbox" name="day" value="{{d}}" {{'checked' if d in sel_days}}><span>{{ d|days }}</span></label>{% endfor %}</div></div>
 <div class="jf-opts"><label><input type="checkbox" name="no_exp" {{'checked' if j.no_exp}}> מתאים ללא ניסיון</label>
 <label><input type="checkbox" name="weekend" {{'checked' if j.weekend}}> סופי שבוע / חופשות</label></div></div></fieldset>
 <fieldset class="jf-sec"><legend>תיאור ודרישות</legend>
-<div><label>תיאור המשרה</label><textarea name="description" required minlength="20" maxlength="3000">{{j.description}}</textarea></div>
-<div><label>דרישות</label><textarea name="requirements" maxlength="2000">{{j.requirements}}</textarea></div></fieldset>
+<div><label>תיאור המשרה</label><textarea name="description" required minlength="20" maxlength="3000">{{ j.description or '' }}</textarea></div>
+<div><label>דרישות</label><textarea name="requirements" maxlength="2000">{{ j.requirements or '' }}</textarea></div></fieldset>
 <div class="jf-ft"><small class="mut" id="ah"></small><button class="btn">{{ 'המשך: יצירת חשבון ←' if guest else 'שמירה ופרסום' }}</button></div></form>
 <script>(()=>{const M={{ TMA|tojson }},t=document.querySelector('[name=jtype]'),a=document.querySelector('[name=min_age]');
 function f(){const m=M[t.value]||14;a.min=m;if(+a.value<m)a.value=m;document.getElementById('ah').textContent='גיל מינימלי לסוג עבודה זה: '+m}t.onchange=f;f();
@@ -3963,6 +3975,7 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <p>{% if stats.pend or stats.reps %}יש לך עבודה: {% if stats.pend %}{{stats.pend}} משרות מחכות לאישור{% endif %}{% if stats.pend and stats.reps %} ו-{% endif %}{% if stats.reps %}{{stats.reps}} משרות עם דיווחים{% endif %}.{% else %}הכול שקט באתר. אין משרות שמחכות לך ואין דיווחים פתוחים.{% endif %}</p></div>
 <span class="tag {{ 'g' if ai else 'o' }}">{{ 'Claude מחובר ובודק משרות' if ai else 'Claude לא מחובר (ANTHROPIC_API_KEY)' }}</span></section>
 {% if COPY_STATE %}<div class="paybar"><div>{% if COPY_STATE.ok %}<b>הנתונים מהמסד הישן כבר הועברו.</b><br><span>אפשר למחוק ב-Render את COPY_FROM_DATABASE_URL.</span>{% else %}<b>העברת הנתונים מהמסד הישן לא הצליחה.</b><br><span>{{COPY_STATE.msg}}. שום דבר לא השתנה באף אחד מהמסדים. בודקים ב-Render את COPY_FROM_DATABASE_URL ומפעילים מחדש כדי לנסות שוב.</span>{% endif %}</div></div>{% endif %}
+{% if wage_check_due() %}<div class="paybar"><div><b>הגיע הזמן לבדוק את שכר המינימום.</b><br><span>הסכום מתעדכן בדרך כלל ב-1 באפריל. בודקים באתר "כל זכות", ואם הוא השתנה מעדכנים את הסכומים באתר ובמדריך.</span></div></div>{% endif %}
 {% if not pay_on %}<div class="paybar"><div><b>התשלום על פרסום עסק עדיין כבוי.</b><br><span>חסרים ב-Render המפתחות PAYPAL_CLIENT_ID ו-PAYPAL_SECRET. עד שתוסיף אותם, עסקים מפרסמים בחינם. (אתה כמנהל פטור מתשלום בכל מקרה, אז גם אז לא תראה את דף התשלום מהחשבון שלך.)</span></div><a class="btn" href="/admin/pay-preview">איך נראה דף התשלום</a></div>{% endif %}
 <div class="kpis adm"><a class="kpi" href="#pend"><b>{{stats.pend}}</b>ממתינות לאישור</a><a class="kpi" href="#reps"><b>{{stats.reps}}</b>משרות עם דיווחים</a><a class="kpi" href="#live"><b>{{stats.live}}</b>משרות באוויר</a><a class="kpi" href="#emps"><b>{{stats.emps}}</b>עסקים</a><div class="kpi"><b>{{stats.users}}</b>משתמשים</div></div>
 <details class="card grw" open><summary><h2>צמיחה ב-14 הימים האחרונים</h2></summary>
@@ -3976,8 +3989,8 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <h3>מאיפה מגיעים (7 ימים)</h3>{% if trf.src %}<div class="fn">{% for name, n in trf.src %}<div><span>{{ 'ישיר (קישור, וואטסאפ או הקלדה)' if name == 'direct' else name }}</span><b>{{n}}</b><i style="width:{{ (100 * n / trf.src_total)|round|int }}%"></i></div>{% endfor %}</div>{% else %}<p class="mut">עוד אין נתונים. הספירה מתחילה מהגרסה הזו.</p>{% endif %}
 <p class="mut sm">בוטים ודפי הניהול לא נספרים. אין עוגיות מעקב – רק מספרים לפי יום.{% if trf.blocks %} · {{trf.blocks}} הודעות צ'אט נחסמו השבוע במסנן.{% endif %}</p></details>
 
-<h2 id="pend">ממתינות לאישור שלך</h2>{% for p in pend %}<div class="card adm-row"><div class="grow"><a href="/admin/job/{{p.id}}"><b><u>{{p.title}}</u></b></a> · {{p.business}} {% if not p.verified %}<span class="tag o">עסק לא מאומת</span>{% endif %} · {{p.city|tr}} · מגיל {{p.min_age}}
-<p class="mut sm clamp">{{p.description}}</p>{% if p.ai_note %}<span class="tag {{ 'g' if p.ai_verdict=='approve' else 'o' }}">Claude: {{p.ai_verdict}}</span> <small class="mut">{{p.ai_note}}</small>{% endif %}</div>
+<h2 id="pend">ממתינות לאישור שלך</h2>{% for p in pend %}<div class="card adm-row"><div class="grow"><a href="/admin/job/{{p.id}}"><b><u>{{p.title}}</u></b></a> · {{p.business}} {% if not p.verified %}<span class="tag o">עסק לא מאומת</span>{% endif %} · {{p.city|tr}} · {% if p.min_age %}מגיל {{p.min_age}}{% else %}<span>הגיל לא צוין</span>{% endif %}
+<p class="mut sm clamp">{{ p.description or '' }}</p>{% if p.ai_note %}<span class="tag {{ 'g' if p.ai_verdict=='approve' else 'o' }}">Claude: {{p.ai_verdict}}</span> <small class="mut">{{p.ai_note}}</small>{% endif %}</div>
 <form method="post" class="acts"><input type="hidden" name="id" value="{{p.id}}">{% if not p.verified %}<input type="hidden" name="verify_emp" value="1">{% endif %}
 <button class="btn sm" name="act" value="approve">{{ 'אישור + אימות העסק' if not p.verified else 'אישור' }}</button><button class="btn sm ghost" name="act" value="reject">דחייה</button><button class="btn sm danger" name="act" value="delete_job" data-confirm="למחוק את המשרה לגמרי?">מחיקה</button></form></div>
 {% else %}<div class="card empty">אין משרות שמחכות לך</div>{% endfor %}
@@ -4042,8 +4055,8 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 T["admin_job"] = """{% extends 'base' %}{% block c %}<a class="mut" href="/admin">→ חזרה לניהול</a>
 <div class="card" style="margin-top:12px"><div class="row"><h1 style="margin:0">{{j.title}}</h1>
 <span class="tag {{ 'g' if j.approved==1 else 'p' if j.approved==-1 else 'o' }}">{{ 'מפורסמת' if j.approved==1 else 'נדחתה' if j.approved==-1 else 'ממתינה / מוסתרת' }}</span></div>
-<p class="mut">{{j.business}} · {{j.city|tr}} · {{j.jtype|tr}} · {{ j.wage|num }} ₪ · מגיל {{j.min_age}} · {{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</p>
-<p style="white-space:pre-line" dir="auto">{{j.description}}</p>{% if j.requirements %}<p class="mut" style="white-space:pre-line">{{j.requirements}}</p>{% endif %}
+<p class="mut">{{j.business}} · {{j.city|tr}} · {{j.jtype|tr}} · {% if j.wage %}{{ j.wage|num }} ₪{% else %}<span>השכר לא צוין</span>{% endif %} · {% if j.min_age %}מגיל {{j.min_age}}{% else %}<span>הגיל לא צוין</span>{% endif %} · {{ j|hours }}</p>
+<p style="white-space:pre-line" dir="auto">{{ j.description or '' }}</p>{% if j.requirements %}<p class="mut" style="white-space:pre-line">{{ j.requirements or '' }}</p>{% endif %}
 {% if j.ai_note %}<p><span class="tag {{ 'g' if j.ai_verdict=='approve' else 'o' }}">Claude: {{j.ai_verdict}}</span> <small class="mut">{{j.ai_note}}</small></p>{% endif %}
 <form method="post" class="acts" style="margin-top:14px"><input type="hidden" name="id" value="{{j.id}}">
 {% if j.approved != 1 %}<button class="btn" name="act" value="approve">אישור ופרסום</button>{% if not j.verified %}<button class="btn" name="act" value="approve" data-addhidden="verify_emp">אישור + אימות העסק</button>{% endif %}{% else %}<button class="btn ghost" name="act" value="hide">הורדה מהאתר</button>{% endif %}
@@ -4158,18 +4171,18 @@ setTimeout(()=>window.TJ||document.documentElement.classList.remove('js'),5000)<
 
 T["card"] = """<article class="jb"><a class="stretch" href="/job/{{j.id}}" aria-label="{{j.title}}"></a>
 <div class="jb-h"><div class="jb-t"><b dir="auto">{{j.title}}</b><span class="jb-b">{{j.business}}{% if j.cnt %} ({{ '%.1f'|format(j.avg) }}★){% endif %}</span></div><form method="post" action="/fav/{{j.id}}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה: {{j.title}}" aria-pressed="{{ 'true' if j.id in favs else 'false' }}"><svg class="i"><use href="#i-heart"/></svg></button></form></div>
-<p class="jb-m"><span>{{j.city|tr}}</span><span><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></span><span>{% if j.max_age %}גיל <bdi dir="ltr">{{ j.min_age }}–{{ j.max_age }}</bdi>{% else %}מגיל {{ j.min_age }}{% endif %}</span></p>
+<p class="jb-m"><span>{{j.city|tr}}</span><span>{% if j.start_h is none or j.end_h is none %}השעות לא צוינו{% else %}<bdi dir="ltr">{{ j|hours }}</bdi>{% endif %}</span><span>{% if not j.min_age %}הגיל לא צוין{% elif j.max_age %}גיל <bdi dir="ltr">{{ j.min_age }}–{{ j.max_age }}</bdi>{% else %}מגיל {{ j.min_age }}{% endif %}</span></p>
 <p class="jb-n">{% if promoted(j) %}<span class="tag promo">מקודמת</span>{% endif %}<span>{{ j.created|ago }}</span>{% if not j.verified and not j.ai_ok %}<span class="w">לא מאומת</span>{% endif %}{% set fs = fit(j) %}{% if fs is not none and request.args.get('sort') == 'rel' %}<span class="fit{{ ' lo' if fs < 50 }}">{{ 'מתאים לך מאוד' if fs >= 75 else 'מתאים לך' if fs >= 50 else 'פחות מתאים' }}</span>{% endif %}</p>
-<div class="jb-f"><div class="jb-w"><b class="j-num">{{ j.wage|num }} ₪</b> <span>{{ {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') }}</span></div><button type="button" class="cmpb" data-cmp="{{j.id}}" aria-pressed="false" aria-label="הוספה להשוואה: {{j.title}}">השוואה</button></div></article>"""
+<div class="jb-f"><div class="jb-w">{% if j.wage %}<b class="j-num">{{ j.wage|num }} ₪</b> <span>{{ {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') }}</span>{% else %}<span>השכר לא צוין</span>{% endif %}</div><button type="button" class="cmpb" data-cmp="{{j.id}}" aria-pressed="false" aria-label="הוספה להשוואה: {{j.title}}">השוואה</button></div></article>"""
 
-T["jpeek"] = """{% set age_no = mode == 'teen' and me and me.age and (me.age < j.min_age or (j.max_age and me.age > j.max_age)) %}{% set per = {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') %}<div class="pv" data-id="{{j.id}}">
+T["jpeek"] = """{% set age_no = mode == 'teen' and me and me.age and (me.age < (j.min_age or 0) or (j.max_age and me.age > j.max_age)) %}{% set per = {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') %}<div class="pv" data-id="{{j.id}}">
 <h2 class="pk-t" id="pv-t">{{j.title}}</h2><p class="pk-s">{{j.business}}, {{j.city|tr}}</p>
 {% if not j.verified %}<p class="pk-v">{% if j.ai_ok %}נבדק אוטומטית, עדיין ללא אימות צוות{% else %}מעסיק שטרם אומת – היזהרו ואל תמסרו מידע אישי{% endif %}</p>{% endif %}
 <div class="pk-a">{% if ap %}<b>כבר הגשת מועמדות למשרה הזו.</b>{% elif age_no %}<b>המשרה הזו לא מתאימה לגיל שלך.</b>{% elif mode != 'employer' %}<a class="btn" href="{{ '/job/' ~ j.id ~ '#apply' if mode=='teen' else '/login?next=/job/' ~ j.id }}">הגשת מועמדות</a>{% endif %}<a href="/job/{{j.id}}">לדף המשרה המלא</a></div>
-<dl class="fk"><div><dt>שכר</dt><dd>{{ j.wage|num }} ₪ <span>{{ per }}</span></dd></div><div><dt>שעות</dt><dd><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></dd></div><div><dt>ימים</dt><dd>{{ (j.days|days) or 'לפי תיאום' }}</dd></div><div><dt>תדירות</dt><dd>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</dd></div><div><dt>גיל</dt><dd><bdi dir="ltr">{% if j.max_age %}{{ j.min_age }}–{{ j.max_age }}{% else %}{{ j.min_age }}+{% endif %}</bdi></dd></div><div><dt>סוג</dt><dd>{{j.duration|tr}}</dd></div><div><dt>ניסיון</dt><dd>{{'לא נדרש' if j.no_exp else 'נדרש'}}</dd></div></dl>
+<dl class="fk"><div><dt>שכר</dt><dd>{% if j.wage %}{{ j.wage|num }} ₪ <span>{{ per }}</span>{% else %}לא צוין{% endif %}</dd></div><div><dt>שעות</dt><dd><bdi dir="ltr">{{ j|hours }}</bdi></dd></div><div><dt>ימים</dt><dd>{{ (j.days|days) or 'לפי תיאום' }}</dd></div><div><dt>תדירות</dt><dd>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</dd></div><div><dt>גיל</dt><dd><bdi dir="ltr">{% if not j.min_age %}לא צוין{% elif j.max_age %}{{ j.min_age }}–{{ j.max_age }}{% else %}{{ j.min_age }}+{% endif %}</bdi></dd></div><div><dt>סוג</dt><dd>{{j.duration|tr}}</dd></div><div><dt>ניסיון</dt><dd>{{'לא נדרש' if j.no_exp else 'נדרש'}}</dd></div></dl>
 {% if j.account_type == 'private' %}<div class="pnote"><b>זו עבודה אצל אדם פרטי, לא בעסק.</b> לפני שהולכים: מספרים להורים לאן הולכים ומתי חוזרים, בפעם הראשונה מגיעים עם מבוגר או נפגשים במקום ציבורי, ולעולם לא משלמים כסף כדי לקבל עבודה. משהו מרגיש לא בסדר? דווחו לנו למטה.</div>{% endif %}
-<h3>תיאור המשרה</h3><p style="white-space:pre-line" dir="auto">{{j.description}}</p>
-{% if j.requirements %}<h3>דרישות</h3><p style="white-space:pre-line" dir="auto">{{j.requirements}}</p>{% endif %}
+<h3>תיאור המשרה</h3><p style="white-space:pre-line" dir="auto">{{ j.description or '' }}</p>
+{% if j.requirements %}<h3>דרישות</h3><p style="white-space:pre-line" dir="auto">{{ j.requirements or '' }}</p>{% endif %}
 {% if emp and emp.about %}<h3>{{ 'על המעסיק' if j.account_type == 'private' else 'על העסק' }}</h3><p style="white-space:pre-line" dir="auto">{{emp.about}}</p>{% endif %}</div>"""
 
 T["jobs"] = """{% extends 'base' %}{% block c %}<section class="lp-top js-top"><h1>{{ h1 or 'חיפוש משרות' }}</h1>
@@ -4212,7 +4225,7 @@ mq.addEventListener('change',on);on()})()</script>{% else %}<div class="nores">
 {% if me %}<form method="post" action="/alerts"><input type="hidden" name="city" value="{{ac}}"><input type="hidden" name="jtype" value="{{at}}"><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}"><button class="btn ghost sm">הפעלת התראה</button></form>
 {% else %}<a href="/register?role=teen">הרשמה והפעלת התראה</a>{% endif %}</div>{% endif %}</section></div>{% endblock %}"""
 
-T["job"] = """{% extends 'base' %}{% block c %}{% set age_no = mode == 'teen' and me and me.age and (me.age < j.min_age or (j.max_age and me.age > j.max_age)) %}
+T["job"] = """{% extends 'base' %}{% block c %}{% set age_no = mode == 'teen' and me and me.age and (me.age < (j.min_age or 0) or (j.max_age and me.age > j.max_age)) %}
 {% if celebrate %}<div class="okline" role="status"><b>המועמדות נשלחה</b> <span>המעסיק מקבל אותה עכשיו. התשובה תופיע באזור האישי.</span></div>{% endif %}
 {% set per = {'month':'לחודש','job':'לעבודה'}.get(j.wage_period,'לשעה') %}
 <nav class="crumbs" aria-label="איפה אני באתר"><a href="/">בית</a><a href="/jobs">חיפוש משרות</a>{% if CITY_URL.get(j.city) %}<a href="{{ CITY_URL[j.city] }}">{{ j.city|tr }}</a>{% endif %}{% if TYPE_URL.get(j.jtype) %}<a href="{{ TYPE_URL[j.jtype] }}">{{ j.jtype|tr|short }}</a>{% endif %}</nav>
@@ -4220,11 +4233,11 @@ T["job"] = """{% extends 'base' %}{% block c %}{% set age_no = mode == 'teen' an
 <header class="jv-h {{ j.jtype|tint }}"><span class="jb-i" aria-hidden="true"><svg class="i"><use href="#i-{{ TICON.get(j.jtype, 'briefcase') }}"/></svg></span><div><h1>{{j.title}}</h1><p class="jv-s"><span>{{j.business}}</span>{% if j.bname %}<span>{{ j.bname }}</span>{% endif %}<span>{{j.city|tr}}</span>{% if j.account_type == 'private' %}<span>מעסיק פרטי</span>{% endif %}</p>
 <div class="jv-v">{% if j.verified %}<span class="tag g"><svg class="i"><use href="#i-shield"/></svg>מעסיק מאומת</span>{% elif j.ai_ok %}<span class="tag">נבדק אוטומטית, עדיין ללא אימות צוות</span>{% else %}<span class="tag o warn">מעסיק שטרם אומת – היזהרו ואל תמסרו מידע אישי</span>{% endif %}
 {% if j.cnt %}<span class="stars">{{ stars(j.avg) }}</span> <span class="mut sm">{{ '%.1f (%d דירוגים)'|format(j.avg,j.cnt) }}</span>{% endif %}</div></div></header>
-<div class="fk"><div><small>שכר</small><b>{{ j.wage|num }} ₪ {{ per }}</b></div><div><small>איפה עובדים</small><b>{{j.city|tr}}</b></div><div><small>גיל מינימלי</small><b>{{j.min_age}}</b></div>{% if j.max_age %}<div><small>גיל מקסימלי</small><b>{{j.max_age}}</b></div>{% endif %}<div><small>שעות</small><b><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></b></div><div><small>ימים</small><b>{{ (j.days|days) or 'לפי תיאום' }}</b></div><div><small>תדירות</small><b>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</b></div><div><small>סוג</small><b>{{j.duration|tr}}</b></div><div><small>ניסיון</small><b>{{'לא נדרש' if j.no_exp else 'נדרש'}}</b></div></div>
+<div class="fk"><div><small>שכר</small><b>{% if j.wage %}{{ j.wage|num }} ₪ {{ per }}{% else %}לא צוין{% endif %}</b></div><div><small>איפה עובדים</small><b>{{j.city|tr}}</b></div><div><small>גיל מינימלי</small><b>{% if j.min_age %}{{j.min_age}}{% else %}לא צוין{% endif %}</b></div>{% if j.max_age %}<div><small>גיל מקסימלי</small><b>{{j.max_age}}</b></div>{% endif %}<div><small>שעות</small><b><bdi dir="ltr">{{ j|hours }}</bdi></b></div><div><small>ימים</small><b>{{ (j.days|days) or 'לפי תיאום' }}</b></div><div><small>תדירות</small><b>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</b></div><div><small>סוג</small><b>{{j.duration|tr}}</b></div><div><small>ניסיון</small><b>{{'לא נדרש' if j.no_exp else 'נדרש'}}</b></div></div>
 {% if j.min_age == 14 %}<p class="mut sm">בגיל 14 מותר לעבוד רק בחופשות הרשמיות של בית הספר, ובעבודה קלה. <a href="/guides/working-age">מה החוק אומר</a></p>{% endif %}
 {% if j.account_type == 'private' %}<div class="pnote"><b>זו עבודה אצל אדם פרטי, לא בעסק.</b> לפני שהולכים: מספרים להורים לאן הולכים ומתי חוזרים, בפעם הראשונה מגיעים עם מבוגר או נפגשים במקום ציבורי, ולעולם לא משלמים כסף כדי לקבל עבודה. משהו מרגיש לא בסדר? דווחו לנו למטה.</div>{% endif %}
-<h2>תיאור המשרה</h2><p style="white-space:pre-line" dir="auto">{{j.description}}</p>
-{% if j.requirements %}<h2>דרישות</h2><p style="white-space:pre-line" dir="auto">{{j.requirements}}</p>{% endif %}
+<h2>תיאור המשרה</h2><p style="white-space:pre-line" dir="auto">{{ j.description or '' }}</p>
+{% if j.requirements %}<h2>דרישות</h2><p style="white-space:pre-line" dir="auto">{{ j.requirements or '' }}</p>{% endif %}
 {% if emp and emp.about %}<h2>{{ 'על המעסיק' if j.account_type == 'private' else 'על העסק' }}</h2><p style="white-space:pre-line" dir="auto">{{emp.about}}</p>{% endif %}
 {% if ap %}<h2>דירוג</h2><form class="card f" method="post" action="/rate/{{j.id}}"><select name="stars" style="max-width:220px" aria-label="דירוג">{% for n, x in [(5, 'מעולה'), (4, 'טוב'), (3, 'סביר'), (2, 'לא טוב'), (1, 'גרוע')] %}<option value="{{n}}"{{ ' selected' if myr and myr.stars == n }}>{{n}} · {{x}}</option>{% endfor %}</select>
 <textarea name="comment" maxlength="500" placeholder="איך היה לעבוד שם? (לא חובה)" aria-label="איך היה לעבוד שם? (לא חובה)">{{ myr.comment or '' if myr }}</textarea><button class="btn sm blue" style="justify-self:start">{{ 'עדכון הדירוג' if myr else 'שליחת דירוג' }}</button></form>{% endif %}
@@ -4233,11 +4246,11 @@ T["job"] = """{% extends 'base' %}{% block c %}{% set age_no = mode == 'teen' an
 <select name="reason" required aria-label="מה הבעיה?"><option value="">מה הבעיה?</option><option>העסק לא נראה אמיתי</option><option>מבקשים ממני כסף או פרטים אישיים</option><option>השכר או השעות לא חוקיים</option><option>העבודה לא מתאימה לבני נוער</option><option>תוכן פוגעני</option><option>{{ OTHER|tr }}</option></select>
 <textarea name="details" maxlength="400" placeholder="פרטים נוספים (לא חובה)" aria-label="פרטים נוספים (לא חובה)"></textarea><button class="btn sm danger" style="justify-self:start">שליחת דיווח</button><small class="mut">הדיווח מגיע אלינו. משרה של עסק לא מאומת יורדת מהאתר עד שנבדוק אותה.</small></form>
 {% else %}<p class="mut"><a href="/login?next=/job/{{j.id}}"><u>התחברו</u></a> כדי לדווח. כך אנחנו מונעים דיווחי סרק.</p>{% endif %}</details></div>
-<aside class="jv-a" id="apply"><p class="jv-p"><b>{{ j.wage|num }} ₪</b> {{ per }}</p>
+<aside class="jv-a" id="apply"><p class="jv-p">{% if j.wage %}<b>{{ j.wage|num }} ₪</b> {{ per }}{% else %}<b>השכר לא צוין</b>{% endif %}</p>
 {% if j.phone %}{% if me %}<p>טלפון ליצירת קשר: <a href="tel:{{j.phone|tel}}" dir="ltr"><b>{{j.phone|phone}}</b></a></p>{% else %}<p class="mut sm"><a href="/login?next=/job/{{j.id}}"><u>התחברו</u></a> <span>כדי לראות את הטלפון של המעסיק.</span></p>{% endif %}{% endif %}
 {% if j.address %}{% if me %}<p>כתובת: <b>{{j.address}}</b></p>{% else %}<p class="mut sm"><a href="/login?next=/job/{{j.id}}"><u>התחברו</u></a> <span>כדי לראות את הכתובת.</span></p>{% endif %}{% endif %}
 {% if ap %}<p><span class="tag g">הגשת מועמדות · סטטוס: {{ap.status|tr}}</span></p><a class="btn lg" href="/chat/{{ap.id}}" style="width:100%">צ'אט עם המעסיק</a>
-{% elif age_no %}<div class="agew" role="note"><span><b>המשרה הזו לא מתאימה לגיל שלך.</b> {{ ('Ages %d to %d.' if lang == 'en' else 'היא מיועדת לגילאי %d עד %d.')|format(j.min_age, j.max_age) if j.max_age else ('From age %d.' if lang == 'en' else 'היא מיועדת מגיל %d.')|format(j.min_age) }} <a href="/jobs?age={{me.age}}"><u>משרות שמתאימות לך</u></a></span></div>
+{% elif age_no %}<div class="agew" role="note"><span><b>המשרה הזו לא מתאימה לגיל שלך.</b> {{ ('Ages %d to %d.' if lang == 'en' else 'היא מיועדת לגילאי %d עד %d.')|format(j.min_age or 14, j.max_age) if j.max_age else ('From age %d.' if lang == 'en' else 'היא מיועדת מגיל %d.')|format(j.min_age) }} <a href="/jobs?age={{me.age}}"><u>משרות שמתאימות לך</u></a></span></div>
 {% elif mode=='teen' and not me.age %}<p><b>כדי להגיש מועמדות חסר הגיל שלך בפרופיל.</b></p><a class="btn lg" href="/me#edit" style="width:100%">השלמת הפרופיל</a>
 {% elif mode=='teen' %}<form class="f" method="post" action="/apply/{{j.id}}" data-once><textarea name="message" maxlength="500" placeholder="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)" aria-label="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)">{{ draft_msg }}</textarea><button class="btn lg">שליחת מועמדות</button></form>
 {% elif not me %}<a class="btn lg" href="/login?next=/job/{{j.id}}" style="width:100%">התחברו כדי להגיש מועמדות</a><p class="mut sm" style="margin:10px 0 0">אין לכם חשבון? <a href="/register?role=teen"><u>להרשמה</u></a></p>
@@ -4245,32 +4258,32 @@ T["job"] = """{% extends 'base' %}{% block c %}{% set age_no = mode == 'teen' an
 <div class="jv-l"><form method="post" action="/fav/{{j.id}}"><button class="lk">{{ 'שמירה' if j.id not in favs else 'הסרה מהשמורות' }}</button></form>
 <button class="lk" type="button" id="share" data-done="הקישור הועתק">שיתוף</button>
 <a class="lk" href="https://wa.me/?text={{ (j.title ~ ' – ' ~ j.business ~ ' (' ~ (j.city|tr) ~ ') ' ~ root ~ '/job/' ~ (j.id|string))|urlencode }}" target="_blank" rel="noopener">וואטסאפ</a></div>
-{% if j.wage_period != 'month' and j.duration != DURS[1] %}{% set hrs = [j.end_h - j.start_h, 1]|max %}{% set n0 = j.days_per_week if j.days_per_week and j.days_per_week > 0 else 2 %}
+{% if j.wage and j.start_h is not none and j.end_h is not none and j.wage_period != 'month' and j.duration != DURS[1] %}{% set hrs = [j.end_h - j.start_h, 1]|max %}{% set n0 = j.days_per_week if j.days_per_week and j.days_per_week > 0 else 2 %}
 <details class="calc"><summary>כמה ארוויח בחודש?</summary>
 <label for="cr">משמרות בשבוע: <output id="cn" for="cr">{{n0}}</output></label>
 <input type="range" id="cr" min="1" max="6" value="{{n0}}" data-wage="{{j.wage}}" data-hrs="{{hrs}}" data-per="{{ j.wage_period or 'hour' }}">
 <p class="calc-r">בערך <b><span id="cm">{{ '{:,}'.format(((j.wage * (hrs if (j.wage_period or 'hour') == 'hour' else 1)) * n0 * 4.33)|round|int) }}</span> ₪</b> בחודש</p>
-{% if (j.wage_period or 'hour') == 'hour' %}{% set fl = wage_floor(me.age if me and me.age else j.min_age) %}<p class="mut sm">{% if j.wage >= fl %}השכר עומד בשכר המינימום {{ 'לגיל שלך' if me and me.age else 'לגיל ' ~ j.min_age }} ({{ '%g'|format(fl) }} ₪ לשעה).{% else %}השכר נמוך משכר המינימום {{ 'לגיל שלך' if me and me.age else 'לגיל ' ~ j.min_age }} ({{ '%g'|format(fl) }} ₪ לשעה). כדאי לברר עם המעסיק.{% endif %}</p>{% endif %}
+{% if (j.wage_period or 'hour') == 'hour' and (j.min_age or (me and me.age)) %}{% set fl = wage_floor(me.age if me and me.age else j.min_age) %}<p class="mut sm">{% if j.wage >= fl %}השכר עומד בשכר המינימום {{ 'לגיל שלך' if me and me.age else 'לגיל ' ~ j.min_age }} ({{ '%g'|format(fl) }} ₪ לשעה).{% else %}השכר נמוך משכר המינימום {{ 'לגיל שלך' if me and me.age else 'לגיל ' ~ j.min_age }} ({{ '%g'|format(fl) }} ₪ לשעה). כדאי לברר עם המעסיק.{% endif %}</p>{% endif %}
 <p class="mut sm">לפני ניכויים. בהכנסה של בני נוער בדרך כלל לא מנוכה מס הכנסה, אבל זה תלוי במצב האישי. <a href="/guides/youth-minimum-wage"><u>על השכר והזכויות</u></a></p></details>
 <script>(()=>{const r=document.getElementById('cr');if(!r)return;const o=document.getElementById('cn'),m=document.getElementById('cm'),d=r.dataset;
 const f=()=>{const n=+r.value;o.textContent=n;m.textContent=Math.round(d.wage*(d.per=='hour'?d.hrs:1)*n*4.33).toLocaleString('he-IL')};r.addEventListener('input',f)})()</script>{% endif %}
 {% if not j.verified %}<p class="mut sm">אל תמסרו כתובת, טלפון או פרטים רגישים לפני שהמעסיק אומת.</p>{% endif %}</aside></div>
 {% if more %}<h2>עוד משרות באזור</h2><div class="jlist">{% for j in more %}{% include 'card' %}{% endfor %}</div>{% endif %}
-{% if not ap and mode != 'employer' and not age_no %}<div class="mbar-sp"></div><div class="mbar"><span><b>{{ j.wage|num }} ₪</b> {{ per }}</span><a class="btn" href="{{ '#apply' if mode=='teen' else '/login?next=/job/' ~ j.id }}">הגשת מועמדות</a></div>{% endif %}
+{% if not ap and mode != 'employer' and not age_no %}<div class="mbar-sp"></div><div class="mbar"><span>{% if j.wage %}<b>{{ j.wage|num }} ₪</b> {{ per }}{% else %}השכר לא צוין{% endif %}</span><a class="btn" href="{{ '#apply' if mode=='teen' else '/login?next=/job/' ~ j.id }}">הגשת מועמדות</a></div>{% endif %}
 <script>(()=>{const s=document.getElementById('share');if(s)s.onclick=()=>{if(navigator.share)navigator.share({title:document.title,url:location.href}).catch(()=>{});else if(navigator.clipboard)navigator.clipboard.writeText(location.href).then(()=>{const o=s.textContent;s.textContent=s.dataset.done;setTimeout(()=>{s.textContent=o},2500)})}})()</script>{% endblock %}"""
 
 T["compare"] = """{% extends 'base' %}{% block c %}<h1>השוואת משרות</h1>
 {% if rows|length < 2 %}<div class="nores"><p>בוחרים 2–3 משרות להשוואה: לוחצים על "השוואה" בכרטיס של משרה, ואז על הכפתור שמופיע למטה.</p><a class="btn" href="/jobs">לחיפוש משרות</a></div>
 {% else %}{% if gone %}<p class="mut">חלק מהמשרות שבחרתם כבר לא פתוחות, ולכן הן לא מופיעות כאן.</p>{% endif %}{% set per = {'month':'לחודש','job':'לעבודה'} %}<div class="cmpw"><table class="cmp"><caption class="sr-only">השוואה בין {{rows|length}} משרות</caption>
 <thead><tr><th scope="col"><span class="sr-only">פרט</span></th>{% for j in rows %}<th scope="col"><a href="/job/{{j.id}}"><b>{{j.title}}</b></a><small class="mut">{{j.business}}</small><button type="button" class="btn ghost sm" data-cmp="{{j.id}}" data-cmp-rm>הסרה</button></th>{% endfor %}</tr></thead><tbody>
-<tr><th scope="row">שכר</th>{% for j in rows %}<td><b>{{ j.wage|num }} ₪</b> {{ per.get(j.wage_period, 'לשעה') }}</td>{% endfor %}</tr>
-<tr><th scope="row">בערך בחודש</th>{% for j in rows %}{% set best = est.values()|max %}<td>{{ '{:,}'.format(est[j.id]) }} ₪{% if est[j.id] == best and est.values()|min < best %} <span class="mut sm">הכי גבוה</span>{% endif %}</td>{% endfor %}</tr>
+<tr><th scope="row">שכר</th>{% for j in rows %}<td>{% if j.wage %}<b>{{ j.wage|num }} ₪</b> {{ per.get(j.wage_period, 'לשעה') }}{% else %}לא צוין{% endif %}</td>{% endfor %}</tr>
+<tr><th scope="row">בערך בחודש</th>{% for j in rows %}{% set best = est.values()|max %}<td>{% if not est[j.id] %}לא צוין{% else %}{{ '{:,}'.format(est[j.id]) }} ₪{% endif %}{% if est[j.id] == best and est.values()|min < best %} <span class="mut sm">הכי גבוה</span>{% endif %}</td>{% endfor %}</tr>
 {% if fit(rows[0]) is not none %}<tr><th scope="row">התאמה אליי</th>{% for j in rows %}{% set fs = fit(j) %}<td><span class="fit {{ 'hi' if fs >= 75 else 'md' if fs >= 50 else 'lo' }}">{{ 'מתאים לך מאוד' if fs >= 75 else 'מתאים לך' if fs >= 50 else 'פחות מתאים' }}</span></td>{% endfor %}</tr>{% endif %}
 <tr><th scope="row">איפה</th>{% for j in rows %}<td>{{j.city|tr}}</td>{% endfor %}</tr>
-<tr><th scope="row">שעות</th>{% for j in rows %}<td><bdi dir="ltr">{{'%02d'|format(j.start_h)}}:00–{{'%02d'|format(j.end_h)}}:00</bdi></td>{% endfor %}</tr>
+<tr><th scope="row">שעות</th>{% for j in rows %}<td><bdi dir="ltr">{{ j|hours }}</bdi></td>{% endfor %}</tr>
 <tr><th scope="row">ימים</th>{% for j in rows %}<td>{{ (j.days|days) or 'לפי תיאום' }}</td>{% endfor %}</tr>
 <tr><th scope="row">תדירות</th>{% for j in rows %}<td>{{ FREQ.get(j.days_per_week, FREQ[3])|tr }}</td>{% endfor %}</tr>
-<tr><th scope="row">גיל</th>{% for j in rows %}<td>{% if j.max_age %}<bdi dir="ltr">{{j.min_age}}–{{j.max_age}}</bdi>{% else %}מגיל {{j.min_age}}{% endif %}</td>{% endfor %}</tr>
+<tr><th scope="row">גיל</th>{% for j in rows %}<td>{% if not j.min_age %}לא צוין{% elif j.max_age %}<bdi dir="ltr">{{j.min_age}}–{{j.max_age}}</bdi>{% else %}מגיל {{j.min_age}}{% endif %}</td>{% endfor %}</tr>
 <tr><th scope="row">סוג</th>{% for j in rows %}<td>{{j.duration|tr}}</td>{% endfor %}</tr>
 <tr><th scope="row">ניסיון</th>{% for j in rows %}<td>{{'לא נדרש' if j.no_exp else 'נדרש'}}</td>{% endfor %}</tr>
 <tr><th scope="row">מעסיק</th>{% for j in rows %}<td>{% if j.verified %}מאומת{% else %}<span class="tag o">לא מאומת</span>{% endif %}</td>{% endfor %}</tr>
@@ -5845,6 +5858,9 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 'נדרש' => 'Required'
 על העסק: => About the employer:
 לא צוין => Not specified
+השכר לא צוין => Pay not specified
+השעות לא צוינו => Hours not specified
+הגיל לא צוין => Age not specified
 הגשת מועמדות · סטטוס: => Applied · Status:
 הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת) => Short message to the employer (no phone/address)
 >הגשת מועמדות< => >Apply<
