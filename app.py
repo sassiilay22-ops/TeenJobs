@@ -393,7 +393,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "18.6"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "18.7"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -1763,12 +1763,17 @@ def hit(k):
 def hits_count(k, window): return q("SELECT COUNT(*) c FROM hits WHERE k=? AND t>?", (_hk(k), time.time() - window), True)["c"]
 def hits_clear(k): ex("DELETE FROM hits WHERE k=?", (_hk(k),))
 def ip():
-    """הכתובת האמיתית של הגולש. ב-Render כל הבקשות עוברות דרך Cloudflare, ו-remote_addr הוא שרת ביניים שמשותף לכולם: בלי זה, 5 הרשמות של
+    """הכתובת האמיתית של הגולש. ב-Render כל הבקשות עוברות דרך Cloudflare, ו-remote_addr הוא שרת ביניים שמשותף לכולם: בלי זה, הרשמות של
     אנשים שונים היו חוסמות הרשמה לכל האתר. Cloudflare כותב את CF-Connecting-IP בעצמו ומוחק ערך שהגולש מנסה לזייף."""
     a = (request.headers.get("CF-Connecting-IP") if os.environ.get("RENDER") else None) or request.remote_addr or "?"
     try: x = ipaddress.ip_address(a.strip())
     except ValueError: return str(request.remote_addr or "?")
     return str(ipaddress.ip_network((x, 64), strict=False)) if x.version == 6 else str(x)      # ב-IPv6 לכל בית יש מיליארדי כתובות: סופרים לפי הבית
+
+# הרשמות מאותה רשת. כיתה או שכבה שלמה נרשמות יחד מה-Wi-Fi של בית הספר, אז המגבלה נדיבה; המגבלה היומית עוצרת מי שפותח חשבונות מזויפים שעה אחרי שעה.
+REG_HOUR, REG_DAY = 60, 200
+def reg_full():
+    k = "reg:" + ip(); return hits_count(k, 3600) >= REG_HOUR or hits_count(k, 86400) >= REG_DAY
 
 # ---------- מונים יומיים (צפיות, מאיפה הגיעו, מיילים) ----------
 # בלי עוגיות ובלי לשמור מי גלש: רק מספרים לפי יום. נספרים בזיכרון ונכתבים למסד פעם בדקה, כדי לא להוסיף כתיבה לכל דף.
@@ -1954,7 +1959,7 @@ def pw_ok(u, pw):
 def register():
     if request.method == "POST":
         f = request.form; email = f.get("email", "").strip().lower()[:120]; pw = f.get("pw", ""); err = field = ""
-        if hits_count("reg:" + ip(), 3600) >= 5: err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
+        if reg_full(): err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
         elif not name_ok(f.get("name", "")): err, field = "השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).", "name"
         elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): err, field = "כתובת האימייל אינה תקינה.", "email"
         elif pw_err(pw, email, f.get("name", "")): err, field = pw_err(pw, email, f.get("name", "")), "pw"
@@ -2051,7 +2056,7 @@ def google_new():
     err = field = ""
     if request.method == "POST":
         f = request.form; name = f.get("name", "").strip()
-        if hits_count("reg:" + ip(), 3600) >= 5: err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
+        if reg_full(): err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
         elif not name_ok(name): err, field = "השם אינו תקין. כתבו שם או כינוי אמיתי באותיות (2–40 תווים).", "name"
         elif not f.get("agree"): err, field = "כדי להירשם צריך לאשר את תנאי השימוש ומדיניות הפרטיות.", "agree"
         elif q("SELECT 1 FROM users WHERE email=?", (g["email"],), True): session.pop("g_new", None); return redirect("/auth/google")

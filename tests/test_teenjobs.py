@@ -92,8 +92,8 @@ def test_register_then_verify(client, mod, sent):
     assert r.status_code == 302 and r.headers["Location"].endswith("/verify")
     assert any(to == "maya@t.test" for to, *_ in sent)
 
-def test_register_rate_limit_per_ip(client):
-    c = client(ip="10.2.0.1")
+def test_register_rate_limit_per_ip(client, mod, monkeypatch):
+    monkeypatch.setattr(mod, "REG_HOUR", 5); c = client(ip="10.2.0.1")
     for i in range(5): assert c.post("/register", {"name": "רון", "email": f"r{i}@lim.test", "pw": "kelev-gesher-7", "agree": "1"}).status_code == 302
     r = c.post("/register", {"name": "רון", "email": "r9@lim.test", "pw": "kelev-gesher-7", "agree": "1"})
     assert r.status_code == 400 and "יותר מדי חשבונות" in r.get_data(as_text=True)
