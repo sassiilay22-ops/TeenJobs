@@ -4,13 +4,13 @@ import re, time
 def _uid(mod, email): return mod.q("SELECT id FROM users WHERE email=?", (email,), True)["id"]
 
 def test_profile_save_and_validation(client, make, mod):
-    e = make.user(age=16); c = client().login(e, "teen")
-    ok = dict(name="יעל", age="17", city="חיפה", skills="אנגלית טובה", experience="", bio="")
+    e = make.user(age=None); c = client().login(e, "teen"); y = int(mod.il_day()[:4])
+    ok = dict(name="יעל", bd="1", bm="1", by=str(y - 17), city="חיפה", skills="אנגלית טובה", experience="", bio="")
     c.post("/me", ok)
     u = mod.q("SELECT name, age, skills FROM users WHERE email=?", (e,), True)
     assert (u["name"], u["age"], u["skills"]) == ("יעל", 17, "אנגלית טובה")
-    c.post("/me", {**ok, "age": "30"})
-    assert mod.q("SELECT age FROM users WHERE email=?", (e,), True)["age"] == 17        # גיל מחוץ לטווח לא נשמר
+    c.post("/me", {**ok, "by": str(y - 30)}); c.post("/me", {**ok, "by": str(y - 20)}); c.post("/me", {**ok, "age": "21"})
+    assert mod.q("SELECT age FROM users WHERE email=?", (e,), True)["age"] == 17        # תאריך הלידה נקבע פעם אחת
     assert c.get("/me").status_code == 200
 
 def test_fav_toggle(client, make, mod):
@@ -20,12 +20,17 @@ def test_fav_toggle(client, make, mod):
     c.post(f"/fav/{jid}"); assert not mod.q("SELECT 1 FROM favs WHERE user_id=? AND job_id=?", (u, jid), True)
     c.post("/fav/999999"); assert not mod.q("SELECT 1 FROM favs WHERE user_id=? AND job_id=999999", (u,), True)   # משרה שלא קיימת
 
-def test_rating_only_after_applying(client, make, mod):
+def test_rating_only_after_being_hired(client, make, mod):
     _, uid = make.employer(); jid = make.job(uid)
     e = make.user(age=17); c = client().login(e, "teen"); u = _uid(mod, e)
     c.post(f"/rate/{jid}", {"stars": "5", "comment": "מקום מעולה"})
     assert not mod.q("SELECT 1 FROM ratings WHERE user_id=?", (u,), True)
     c.post(f"/apply/{jid}", {"message": "היי, אשמח לעבוד אצלכם"})
+    c.post(f"/rate/{jid}", {"stars": "9", "comment": "מקום מעולה"})
+    assert not mod.q("SELECT 1 FROM ratings WHERE user_id=?", (u,), True) and "<h2>דירוג</h2>" not in c.get(f"/job/{jid}").text      # הגשה לא מספיקה
+    a = mod.q("SELECT id FROM apps WHERE user_id=?", (u,), True)["id"]; b = client().login(mod.q("SELECT email FROM users WHERE id=?", (uid,), True)["email"], "employer")
+    b.post(f"/employer/app/{a}", {"status": mod.STATUSES[3]}); assert "<h2>דירוג</h2>" in c.get(f"/job/{jid}").text
+    b.post(f"/employer/app/{a}", {"status": mod.STATUSES[4]})      # המעסיק לא יכול לחסום דירוג בשינוי הסטטוס
     c.post(f"/rate/{jid}", {"stars": "9", "comment": "מקום מעולה"})
     assert mod.q("SELECT stars FROM ratings WHERE user_id=?", (u,), True)["stars"] == 5
 

@@ -55,7 +55,8 @@ def test_renamed_business_goes_back_to_review(pair, client, mod, sent):
     assert client().get(f"/job/{pair.job}").status_code == 404 and "חזרו לבדיקה" in _msgs(pair.ec)
     assert any("ארומה ישראל" in m[1] and "הקפה של דנה" in m[2] for m in sent)
 
-def test_rating_shows_first_name_only(pair, client):
+def test_rating_shows_first_name_only(pair, client, mod):
+    mod.ex("UPDATE apps SET status=? WHERE id=?", (mod.STATUSES[3], pair.app))
     pair.tc.post(f"/rate/{pair.job}", {"stars": "4", "comment": "היה נחמד"})
     h = client().get(f"/job/{pair.job}").text; assert "<b>נועה</b>" in h and "כהן" not in h
 

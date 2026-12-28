@@ -18,7 +18,7 @@ def test_contact_details_are_blocked_outside_chat_too(client, make, mod):
         r = c.post("/me", {"name": "נועה", "age": "16", "city": "חיפה", "skills": "", "experience": "", "bio": bad}); assert r.status_code == 400 and "לא כותבים בפרופיל" in r.get_data(as_text=True)
     assert c.post("/me", {"name": "נועה", "age": "16", "city": "חיפה", "skills": "אנגלית, מחשבים", "experience": "עבדתי שנתיים כבייביסיטר", "bio": "אוהבת ילדים"}).status_code == 302
     c.post(f"/apply/{j}", {"message": "היי, אשמח מאוד לעבוד אצלכם"}); assert mod.q("SELECT 1 FROM apps WHERE user_id=?", (tid,), True)
-    c.post(f"/rate/{j}", {"stars": "5", "comment": "דברו איתי 0521234567"}); assert not mod.q("SELECT 1 FROM ratings WHERE user_id=?", (tid,), True)
+    mod.ex("UPDATE apps SET status=? WHERE user_id=?", (mod.STATUSES[3], tid)); c.post(f"/rate/{j}", {"stars": "5", "comment": "דברו איתי 0521234567"}); assert not mod.q("SELECT 1 FROM ratings WHERE user_id=?", (tid,), True)
     c.post(f"/rate/{j}", {"stars": "5", "comment": "מקום נעים מאוד"}); assert mod.q("SELECT 1 FROM ratings WHERE user_id=?", (tid,), True)
 
 def test_chat_closes_after_withdraw(client, make, mod):

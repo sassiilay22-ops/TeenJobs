@@ -14,7 +14,8 @@ def _job(mod, **kw):
     return d
 
 
-def test_guest_fills_job_then_registers_and_publishes(client, mod, monkeypatch):
+def test_guest_fills_job_then_registers_and_publishes(client, mod, monkeypatch, sent):
+    mails = sent
     monkeypatch.setattr(mod, "PAY_ON", False); monkeypatch.setattr(mod, "LOGIN_CODE", False)
     c = client(ip="10.97.0.1")
     page = c.get("/post").get_data(as_text=True)
@@ -35,7 +36,11 @@ def test_guest_fills_job_then_registers_and_publishes(client, mod, monkeypatch):
     r = c.get("/employer"); assert r.status_code == 302 and r.headers["Location"].endswith("/employer/job/0")
     form = c.get("/employer/job/0").get_data(as_text=True)
     assert JOB["title"] in form and "מחכה כאן" in form and JOB["description"] in form
-    sent = _job(mod); c.post("/employer/job/0", sent)
+    sent = _job(mod); r = c.post("/employer/job/0", sent); assert r.headers["Location"].endswith("/confirm")      # 19.0: מפרסמים רק אחרי אישור האימייל
+    assert mod.q("SELECT COUNT(*) c FROM jobs WHERE title=?", (JOB["title"],), True)["c"] == 0
+    code = re.search(r"[0-9]{6}", mails[-1][2]).group(0); assert mails[-1][0] == "manager1@t.test"
+    r = c.post("/confirm", {"code": code}); assert r.headers["Location"].endswith("/employer/job/0") and JOB["title"] in c.get("/employer/job/0").get_data(as_text=True)
+    c.post("/employer/job/0", sent)
     assert mod.q("SELECT COUNT(*) c FROM jobs WHERE title=?", (JOB["title"],), True)["c"] == 1
     assert c.get("/employer").status_code == 200                                                        # הטיוטה נמחקה, אין עוד הפניה
     assert JOB["title"] not in c.get("/employer/job/0").get_data(as_text=True)

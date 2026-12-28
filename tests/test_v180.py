@@ -37,8 +37,8 @@ def test_alert_mail_respects_max_age(client, make, mod, sent):
     assert [m[0] for m in sent if "משרה חדשה" in m[1]] == [young]
 
 def test_forms_keep_what_was_typed(client, make, mod):
-    e = make.user(age=16); c = client(ip="10.180.2.1").login(e, "teen")
-    r = c.post("/me", dict(name="נועה", age="99", city="חיפה", skills="גיטרה וציור", experience="", bio="")); h = _html(r)
+    e = make.user(age=None); c = client(ip="10.180.2.1").login(e, "teen")
+    r = c.post("/me", dict(name="נועה", bd="1", bm="1", by="1990", city="חיפה", skills="גיטרה וציור", experience="", bio="")); h = _html(r)
     assert r.status_code == 400 and "גיטרה וציור" in h and 'role="alert"' in h
     b = make.user(age=None); d = client(ip="10.180.2.2").login(b, "employer")
     r = d.post("/employer", dict(account_type="business", business="מאפיית השכונה", city="חיפה", category="", branches="1", about="מאפייה משפחתית ותיקה", reg_no="")); h = _html(r)
@@ -46,8 +46,8 @@ def test_forms_keep_what_was_typed(client, make, mod):
 
 def test_missing_age_returns_to_the_job(client, make, mod):
     _, uid = make.employer(); jid = make.job(uid); e = make.user(age=None); c = client(ip="10.180.3.1").login(e, "teen")
-    h = _html(c.get(f"/job/{jid}")); assert "חסר הגיל שלך" in h and f'action="/apply/{jid}"' not in h
-    r = c.post("/me", dict(name="נועה", age="17", city="חיפה", skills="", experience="", bio="")); assert r.headers["Location"].endswith(f"/job/{jid}")
+    h = _html(c.get(f"/job/{jid}")); assert "חסר תאריך הלידה שלך" in h and f'action="/apply/{jid}"' not in h
+    r = c.post("/me", dict(name="נועה", bd="1", bm="1", by=str(int(mod.il_day()[:4]) - 17), city="חיפה", skills="", experience="", bio="")); assert r.headers["Location"].endswith(f"/job/{jid}")
     assert f'action="/apply/{jid}"' in _html(c.get(f"/job/{jid}"))
 
 def test_too_young_has_no_apply_buttons(client, make):

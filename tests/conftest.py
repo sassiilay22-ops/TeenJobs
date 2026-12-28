@@ -50,6 +50,10 @@ class Client:
 @pytest.fixture
 def client(): return Client
 
+def born(age):
+    """תאריך לידה של מי שהגיל שלו עכשיו age (יום ההולדת היה לפני כחודשיים)."""
+    return A.il_day(A.time.time() - (age * 365.25 + 60) * 86400) if age else None
+
 _n = [0]
 def uniq(prefix="u"):
     _n[0] += 1; return f"{prefix}{_n[0]}@t.test"
@@ -61,7 +65,7 @@ def make():
         @staticmethod
         def user(name="נועה", age=16, city="חיפה", email=None):
             e = email or uniq("teen")
-            A.ex("INSERT INTO users(email,pw,name,age,city) VALUES(?,?,?,?,?)", (e, A.generate_password_hash("kelev-gesher-7"), name, age, city)); return e
+            A.ex("INSERT INTO users(email,pw,name,age,born,city) VALUES(?,?,?,?,?,?)", (e, A.generate_password_hash("kelev-gesher-7"), name, age, born(age), city)); return e
         @staticmethod
         def employer(business="הקפה של דנה", verified=1, email=None):
             e = M.user(name="דנה", age=None, email=email or uniq("biz"))
