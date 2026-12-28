@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, job_id INTEGER, user_
   created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, user_id INTEGER, city TEXT, jtype TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS alert_log(job_id INTEGER PRIMARY KEY, sent INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS alertq(user_id INTEGER, job_id INTEGER, created REAL, PRIMARY KEY(user_id, job_id));
 CREATE TABLE IF NOT EXISTS hits(k TEXT, t REAL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, app_id INTEGER, sender_id INTEGER, body TEXT, t REAL, seen INTEGER DEFAULT 0);
@@ -210,6 +211,7 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("users", "email_ok INTEGER"),       # 0 = נרשם ועוד לא הוכיח שהאימייל שלו, 1 = הוכיח (קוד, קישור או Google). ריק = חשבון מלפני 19.0
             ("users", "born TEXT"),              # תאריך לידה (YYYY-MM-DD). הגיל (age) מחושב ממנו ומתעדכן לבד
             ("users", "seen BIGINT"),            # הכניסה האחרונה לאתר (שניות, מתעדכן פעם ביום)
+            ("users", "alerted BIGINT"),         # 19.4: מתי נשלח המייל האחרון על משרות חדשות (לכל היותר אחד ביום)
             ("users", "warned BIGINT"),          # מתי נשלח מייל "החשבון עומד להימחק" לחשבון שננטש
             ("reports", "trust INTEGER"), ("reports", "net TEXT"),      # האם הדיווח נספר להורדה אוטומטית, ומאיזו רשת (מגובב)
             ("jobs", "checked INTEGER"),         # 1 = הצוות אישר את המשרה אחרי דיווח, אז דיווח אחד כבר לא מוריד אותה
@@ -294,7 +296,7 @@ MERGE_ORDER = [("users", {}, True), ("employers", {"user_id": "users"}, False), 
                ("jobs", {"employer_id": "users", "branch_id": "branches"}, True), ("apps", {"user_id": "users", "job_id": "jobs"}, True),
                ("messages", {"app_id": "apps", "sender_id": "users"}, True), ("favs", {"user_id": "users", "job_id": "jobs"}, False),
                ("ratings", {"user_id": "users", "job_id": "jobs"}, False), ("reports", {"job_id": "jobs", "user_id": "users"}, True),
-               ("alerts", {"user_id": "users"}, True), ("payments", {"user_id": "users"}, True), ("alert_log", {"job_id": "jobs"}, False),
+               ("alerts", {"user_id": "users"}, True), ("payments", {"user_id": "users"}, True), ("alert_log", {"job_id": "jobs"}, False), ("alertq", {"user_id": "users", "job_id": "jobs"}, False),
                ("cases", {"app_id": "apps", "job_id": "jobs", "by_id": "users", "target_id": "users"}, True), ("bans", {"user_id": "users"}, True),
                ("free_passes", {}, False), ("settings", {}, False), ("stats", {}, False), ("drafts", {}, False)]
 
@@ -424,7 +426,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "19.3"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "19.4"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -923,7 +925,7 @@ def purge_jobs(where, a):
     keep_evidence(where, a, time.time())
     ids = f"SELECT id FROM jobs WHERE {where}"
     ex(f"DELETE FROM messages WHERE app_id IN (SELECT id FROM apps WHERE job_id IN ({ids}))", a)
-    for t in ("apps", "favs", "ratings", "reports"): ex(f"DELETE FROM {t} WHERE job_id IN ({ids})", a)
+    for t in ("apps", "favs", "ratings", "reports", "alertq"): ex(f"DELETE FROM {t} WHERE job_id IN ({ids})", a)
     ex(f"DELETE FROM jobs WHERE {where}", a)
 
 def purge_job(jid):
@@ -932,14 +934,40 @@ def purge_job(jid):
 
 def tell_applicants(where, a, why):
     """משרה נעלמת מהאתר: מייל אחד לכל מי שהמועמדות שלו עוד פתוחה. לקרוא לפני המחיקה. where: תנאי על jobs (j)."""
-    rows = q(f"""SELECT u.email, u.name, j.title FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=a.user_id
+    rows = q(f"""SELECT u.id uid, u.email, u.name, u.parent_email, a.status, j.title FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=a.user_id
                  WHERE {where} AND a.status NOT IN (?,?) AND COALESCE(u.banned,0)=0 ORDER BY a.id""", tuple(a) + (WITHDRAWN, STATUSES[4]))
     per = {}
     for r in rows: per.setdefault((r["email"], r["name"] or ""), []).append(r["title"])
     mail_many([(em, f"{BRAND} – המשרה הוסרה: {ts[0]}",
                 f"היי {nm},\n{why}, ולכן המועמדות שלך נסגרה: {', '.join(ts)}.\n"
                 "אם כבר קבעתם ראיון או משמרת, אל תגיעו לפני שדיברתם על זה עם הורה.\n"
-                f"משהו הרגיש לא בסדר? ספרו לנו: {site()}/support\n\nמשרות אחרות שפתוחות עכשיו: {site()}/jobs") for (em, nm), ts in per.items()])
+                f"משהו הרגיש לא בסדר? ספרו לנו: {site()}/support\n\nמשרות אחרות שפתוחות עכשיו: {site()}/jobs") for (em, nm), ts in per.items()]
+              + parent_msgs([r for r in rows if r["status"] in STATUSES[2:4]], f"{why}, ולכן הראיון או העבודה כבר לא בתוקף. לא צריך להגיע."))
+
+def parent_msgs(rows, text):
+    """ההורה קיבל מייל שיש ראיון או עבודה, ולכן הוא חייב לדעת גם כשזה כבר לא נכון. rows: uid, name, parent_email, title."""
+    return [(r["parent_email"], f"{BRAND} – עדכון על העבודה של {r['name'] or ''}", f"שלום,\nעדכון על המשרה \"{r['title']}\" של {r['name'] or ''}: {text}\n\n"
+             f"להפסקת המיילים האלה: {site()}/parent/stop/{_parent_ser().dumps([r['uid'], r['parent_email']])}") for r in rows if r["parent_email"]]
+
+def _booked(ids):
+    """מי שהוזמן לראיון או התקבל למשרות האלה."""
+    return q("""SELECT u.id uid, u.email, u.name, u.parent_email, j.title FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=a.user_id
+                WHERE a.job_id IN (%s) AND a.status IN (?,?) AND COALESCE(u.banned,0)=0 ORDER BY a.id""" % ",".join("?" * len(ids)), (*ids, STATUSES[2], STATUSES[3])) if ids else []
+
+def hold_jobs(where, a, sets, p=()):
+    """עוצר משרות לבדיקה (דיווח, דחייה, הורדה). מי שכבר קבע להגיע לשם, וההורה שלו, יודעים מיד שלא מגיעים בינתיים. מחזיר כמה משרות נעצרו."""
+    ids = [r["id"] for r in q(f"SELECT id FROM jobs WHERE {where} AND COALESCE(hold,0)=0", a)]
+    n = ex_n(f"UPDATE jobs SET {sets}, hold=1 WHERE {where} AND {NOT_GONE}", (*p, *a)); rows = _booked(ids)
+    mail_many([(r["email"], f"{BRAND} – חשוב: לא מגיעים בינתיים. {r['title']}",
+                f"היי {r['name'] or ''},\nהמשרה \"{r['title']}\" ירדה מהאתר, והצוות שלנו בודק אותה.\nאם קבעתם ראיון או משמרת, אל תגיעו עד שהבדיקה תסתיים. ספרו על זה להורה.\n"
+                f"אם המשרה תאושר שוב נשלח לך מייל.\nמשהו הרגיש לא בסדר? ספרו לנו: {site()}/support") for r in rows]
+              + parent_msgs(rows, "המשרה ירדה מהאתר, והצוות שלנו בודק אותה. לא מגיעים לראיון או לעבודה עד שהבדיקה תסתיים."))
+    return n
+
+def tell_back(jid):
+    rows = _booked([jid])
+    mail_many([(r["email"], f"{BRAND} – הבדיקה הסתיימה: {r['title']}", f"היי {r['name'] or ''},\nבדקנו את המשרה \"{r['title']}\" והיא חזרה לאתר. הצ'אט עם המעסיק פתוח שוב.\n"
+                f"לפני שמגיעים, מוודאים איתו מחדש את היום והשעה: {site()}/me#apps") for r in rows] + parent_msgs(rows, "הבדיקה הסתיימה והמשרה חזרה לאתר. לפני שמגיעים, מוודאים עם המעסיק את היום והשעה."))
 
 def job_brief(jid):
     """תקציר משרה למיילים למנהל."""
@@ -2397,7 +2425,7 @@ def mail_tick():
     def go():
         try:
             with app.test_request_context(base_url=_SITE["url"] or "http://localhost/"):
-                for fn in (mail_retry, app_digest, paused_mails):
+                for fn in (mail_retry, app_digest, paused_mails, alert_digest):
                     try: fn()
                     except Exception as err: print("⚠", fn.__name__, type(err).__name__)
         except Exception as err: print("⚠ שליחה חוזרת של מיילים נכשלה:", type(err).__name__)
@@ -2447,6 +2475,8 @@ def pw_ok(u, pw):
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
+    nx = safe_path(request.args.get("next", ""))
+    if nx and request.method == "GET": session["next"] = nx      # נרשמים מתוך משרה: חוזרים אליה בסוף
     if request.method == "POST":
         f = request.form; email = f.get("email", "").strip().lower()[:120]; pw = f.get("pw", ""); err = field = ""
         if reg_full(): err = "נרשמו יותר מדי חשבונות מהחיבור הזה בשעה האחרונה. נסו שוב מאוחר יותר."
@@ -2563,19 +2593,19 @@ def google_new():
 def role_next(role):
     """אחרי הרשמה עוברים למצב שבחרו, וממשיכים לדף שממנו באו: מי שלחץ "הגשה" ונרשם צריך לנחות במשרה, לא באזור האישי."""
     o = session.get("next") or ""; m = re.match(r"/switch/\w+\?next=(.+)", o); o = urllib.parse.unquote(m[1]) if m else o
-    ok = o.startswith("/job/" if role == "teen" else "/employer/")
+    ok = o.startswith(("/job/", "/alerts/new") if role == "teen" else "/employer/")
     return "/switch/" + role + ("?next=" + urllib.parse.quote(o, safe="/") if ok else "")
 
 def after_login(nx):
     """לאן ממשיכים אחרי הכניסה: לדף שביקשו (למשל קישור מהמייל לצ'אט או למועמדים), ובמצב שהדף הזה צריך."""
     nx = safe_path(nx); p = nx.split("?")[0].split("#")[0]
-    if p == "/me" or re.match(r"/job/\d", p): session["mode"] = "teen"
+    if p in ("/me", "/alerts/new") or re.match(r"/job/\d", p): session["mode"] = "teen"
     elif p == "/employer" or p.startswith("/employer/"): session["mode"] = "employer"
-    return nx if p in ("/me", "/account", "/employer", "/admin", "/confirm") or p.startswith(("/admin/", "/job/", "/jobs", "/switch/", "/employer/", "/chat/", "/account/email/")) else "/choose"
+    return nx if p in ("/me", "/account", "/employer", "/admin", "/confirm", "/alerts/new") or p.startswith(("/admin/", "/job/", "/jobs", "/switch/", "/employer/", "/chat/", "/account/email/")) else "/choose"
 
 def finish_login(uid, verified=False):
     """מכניס את המשתמש ומחזיר לאן להמשיך. verified: האימייל הוכח עכשיו (קוד במייל או Google). רק חיבור כזה יכול לתת הרשאות מנהל."""
-    keep = {k: session[k] for k in ("lang", "next", "draft", "draft_note", "g_at", "_flashes", "lost") if k in session}
+    keep = {k: session[k] for k in ("lang", "next", "draft", "draft_note", "g_at", "_flashes", "lost", "al_new") if k in session}
     if keep.get("lost") and keep["lost"][1] not in (0, uid): del keep["lost"]      # התחבר מישהו אחר: הטקסט של הקודם לא מוחזר לו
     session.clear(); session.update(keep)      # מתחילים חיבור נקי: שום דבר שהיה בדפדפן לפני הכניסה לא עובר אליו
     session["uid"] = uid; session["t"] = secrets.token_hex(16); session["lt"] = time.time(); session.permanent = True
@@ -2621,7 +2651,10 @@ def confirm():
             elif send_code(u["id"], True): flash("נשלח קוד חדש.")
             session.pop("pending", None); return redirect("/confirm")
         good = code_try(u["id"], o, request.form.get("code", "")) if o else None
-        if good: mark_email(u["id"]); flash("האימייל אושר. אפשר להמשיך."); return redirect(nx)
+        if good:
+            mark_email(u["id"]); flash("האימייל אושר. אפשר להמשיך."); al = session.pop("al_ok", None)
+            if al: save_alert(u["id"], *al)      # ביקשו התראה לפני שאישרו את האימייל: היא נשמרת עכשיו, בלי לבקש שוב
+            return redirect(nx)
         flash("קוד שגוי." if good is False else "הקוד פג תוקף. בקשו קוד חדש."); return redirect("/confirm")
     return render_template("confirm", sent=bool(o and o["exp"] > time.time()), dev=DEV_MODE and not PROD)
 
@@ -2684,6 +2717,7 @@ def reset(tok):
         if pw_err(pw, u["email"]): flash(pw_err(pw, u["email"]))
         else:
             ex("UPDATE users SET pw=?, email_ok=1 WHERE id=?", (generate_password_hash(pw), uid)); ex("DELETE FROM otps WHERE uid=?", (uid,)); pw_notice(u["email"])
+            hits_clear("fail:" + u["email"] + ip()); hits_clear("failem:" + u["email"])      # מי שטעה 5 פעמים ואז איפס סיסמה נשאר נעול עוד 10 דקות
             flash("הסיסמה עודכנה. אפשר להתחבר."); return redirect("/login")
     return render_template("reset")
 
@@ -2708,8 +2742,8 @@ def delete_user(uid, email):
         ex(f"DELETE FROM {t} WHERE job_id IN (SELECT id FROM jobs WHERE employer_id=?)", (uid,))
     for sql in ("DELETE FROM jobs WHERE employer_id=?", "DELETE FROM branches WHERE employer_id=?", "DELETE FROM employers WHERE user_id=?", "DELETE FROM apps WHERE user_id=?",
                 "DELETE FROM favs WHERE user_id=?", "DELETE FROM ratings WHERE user_id=?", "DELETE FROM reports WHERE user_id=?",
-                "DELETE FROM otps WHERE uid=?", "DELETE FROM alerts WHERE user_id=?", "DELETE FROM users WHERE id=?"):
-        ex(sql, (uid,))
+                "DELETE FROM otps WHERE uid=?", "DELETE FROM alerts WHERE user_id=?", "DELETE FROM alertq WHERE user_id=?", "DELETE FROM alertq WHERE job_id NOT IN (SELECT id FROM jobs) AND ?=?", "DELETE FROM users WHERE id=?"):
+        ex(sql, (uid,) * sql.count("?"))
 
 IDLE_DAYS, IDLE_WARN = 730, 30      # שנתיים בלי כניסה: מייל אזהרה, ואחרי עוד 30 יום החשבון נמחק
 def idle_users(now=None):
@@ -2832,7 +2866,7 @@ def switch(m):
     if m not in ("teen", "employer"): return redirect("/")
     if not session.get("uid"): return redirect("/login?next=/switch/" + m)
     session["mode"] = m; nx = safe_path(request.args.get("next", ""))
-    if nx.startswith("/job/" if m == "teen" else "/employer/"): return redirect(nx)
+    if nx.startswith(("/job/", "/alerts/new") if m == "teen" else "/employer/"): return redirect(nx)
     return redirect("/me" if m == "teen" else "/employer")
 
 # ===================== אזור אישי – נוער =====================
@@ -2987,7 +3021,8 @@ def alert_ok_city(c): return c if c in CITY_URL else ""
 def alert_ok_type(t): return t if t in TYPE_URL else ""
 
 def job_live(jid):
-    """נקרא כשמשרה עולה לאוויר. שולח מייל לכל מי שההתראה שלו מתאימה, פעם אחת בלבד לכל משרה."""
+    """נקרא כשמשרה עולה לאוויר, פעם אחת לכל משרה. מי שההתראה שלו מתאימה ולא קיבל מייל ביממה האחרונה מקבל אחד מיד.
+    לשאר (וגם למי שלא נשארה לו מכסת מיילים) המשרה נכנסת למייל המרוכז הבא (alert_digest)."""
     ex("UPDATE jobs SET renewed=?, stale_sent=NULL WHERE id=?", (int(time.time()), jid))      # השעון של "עדיין רלוונטית?" מתחיל מחדש
     try:
         if q("SELECT 1 FROM alert_log WHERE job_id=?", (jid,), True): return
@@ -2996,10 +3031,14 @@ def job_live(jid):
         # משאירים תמיד 80 מיילים ליום לקודי כניסה, איפוס סיסמה והודעות. קודם משרה אחת יכלה לשרוף את כל המכסה היומית
         sent_today = (q("SELECT n FROM stats WHERE d=? AND k='mail'", (il_day(),), True) or {"n": 0})["n"]
         left = max(0, min(250, MAIL_DAY_LIMIT - 80 - int(sent_today or 0)))
-        rows = q("""SELECT DISTINCT u.id, u.email, u.name FROM alerts a JOIN users u ON u.id=a.user_id
+        rows = q("""SELECT DISTINCT u.id, u.email, u.name, COALESCE(u.alerted,0) last FROM alerts a JOIN users u ON u.id=a.user_id
                     WHERE (a.city='' OR a.city=?) AND (a.jtype='' OR a.jtype=?) AND (u.age IS NULL OR (u.age>=? AND u.age<=?))
-                    AND COALESCE(u.banned,0)=0 AND COALESCE(u.email_ok,1)=1 AND u.id<>? LIMIT ?""", (j["city"], j["jtype"], j["min_age"] or 0, j["max_age"] or 99, j["employer_id"], left))
+                    AND COALESCE(u.banned,0)=0 AND COALESCE(u.email_ok,1)=1 AND u.id<>? ORDER BY last, u.id LIMIT 5000""", (j["city"], j["jtype"], j["min_age"] or 0, j["max_age"] or 99, j["employer_id"]))
+        now = int(time.time()); go = [r for r in rows if r["last"] < now - ALERT_GAP][:left]; ids = {r["id"] for r in go}; later = [r["id"] for r in rows if r["id"] not in ids]
         ex("INSERT INTO alert_log(job_id, sent) VALUES(?,?)", (jid, len(rows)))
+        for i in range(0, len(later), 200):
+            part = later[i:i + 200]; ex("INSERT INTO alertq(user_id, job_id, created) VALUES " + ",".join(["(?,?,?)"] * len(part)) + " ON CONFLICT DO NOTHING", tuple(v for u in part for v in (u, jid, now)))
+        ex_in("UPDATE users SET alerted=? WHERE id IN ({in})", list(ids), (now,)); rows = go
         if not rows: return
         base, per = site(), {"month": "לחודש", "job": "לעבודה"}.get(j["wage_period"], "לשעה")
         msgs = [(r["email"], f"{BRAND} – משרה חדשה שמתאימה לך: {j['title']}",
@@ -3011,19 +3050,54 @@ def job_live(jid):
     except Exception as err:
         print("⚠ שליחת התראות נכשלה:", err)
 
+ALERT_GAP = 20 * 3600      # לכל היותר מייל התראה אחד ביום לכל נער/ה
+def alert_digest(now=None):
+    """מייל אחד עם כל המשרות החדשות שהצטברו. רק משרות שעדיין פתוחות, שההתראה עליהן עוד פעילה ושעוד לא הגישו אליהן. לא שולחים בלילה."""
+    now = int(now or time.time())
+    if not 9 <= il_hour() < 21: return
+    ex("DELETE FROM alertq WHERE created<?", (now - 7 * DAY,)); left = max(0, MAIL_DAY_LIMIT - 80 - mail_used()); per = {}
+    if not left: return
+    for r in q("""SELECT u.id, u.email, u.name, j.id job_id, j.title, j.city, j.wage, j.wage_period, e.business FROM alertq z JOIN users u ON u.id=z.user_id JOIN jobs j ON j.id=z.job_id JOIN employers e ON e.user_id=j.employer_id
+                  WHERE COALESCE(u.alerted,0)<? AND j.active=1 AND j.approved=1 AND COALESCE(j.on_date,'9')>=? AND COALESCE(u.banned,0)=0 AND COALESCE(u.email_ok,1)=1
+                  AND EXISTS (SELECT 1 FROM alerts a WHERE a.user_id=u.id AND (a.city='' OR a.city=j.city) AND (a.jtype='' OR a.jtype=j.jtype))
+                  AND NOT EXISTS (SELECT 1 FROM apps p WHERE p.user_id=u.id AND p.job_id=j.id) ORDER BY COALESCE(u.alerted,0), u.id, j.id DESC LIMIT 5000""", (now - ALERT_GAP, il_day())):
+        per.setdefault(r["id"], []).append(r)
+    out = []
+    for uid, js in list(per.items())[:left]:
+        if ex_n("UPDATE users SET alerted=? WHERE id=? AND COALESCE(alerted,0)<?", (now, uid, now - ALERT_GAP)) != 1: continue      # עותק אחר של השרת כבר שולח
+        ex("DELETE FROM alertq WHERE user_id=?", (uid,)); n = len(js)
+        out.append((js[0]["email"], f"{BRAND} – " + (f"משרה חדשה שמתאימה לך: {js[0]['title']}" if n == 1 else f"{n} משרות חדשות שמתאימות לך"),
+                    f"היי {js[0]['name'] or ''},\nמה שעלה לאתר מאז המייל הקודם:\n\n" + "\n\n".join(f"{j['title']} · {j['business']} · {j['city']}" + (f" · {'%g' % j['wage']} ₪ " + {"month": "לחודש", "job": "לעבודה"}.get(j["wage_period"], "לשעה") if j["wage"] else "") + f"\n{site()}/job/{j['job_id']}" for j in js[:10])
+                    + (f"\n\nועוד {n - 10}: {site()}/jobs" if n > 10 else "") + f"\n\nלא רוצים יותר התראות? לביטול בלחיצה: {site()}/alerts/off/{_alert_ser().dumps(uid)}"))
+    mail_many(out)
+
+def save_alert(uid, city, jt):
+    if q("SELECT 1 FROM alerts WHERE user_id=? AND city=? AND jtype=?", (uid, city, jt), True): flash("ההתראה הזו כבר פעילה אצלך.")
+    elif q("SELECT COUNT(*) c FROM alerts WHERE user_id=?", (uid,), True)["c"] >= ALERT_MAX: flash("אפשר עד 5 התראות. מחקו אחת באזור האישי כדי להוסיף חדשה.")
+    else:
+        ex("INSERT INTO alerts(user_id, city, jtype) VALUES(?,?,?)", (uid, city, jt))
+        flash("ההתראה נשמרה. נשלח לך מייל כשתעלה משרה מתאימה.")
+
+@app.route("/alerts/new", methods=["GET", "POST"])
+def alert_new():
+    """הפעלת התראה למי שעוד לא מחובר: העיר והתחום נשמרים בזמן ההרשמה, ובסוף נשאר רק ללחוץ."""
+    if "city" in request.args or "jtype" in request.args: session["al_new"] = [alert_ok_city(request.args.get("city", "")), alert_ok_type(request.args.get("jtype", ""))]
+    if not session.get("uid"): session["next"] = "/alerts/new"; return redirect("/register?role=teen")
+    city, jt = session.get("al_new") or ["", ""]; session["mode"] = "teen"
+    if request.method == "GET":
+        return sure("הפעלת התראה", (tr(jt) if jt else L("כל סוגי העבודה", "All job types")) + " · " + (tr(city) if city else L("בכל הארץ", "Anywhere in Israel")), "הפעלת ההתראה")
+    session.pop("al_new", None)
+    if not em_ok(cur_user()): session["al_ok"] = [city, jt]; return need_confirm("/me#alerts")
+    save_alert(session["uid"], city, jt); return redirect("/me#alerts")
+
 @app.route("/alerts", methods=["POST"])
 @need("teen")
 def alert_add():
     uid = session["uid"]; city = alert_ok_city(request.form.get("city", "")); jt = alert_ok_type(request.form.get("jtype", ""))
     back = request.form.get("back", "")
     back = safe_path(back) or "/me#alerts"
-    if not em_ok(cur_user()): return need_confirm(back)      # שלא נשלח מיילים לכתובת של מישהו אחר
-    if q("SELECT 1 FROM alerts WHERE user_id=? AND city=? AND jtype=?", (uid, city, jt), True): flash("ההתראה הזו כבר פעילה אצלך.")
-    elif q("SELECT COUNT(*) c FROM alerts WHERE user_id=?", (uid,), True)["c"] >= ALERT_MAX: flash("אפשר עד 5 התראות. מחקו אחת באזור האישי כדי להוסיף חדשה.")
-    else:
-        ex("INSERT INTO alerts(user_id, city, jtype) VALUES(?,?,?)", (uid, city, jt))
-        flash("ההתראה נשמרה. נשלח לך מייל כשתעלה משרה מתאימה.")
-    return redirect(back)
+    if not em_ok(cur_user()): session["al_ok"] = [city, jt]; return need_confirm(back)      # שלא נשלח מיילים לכתובת של מישהו אחר
+    save_alert(uid, city, jt); return redirect(back)
 
 @app.route("/alerts/<int:aid>/del", methods=["POST"])
 @need("teen")
@@ -3081,7 +3155,7 @@ def report(jid):
         alone = trust and hits_count("repkill:%d" % uid, DAY) < 2 and hits_count("repkill:" + net, DAY) < 4
         hidden = trust and (alone or people >= 2 and nets >= 2)
         if hidden and people < 2: hit("repkill:%d" % uid); hit("repkill:" + net)
-    if hidden: ex(f"UPDATE jobs SET approved=0, hold=1 WHERE id=? AND approved=1 AND {NOT_GONE}", (jid,))      # יורדת מהאתר וחוזרת לרשימת הממתינות בניהול
+    if hidden: hold_jobs("id=? AND approved=1", (jid,), "approved=0")      # יורדת מהאתר וחוזרת לרשימת הממתינות בניהול
     who = q("SELECT email FROM users WHERE id=?", (uid,), True)
     mail_async(ADMIN_EMAIL, f"{BRAND} – דיווח על משרה: {j['title']}",
                f"התקבל דיווח על משרה ({n} דיווחים עד כה).\nסיבת הדיווח: {reason or 'לא צוינה'}\nמדווח: {who['email'] if who else '?'}{'' if trust else ' (חשבון חדש או אימייל שלא אושר, לכן הדיווח לא נספר להורדה אוטומטית)'}\n"
@@ -4247,13 +4321,14 @@ def withdraw(aid):
              WHERE a.id=? AND a.user_id=?""", (aid, session["uid"]), True) or abort(404)
     if a["status"] in (WITHDRAWN, STATUSES[4]): return redirect("/me#apps")
     ex("UPDATE apps SET status=? WHERE id=?", (WITHDRAWN, aid))
-    me_ = q("SELECT name FROM users WHERE id=?", (session["uid"],), True)
+    me_ = q("SELECT id uid, name, parent_email FROM users WHERE id=?", (session["uid"],), True)
     big = a["status"] in (STATUSES[2], STATUSES[3])      # כבר קבעו ראיון או עבודה: המעסיק חייב לדעת
     if big or not (a["told"] == 0 and a["status"] == STATUSES[0]) and not hits_count("wd:%d" % aid, 86400):      # מועמדות שהמעסיק עוד לא שמע עליה מתבטלת בשקט
         hit("wd:%d" % aid)
         what = "לא יגיע/תגיע לעבודה" if a["status"] == STATUSES[3] else "ביטל/ה את הראיון" if big else "ביטל/ה את המועמדות"
         mail_async(a["email"], f"{BRAND} – {'חשוב: ' + (me_['name'] or 'מועמד/ת') + ' ' + what if big else 'מועמדות בוטלה'}: {a['title']}",
                    f"שלום,\n{me_['name'] or 'מועמד/ת'} {what}. המשרה: \"{a['title']}\".\n{'אם צריך מחליף/ה, אפשר לבחור מועמד/ת אחר/ת באזור העסק' if big else 'אין צורך לעשות דבר'}.\n{site()}/employer")
+    if big: mail_many(parent_msgs([{**dict(me_), "title": a["title"]}], ("הקבלה לעבודה בוטלה" if a["status"] == STATUSES[3] else "הראיון בוטל") + f". {me_['name'] or 'הנער/ה'} ביטל/ה באתר."))
     flash("המועמדות בוטלה."); return redirect("/me#apps")
 
 @app.route("/employer/app/<int:aid>", methods=["POST"])
@@ -4493,17 +4568,19 @@ def admin_action(f):
         ex("DELETE FROM free_passes WHERE email=?", (f.get("email", "").strip().lower(),)); flash("הכניסה החינמית בוטלה (עסק שכבר נרשם נשאר פטור; אפשר לסמן אותו כלא שילם)."); return True
     if not n: return False
     if act == "approve":                   # אישור משרה (ומנקה דיווחים ישנים כדי שלא תרד שוב מיד)
+        held = q("SELECT 1 FROM jobs WHERE id=? AND hold=1", (n,), True)
         if ex_n(f"""UPDATE jobs SET approved=1, active=CASE WHEN COALESCE(on_date,'9')<? THEN 0 ELSE active END, hold=0, checked=CASE WHEN id IN (SELECT job_id FROM reports) THEN 1 ELSE checked END
                     WHERE id=? AND {NOT_GONE}""", (il_day(), n)) != 1: flash("המעסיק כבר מחק את המשרה הזו."); return True
         ex("DELETE FROM reports WHERE job_id=?", (n,)); notify_decision(n, True); job_live(n)
+        if held: tell_back(n)
         if f.get("verify_emp"):
             ex("UPDATE employers SET ban_ok=1, verified=1, verification_status='verified' WHERE user_id=(SELECT employer_id FROM jobs WHERE id=?)", (n,))
         flash("המשרה אושרה ופורסמה." if q("SELECT active FROM jobs WHERE id=?", (n,), True)["active"] else "המשרה אושרה. היא מושהית אצל המעסיק, ולכן עוד לא רואים אותה באתר.")
     elif act == "reject":
         why = " ".join((f.get("why") or "").split())[:300]
-        if ex_n(f"UPDATE jobs SET approved=-1, hold=1, why=? WHERE id=? AND {NOT_GONE}", (why or None, n)) != 1: flash("המעסיק כבר מחק את המשרה הזו."); return True
+        if hold_jobs("id=?", (n,), "approved=-1, why=?", (why or None,)) != 1: flash("המעסיק כבר מחק את המשרה הזו."); return True
         notify_decision(n, False, why); flash("המשרה נדחתה, והמעסיק מקבל מייל עם הסיבה." if why else "המשרה נדחתה.")
-    elif act == "hide": ex(f"UPDATE jobs SET approved=0, hold=1 WHERE id=? AND {NOT_GONE}", (n,)); flash("המשרה הורדה מהאתר וממתינה לבדיקה.")
+    elif act == "hide": hold_jobs("id=?", (n,), "approved=0"); flash("המשרה הורדה מהאתר וממתינה לבדיקה.")
     elif act == "delete_job": tell_applicants("j.id=? AND COALESCE(j.hold,0)<>2", (n,), "הצוות שלנו הסיר את המשרה מהאתר"); purge_job(n); flash("המשרה נמחקה לגמרי.")
     elif act == "recheck_job": _ai_job(n); flash("Claude בדק את המשרה שוב.")
     elif act == "dismiss": ex("UPDATE jobs SET checked=1 WHERE id=?", (n,)); ex("DELETE FROM reports WHERE job_id=?", (n,)); flash("הדיווחים נוקו.")
@@ -4516,7 +4593,7 @@ def admin_action(f):
         if not old: flash("העסק לא נמצא."); return True
         ex("UPDATE employers SET verification_status=?, verified=? WHERE user_id=?", (v, int(v == "verified"), n))
         if v == "rejected":      # עסק שנדחה: כל המשרות יורדות והשיחות נסגרות, עד שהמנהל מאשר משרה מחדש
-            ex(f"UPDATE jobs SET approved=-1, hold=1, why=NULL WHERE employer_id=? AND {NOT_GONE}", (n,))
+            hold_jobs("employer_id=?", (n,), "approved=-1, why=NULL")
         if v == "rejected" and vstatus(old) != v: refund_alert(n, "העסק נדחה באימות. דף התשלום מבטיח החזר מלא לעסק שלא אושר לפרסום.")
         if v in ("verified", "rejected") and vstatus(old) != v:
             u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (n,), True)
@@ -4799,7 +4876,7 @@ T["me"] = """{% extends 'base' %}{% block c %}<div class="dash">{% include 'side
 <h2 id="saved">משרות שמורות</h2>{% if favs %}<div class="jlist">{% for j in favs %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="nores n-saved"><h2>אין עדיין משרות שמורות</h2><p>לוחצים על הלב בכרטיס משרה כדי לשמור אותה לכאן.</p></div>{% endif %}
 {% if gone %}<div class="card" style="margin-top:16px"><p><b>{{ 'משרה ששמרת כבר לא פתוחה:' if gone|length == 1 else 'משרות ששמרת כבר לא פתוחות:' }}</b> {% for j in gone[:6] %}<bdi>{{ j.title }}</bdi>{{ ', ' if not loop.last }}{% endfor %}{% if gone|length > 6 %} +{{ gone|length - 6 }}{% endif %}</p><form method="post" action="/fav/clean"><button class="btn ghost sm">הסרה מהרשימה</button></form></div>{% endif %}
 {% if rec %}<h2>משרות שמתאימות לגיל ולעיר שלך</h2><div class="jlist">{% for j in rec %}{% include 'card' %}{% endfor %}</div>{% endif %}
-<h2 id="alerts">התראות על משרות חדשות</h2><div class="card alc"><p class="mut" style="margin-top:0">בוחרים עיר ותחום, ומקבלים מייל ברגע שעולה משרה מתאימה. אפשר עד 5 התראות.</p>
+<h2 id="alerts">התראות על משרות חדשות</h2><div class="card alc"><p class="mut" style="margin-top:0">בוחרים עיר ותחום, ומקבלים מייל כשעולות משרות מתאימות, לכל היותר פעם ביום. אפשר עד 5 התראות.</p>
 {% for al in alerts %}<div class="alr"><span><b>{{ (al.jtype|tr) if al.jtype else 'כל סוגי העבודה' }}</b> · {{ (al.city|tr) if al.city else 'בכל הארץ' }}</span><form method="post" action="/alerts/{{al.id}}/del"><button class="btn sm ghost" aria-label="מחיקת ההתראה: {{ (al.jtype|tr) if al.jtype else 'כל סוגי העבודה' }}, {{ (al.city|tr) if al.city else 'בכל הארץ' }}">מחיקה</button></form></div>{% endfor %}
 {% if alerts|length < 5 %}<form class="alf" method="post" action="/alerts"><select name="jtype" aria-label="סוג עבודה"><option value="">כל סוגי העבודה</option>{% for t in TYPES if t != OTHER %}<option value="{{t}}">{{t|tr}}</option>{% endfor %}</select>
 <select name="city" aria-label="עיר"><option value="">בכל הארץ</option>{% for c in CITIES if CITY_URL.get(c) %}<option value="{{c}}" {{ 'selected' if c == me.city }}>{{c|tr}}</option>{% endfor %}</select><button class="btn sm">הוספת התראה</button></form>{% endif %}</div>
@@ -5249,7 +5326,7 @@ mq.addEventListener('change',on);on()})()</script>{% else %}<div class="nores">
 </div>{% endif %}
 {% if mode != 'employer' %}<div class="jx-a"><p><b>קבלו מייל כשעולה משרה חדשה</b> <span>{{ (at|tr) if at else 'כל סוגי העבודה' }}, {{ (ac|tr) if ac else 'בכל הארץ' }}</span></p>
 {% if me %}<form method="post" action="/alerts"><input type="hidden" name="city" value="{{ac}}"><input type="hidden" name="jtype" value="{{at}}"><input type="hidden" name="back" value="{{ request.full_path.rstrip('?') }}"><button class="btn ghost sm">הפעלת התראה</button></form>
-{% else %}<a href="/register?role=teen">הרשמה והפעלת התראה</a>{% endif %}</div>{% endif %}</section></div>{% endblock %}"""
+{% else %}<a href="/alerts/new?{{ {'city': ac, 'jtype': at}|urlencode }}">הרשמה והפעלת התראה</a>{% endif %}</div>{% endif %}</section></div>{% endblock %}"""
 
 T["job"] = """{% extends 'base' %}{% block c %}{% set age_no = mode == 'teen' and me and me.age and (me.age < (j.min_age or 0) or (j.max_age and me.age > j.max_age)) %}
 {% if celebrate %}<div class="okline" role="status"><b>המועמדות נשלחה</b> <span>המעסיק מקבל אותה עכשיו. התשובה תופיע באזור האישי.</span></div>{% endif %}
@@ -5283,7 +5360,7 @@ T["job"] = """{% extends 'base' %}{% block c %}{% set age_no = mode == 'teen' an
 {% elif age_no %}<div class="agew" role="note"><span><b>המשרה הזו לא מתאימה לגיל שלך.</b> {{ ('Ages %d to %d.' if lang == 'en' else 'היא מיועדת לגילאי %d עד %d.')|format(j.min_age or 14, j.max_age) if j.max_age else ('From age %d.' if lang == 'en' else 'היא מיועדת מגיל %d.')|format(j.min_age) }} <a href="/jobs?age={{me.age}}"><u>משרות שמתאימות לך</u></a></span></div>
 {% elif mode=='teen' and not me.born %}<p><b>כדי להגיש מועמדות חסר תאריך הלידה שלך בפרופיל.</b></p><a class="btn lg" href="/me#edit" style="width:100%">השלמת הפרופיל</a>
 {% elif mode=='teen' %}<form class="f" method="post" action="/apply/{{j.id}}" data-once><textarea name="message" maxlength="500" placeholder="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)" aria-label="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)">{{ draft_msg }}</textarea><button class="btn lg">שליחת מועמדות</button></form>
-{% elif not me %}<a class="btn lg" href="/login?next=/job/{{j.id}}" style="width:100%">התחברו כדי להגיש מועמדות</a><p class="mut sm" style="margin:10px 0 0">אין לכם חשבון? <a href="/register?role=teen"><u>להרשמה</u></a></p>
+{% elif not me %}<a class="btn lg" href="/login?next=/job/{{j.id}}" style="width:100%">התחברו כדי להגיש מועמדות</a><p class="mut sm" style="margin:10px 0 0">אין לכם חשבון? <a href="/register?role=teen&next=/job/{{j.id}}"><u>להרשמה</u></a></p>
 {% else %}<p class="mut"><a href="/switch/teen?next=/job/{{j.id}}"><u>עברו לחשבון נוער</u></a> כדי להגיש מועמדות.</p>{% endif %}
 {% if not closed %}<div class="jv-l"><form method="post" action="/fav/{{j.id}}"><button class="lk">{{ 'שמירה' if j.id not in favs else 'הסרה מהשמורות' }}</button></form>
 <button class="lk" type="button" id="share" data-done="הקישור הועתק">שיתוף</button>
@@ -5413,7 +5490,7 @@ T["home"] = """{% extends 'base' %}{% block c %}
 {% if alljobs %}<ul class="lp-jobs">{% for j in alljobs[:6] %}<li>{% include 'card' %}</li>{% endfor %}</ul>
 <p class="lp-x"><a href="/jobs"><span>לכל המשרות</span>{% if st.jobs > 6 %} ({{ st.jobs }}){% endif %}</a><a href="/surprise" rel="nofollow">משרה אקראית</a></p>
 {% else %}<div class="lp-none"><b>אין כרגע משרות פתוחות</b><p>משרות עולות לאתר אחרי בדיקה. אפשר להירשם ולקבל מייל כשעולה משרה באזור שלכם.</p>
-<p><a href="{{ '/me#alerts' if me else '/register?role=teen' }}">הרשמה והפעלת התראה</a> · <a href="{{ post }}">פרסום משרה</a></p></div>{% endif %}
+<p><a href="{{ '/me#alerts' if me else '/alerts/new' }}">הרשמה והפעלת התראה</a> · <a href="{{ post }}">פרסום משרה</a></p></div>{% endif %}
 </section>
 
 <section class="hm-s" aria-labelledby="hf"><h2 id="hf">באיזה תחום בא לך לעבוד?</h2>
@@ -6328,7 +6405,9 @@ TeenJobs במספרים => TeenJobs in numbers
 הפעלת התראה => Turn on alert
 הרשמה והפעלת התראה => Sign up and turn on alert
 התראות על משרות חדשות => New job alerts
-בוחרים עיר ותחום, ומקבלים מייל ברגע שעולה משרה מתאימה. אפשר עד 5 התראות. => Choose a city and a field, and get an email as soon as a matching job is posted. Up to 5 alerts.
+בוחרים עיר ותחום, ומקבלים מייל כשעולות משרות מתאימות, לכל היותר פעם ביום. אפשר עד 5 התראות. => Choose a city and a field, and get an email when matching jobs go up, once a day at most. Up to 5 alerts.
+הפעלת התראה => Turn on an alert
+הפעלת ההתראה => Turn on the alert
 הוספת התראה => Add alert
 מחיקה => Delete
 ההתראה נשמרה. נשלח לך מייל כשתעלה משרה מתאימה. => Alert saved. We'll email you when a matching job is posted.
