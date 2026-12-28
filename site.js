@@ -39,7 +39,18 @@ const fl=$('#fl');if(fl&&innerWidth<900)fl.open=false;
 {const n=$('#nv'),f=()=>n.classList.toggle('lift',scrollY>12);f();addEventListener('scroll',f,{passive:true})}
 {const r=document.querySelectorAll('.rv,.wg');if(!('IntersectionObserver' in window))r.forEach(x=>x.classList.add('in'));else{const o=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');o.unobserve(e.target)}}),{rootMargin:'0px 0px -8% 0px'});r.forEach(x=>o.observe(x))}}
 document.querySelectorAll('form[action="/jobs"]').forEach(f=>f.addEventListener('submit',()=>{f.querySelectorAll('input,select').forEach(i=>{if(!i.value&&i.name)i.disabled=true});const l=$('.lay');if(l)l.classList.add('loading')}));
-addEventListener('pageshow',e=>{if(e.persisted){document.querySelectorAll('form[action="/jobs"] :disabled').forEach(i=>i.disabled=false);const l=$('.lay');if(l)l.classList.remove('loading')}});
+addEventListener('pageshow',e=>{if(e.persisted){document.querySelectorAll('form').forEach(f=>{delete f.dataset.s2;delete f.dataset.b});document.querySelectorAll('[data-otp]').forEach(i=>delete i.dataset.s);document.querySelectorAll('form[action="/jobs"] :disabled').forEach(i=>i.disabled=false);const l=$('.lay');if(l)l.classList.remove('loading')}});
+/* 19.2: טופס שלא נקלט (הדף פג תוקף, החיבור נגמר) לא מוחק מה שנכתב: נשמר בלשונית הזו בלבד, ונמחק בדף הבא. בלי סיסמאות וקודים */
+{const K='keep',P=decodeURIComponent(location.pathname),auth=/^\/(login|register|verify|forgot|reset|choose|confirm|auth|account)(\/|$)/.test(P),
+ok=i=>i.name&&!i.matches('[type=hidden],[type=password],[type=file],[data-otp],[data-autosubmit],[name=agree],[name=website],button'),bx=i=>/^(checkbox|radio)$/.test(i.type);
+let k=null;try{k=JSON.parse(sessionStorage.getItem(K))}catch(e){}
+if('lost' in document.documentElement.dataset&&k&&k.p==P&&Date.now()-k.t<36e5){const f=[...document.querySelectorAll('form')].find(x=>x.method=='post'&&(x.getAttribute('action')||'')==k.a);
+if(f){for(let d=f.closest('details');d;d=d.parentNode.closest('details'))d.open=true;
+const fill=()=>{const n={};[...f.elements].filter(ok).forEach(i=>{const j=n[i.name]=(n[i.name]||0)+1;if(bx(i))i.checked=k.v.some(x=>x[0]==i.name&&x[1]==i.value);else{const x=k.v.filter(x=>x[0]==i.name)[j-1];if(x)i.value=x[1]}})};
+fill();[...f.elements].filter(ok).forEach(i=>i.dispatchEvent(new Event('change',{bubbles:true})));fill();const b=document.createElement('div');b.className='ferr';b.setAttribute('role','status');b.textContent=document.documentElement.lang=='en'?'The form was not sent. What you wrote is back, just send it again.':'הטופס לא נשלח. מה שכתבתם חזר, וצריך רק לשלוח שוב.';f.prepend(b);requestAnimationFrame(()=>b.scrollIntoView({block:'center'}))}}
+if(!auth)try{sessionStorage.removeItem(K)}catch(e){}
+document.addEventListener('submit',e=>{const f=e.target;if(auth||f.method!='post'||!f.querySelector('textarea,input[type=text],input:not([type])'))return;
+const v=[...f.elements].filter(i=>ok(i)&&(!bx(i)||i.checked)).map(i=>[i.name,i.value]);try{sessionStorage.setItem(K,JSON.stringify({p:P,a:f.getAttribute('action')||'',v,t:Date.now()}))}catch(e){}},true)}
 /* 18.9: כפתור נגישות. הבחירות נשמרות בדפדפן ומוחלות בראש הדף (base) לפני הציור */
 {const H=document.documentElement,w=$('#aw'),b=$('#awb'),p=$('#awp');let A={};try{A=JSON.parse(localStorage.getItem('a11'))||{}}catch(e){}
 const Z=[100,115,130,150],mv=on=>{const m=$('.mv');if(m&&!m.hidden&&(m.getAttribute('aria-pressed')=='true')!=on)m.click()},

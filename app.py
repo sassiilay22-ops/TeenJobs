@@ -423,7 +423,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "19.1"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "19.2"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -953,13 +953,30 @@ def need(mode=None):
         @wraps(fn)
         def w(*a, **k):
             if not session.get("uid"):
-                return redirect("/login?next=" + request.path)
+                if request.method == "POST": keep_text(); flash("צריך להתחבר כדי להמשיך.")
+                return redirect("/login?next=" + urllib.parse.quote(form_page(), safe="/"))
+            if mode and not session.get("mode"): session["mode"] = mode      # נכנסו מקישור (למשל מהמייל) לפני שבחרו מצב: הדף עצמו אומר איזה מצב צריך
             if not session.get("mode"): return redirect("/choose")
-            if mode and session["mode"] != mode:
-                flash("הפעולה הזו זמינה במצב אחר – אפשר להחליף מצב בכל רגע מהתפריט."); return redirect("/choose")
+            if mode and session["mode"] != mode:      # אותו חשבון, מצב אחר: מחליפים לבד במקום לשלוח לדף הבחירה ולאבד את הדף שביקשו
+                session["mode"] = mode; to = "מצב מעסיק" if mode == "employer" else "מצב חיפוש עבודה"
+                if request.method == "POST": keep_text(); flash(L(f"עברתם ל{to}. לחצו שוב כדי להמשיך.", f"Switched to {'employer' if mode == 'employer' else 'job search'} mode. Click again to continue.")); return redirect(form_page())
+                flash(L(f"עברתם ל{to}.", f"Switched to {'employer' if mode == 'employer' else 'job search'} mode."))
             return fn(*a, **k)
         return w
     return deco
+
+def form_page():
+    """הדף שאליו חוזרים: בצפייה, הדף עצמו. בשליחת טופס, הדף שבו הטופס (כתובת כמו /apply/5 לא נפתחת בלי טופס)."""
+    if request.method != "POST": return safe_path(request.full_path.rstrip("?")) or "/"
+    r = request.referrer or ""; u = urllib.parse.urlsplit(r)
+    p = safe_path(u.path + ("?" + u.query if u.query else "")) if r.startswith(request.host_url) else ""
+    if p: return p
+    m = re.match(r"/(?:apply|fav|rate|report)/(\d+)$", request.path)
+    return f"/job/{m[1]}" if m else "/employer" if request.path.startswith("/employer") else "/me" if request.path.startswith(("/me", "/alerts")) else "/"
+
+def keep_text():
+    """הטופס לא נקלט (פג תוקף, החיבור נגמר). הדפדפן זוכר מה הוקלד, וכשחוזרים לאותו דף הוא ממלא שוב (site.js). כאן נשמר רק לאיזה דף ולאיזה חשבון."""
+    session["lost"] = [urllib.parse.unquote(form_page().split("?")[0]), session.get("uid") or session.pop("was", 0)]
 
 def _pw_stale(u):
     """אחרי החלפת סיסמה, כל חיבור ישן (למשל בטלפון שאבד) מתנתק. בחיבור זוכרים חתימה של הסיסמה, לא חלק ממנה."""
@@ -973,11 +990,12 @@ def drop_session():
 
 @app.context_processor
 def inject():
-    me = cur_user()
+    me = cur_user(); lost = session.get("lost") or ["", 0]
+    lost = request.method == "GET" and lost[0] == request.path and bool(session.pop("lost"))
     favs = {int(x) for x in str(me["favs_s"] or "").split(",") if x} if me else set()
     adm = is_admin(me)
     ast = dict(q("SELECT (SELECT COUNT(*) FROM jobs WHERE approved=0) pend, (SELECT COUNT(DISTINCT job_id) FROM reports) + (SELECT COUNT(*) FROM cases WHERE closed IS NULL) reps", one=True)) if adm else {}
-    return dict(WITHDRAWN=WITHDRAWN, DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
+    return dict(lost=lost, WITHDRAWN=WITHDRAWN, DB_VENDOR="Supabase" if "supabase" in DATABASE_URL else "Neon", G_ON=G_ON, LOGIN_CODE=LOGIN_CODE, LAUNCH_UNTIL=LAUNCH_UNTIL, TIERS=TIERS, TIER_LABEL=TIER_LABEL, TP=tier_prices(), pay_on=pay_required(), price=price_now(), FREE_ALL=free_all(), AI_ON=AI_ON, me=me, favs=favs, is_admin=adm, ast=ast, PAYPAL_LIVE=PAYPAL_LIVE, TICON=TYPE_ICON, CITY_TOP=CITY_TOP, SUPPORT=SUPPORT_EMAIL, A11Y_NAME=A11Y_NAME, A11Y_PHONE=A11Y_PHONE, CSS_V=CSS_V, mode=session.get("mode"), BRAND=BRAND, GSV=GSV, CITY_URL=CITY_URL, TYPE_URL=TYPE_URL,lang=session.get("lang", "he"), TMA=TYPE_MIN_AGE, CITIES=CITIES, TYPES=TYPES, DURS=DURS,
                 STATUSES=STATUSES, JS_V=JS_V, V_STATUSES=V_STATUSES, VLABEL=VLABEL, PLANS=PLANS, PLAN_LABEL=PLAN_LABEL, SIZE_LABEL=SIZE_LABEL, BIZ_CATS=BIZ_CATS, BRANCH_BUCKETS=BRANCH_BUCKETS, wage_floor=wage_floor, sel=sel, FREQ=FREQ, DAYS=DAYS, OTHER=OTHER,
                 stars=lambda v: "★" * round(v or 0) + "☆" * (5 - round(v or 0)),
                 fit=(lambda j: fit_score(me, j)) if me and session.get("mode") == "teen" else (lambda j: None))
@@ -1201,7 +1219,7 @@ def _csrf():                       # הגנת CSRF לכל טופס POST
     if request.path.startswith(_NO_SESS): return None
     if "t" not in session: session["t"] = secrets.token_hex(16)
     if request.method == "POST" and (request.headers.get("Sec-Fetch-Site") == "cross-site" or not secrets.compare_digest(request.form.get("_t", "").encode(), session["t"].encode())):
-        flash("הדף פג תוקף – נסו שוב.")
+        flash("הדף פג תוקף – נסו שוב."); keep_text()
         ref = request.referrer or ""      # חוזרים רק לדף באתר שלנו, לא לאתר חיצוני ששלח את הטופס
         return redirect(ref if ref.startswith(request.host_url) else "/")
 
@@ -1212,7 +1230,8 @@ def _guard():
     if request.path.startswith(_NO_SESS): return None
     if "\0" in request.path or any("\0" in v for d in (request.args, request.form) for vs in d.lists() for v in [vs[0], *vs[1]]): abort(400)
     if not session.get("uid"): return None
-    if time.time() - float(session.setdefault("lt", time.time())) > SESSION_MAX: drop_session(); return None
+    if time.time() - float(session.setdefault("lt", time.time())) > SESSION_MAX:
+        was = session["uid"]; drop_session(); session["was"] = was; return None
     u = cur_user()
     if u is None: drop_session(); return None
     if u["banned"]: drop_session(); flash("החשבון הזה נחסם."); return redirect("/")
@@ -2391,7 +2410,7 @@ def register():
             hit("reg:" + ip())
             uid = ex("INSERT INTO users(email,pw,name,terms_at,email_ok) VALUES(?,?,?,?,0) ON CONFLICT(email) DO NOTHING", (email, generate_password_hash(pw), f["name"].strip()[:40], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
             if not uid: return redirect("/login?email=" + urllib.parse.quote(email))      # לחיצה כפולה על "הרשמה"
-            if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]     # אחרי האימות נכנסים ישר למצב שבחרו
+            if f.get("role") in ("teen", "employer"): session["next"] = role_next(f["role"])     # אחרי האימות נכנסים ישר למצב שבחרו
             if not LOGIN_CODE and email not in ADMINS: return finish_login(uid)      # כתובת של מנהל תמיד עוברת אימות במייל
             send_code(uid); return redirect("/verify")
         # השגיאה מוצגת ליד הטופס, ומה שהוקלד נשמר (חוץ מהסיסמה)
@@ -2429,7 +2448,7 @@ def google_start():
     """שולח ל-Google לבחירת חשבון. מבקשים רק שם ואימייל."""
     if not G_ON: flash("ההתחברות עם Google לא פעילה כרגע."); return redirect("/login")
     role = request.args.get("role")
-    if role in ("teen", "employer"): session["next"] = "/switch/" + role
+    if role in ("teen", "employer"): session["next"] = role_next(role)
     session["g_state"] = secrets.token_urlsafe(24); session["g_nonce"] = secrets.token_urlsafe(24)
     return redirect("https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
         "client_id": GOOGLE_CLIENT_ID, "redirect_uri": _g_redirect(), "response_type": "code", "scope": "openid email profile",
@@ -2486,10 +2505,16 @@ def google_new():
             uid = ex("INSERT INTO users(email,pw,name,terms_at,google_sub,email_ok) VALUES(?,?,?,?,?,1) ON CONFLICT(email) DO NOTHING",
                      (g["email"], generate_password_hash(secrets.token_hex(24)), name[:40], time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), g["sub"]))
             if not uid: return redirect("/auth/google")
-            if f.get("role") in ("teen", "employer"): session["next"] = "/switch/" + f["role"]
+            if f.get("role") in ("teen", "employer"): session["next"] = role_next(f["role"])
             session["g_at"] = time.time(); return finish_login(uid, True)
-    role = request.form.get("role") or (session.get("next") or "").replace("/switch/", "")
+    role = request.form.get("role") or (session.get("next") or "").split("?")[0].replace("/switch/", "")
     return render_template("gnew", g=g, err=err, field=field, role=role, v_name=request.form.get("name", g["name"]), title="השלמת ההרשמה"), (400 if err else 200)
+
+def role_next(role):
+    """אחרי הרשמה עוברים למצב שבחרו, וממשיכים לדף שממנו באו: מי שלחץ "הגשה" ונרשם צריך לנחות במשרה, לא באזור האישי."""
+    o = session.get("next") or ""; m = re.match(r"/switch/\w+\?next=(.+)", o); o = urllib.parse.unquote(m[1]) if m else o
+    ok = o.startswith("/job/" if role == "teen" else "/employer/")
+    return "/switch/" + role + ("?next=" + urllib.parse.quote(o, safe="/") if ok else "")
 
 def after_login(nx):
     """לאן ממשיכים אחרי הכניסה: לדף שביקשו (למשל קישור מהמייל לצ'אט או למועמדים), ובמצב שהדף הזה צריך."""
@@ -2500,7 +2525,8 @@ def after_login(nx):
 
 def finish_login(uid, verified=False):
     """מכניס את המשתמש ומחזיר לאן להמשיך. verified: האימייל הוכח עכשיו (קוד במייל או Google). רק חיבור כזה יכול לתת הרשאות מנהל."""
-    keep = {k: session[k] for k in ("lang", "next", "draft", "draft_note", "g_at", "_flashes") if k in session}
+    keep = {k: session[k] for k in ("lang", "next", "draft", "draft_note", "g_at", "_flashes", "lost") if k in session}
+    if keep.get("lost") and keep["lost"][1] not in (0, uid): del keep["lost"]      # התחבר מישהו אחר: הטקסט של הקודם לא מוחזר לו
     session.clear(); session.update(keep)      # מתחילים חיבור נקי: שום דבר שהיה בדפדפן לפני הכניסה לא עובר אליו
     session["uid"] = uid; session["t"] = secrets.token_hex(16); session["lt"] = time.time(); session.permanent = True
     if verified: session["av"] = 1; mark_email(uid)
@@ -2626,7 +2652,7 @@ def delete_user(uid, email):
                    f"שלום,\n{r['name'] or 'מועמד/ת'} {'התקבל/ה לעבודה' if r['status'] == STATUSES[3] else 'הוזמן/ה לראיון'} במשרה \"{r['title']}\", והחשבון שלו/ה באתר נמחק.\n"
                    f"הצ'אט ביניכם כבר לא פעיל. אם קבעתם משמרת או ראיון, כדאי לא לבנות עליהם עד שמוודאים. עדיין מחפשים? אפשר לפרסם את המשרה שוב: {site()}/employer")
     keep_evidence("employer_id=?", (uid,)); refresh_cases("user_id=?", (uid,))      # מי שדווח לא יכול למחוק את הראיות
-    ex("DELETE FROM mailq WHERE addr=?", (email,))
+    ex("DELETE FROM mailq WHERE addr=?", (email,)); ex("DELETE FROM settings WHERE k=?", ("noparent:%d" % uid,))
     ex("DELETE FROM messages WHERE app_id IN (SELECT a.id FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.employer_id=?) OR app_id IN (SELECT id FROM apps WHERE user_id=?)", (uid, uid))
     for t in ("apps", "favs", "ratings", "reports"):      # קודם כל מה שקשור למשרות שהמשתמש פרסם
         ex(f"DELETE FROM {t} WHERE job_id IN (SELECT id FROM jobs WHERE employer_id=?)", (uid,))
@@ -2756,7 +2782,7 @@ def switch(m):
     if m not in ("teen", "employer"): return redirect("/")
     if not session.get("uid"): return redirect("/login?next=/switch/" + m)
     session["mode"] = m; nx = safe_path(request.args.get("next", ""))
-    if m == "teen" and nx.startswith("/job/"): return redirect(nx)
+    if nx.startswith("/job/" if m == "teen" else "/employer/"): return redirect(nx)
     return redirect("/me" if m == "teen" else "/employer")
 
 # ===================== אזור אישי – נוער =====================
@@ -2777,6 +2803,8 @@ def me_page():
         pe = (f.get("parent_email") or "").strip().lower()[:120]
         if not perr and pe and (not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", pe) or pe == me_row["email"]):
             perr = "האימייל של ההורה אינו תקין (וצריך להיות שונה מהאימייל שלך)."
+        if not perr and pe and _tag("noparent", pe) in (get_setting("noparent:%d" % uid) or ""):
+            perr = "מי שמקבל/ת מיילים בכתובת הזו ביקש/ה שלא נשלח לשם עדכונים. השאירו את השדה ריק, או כתבו כתובת אחרת."
         if perr: return me_view(uid, f, perr), 400      # מה שהוקלד נשאר בטופס, והשגיאה מוצגת לידו
         ex("UPDATE users SET name=?,age=?,born=?,city=?,skills=?,experience=?,bio=?,parent_email=? WHERE id=?",
            (f["name"][:40], age, born, pick(f, "city", CITIES), f.get("skills", "")[:300], f.get("experience", "")[:1000], f.get("bio", "")[:1000], pe or None, uid))
@@ -2793,6 +2821,7 @@ def me_page():
 def me_view(uid, pf=None, perr=""):
     u = cur_user()
     favs = q(LIST_SQL + "AND j.id IN (SELECT job_id FROM favs WHERE user_id=?)", (uid,))
+    on = {j["id"] for j in favs}; gone = [r for r in q("SELECT j.id, j.title FROM favs f JOIN jobs j ON j.id=f.job_id WHERE f.user_id=? ORDER BY j.id DESC", (uid,)) if r["id"] not in on]
     aps = q("""SELECT a.*, j.title, j.wage, j.wage_period, j.start_h, j.end_h, j.days, j.days_per_week, j.duration, j.on_date, j.city, e.business,
                (SELECT COUNT(*) FROM messages m WHERE m.app_id=a.id AND m.sender_id<>? AND m.seen=0) unread FROM apps a
                JOIN jobs j ON j.id=a.job_id JOIN employers e ON e.user_id=j.employer_id WHERE a.user_id=? ORDER BY a.id DESC""", (uid, uid))
@@ -2814,11 +2843,19 @@ def me_view(uid, pf=None, perr=""):
     for d in range(14):
         day = today + timedelta(days=d); heb = DAYS[(day.weekday() + 1) % 7]     # weekday: שני=0 → א'=ראשון
         for a in hired:
+            if not a["on_date"] and (a["days_per_week"] or 0) < 0: continue      # פעם בשבועיים או בחודש: לא יודעים באיזה שבוע, ולכן לא ממציאים תאריך
             if a["on_date"] == day.isoformat() if a["on_date"] else heb in (a["days"] or "").replace(" ", "").split(","):
                 shifts.append({"d": day, "heb": heb, "a": a})
     counts = {st: sum(1 for a in aps if a["status"] == st) for st in STATUSES}
     return render_template("me", alerts=q("SELECT * FROM alerts WHERE user_id=? ORDER BY id", (uid,)), favs=favs, aps=aps, pct=pct, missing=missing, rec=rec, earn=earn, total=total, top=top,
-                           shifts=shifts[:5], counts=counts, u=u, pf=pf, perr=perr)
+                           shifts=shifts[:5], counts=counts, u=u, pf=pf, perr=perr, gone=gone)
+
+@app.route("/fav/clean", methods=["POST"])
+@need("teen")
+def fav_clean():
+    """מסיר מהרשימה משרות שמורות שכבר לא פתוחות."""
+    ex("DELETE FROM favs WHERE user_id=? AND job_id IN (SELECT id FROM jobs WHERE active<>1 OR approved<>1)", (session["uid"],))
+    flash("הרשימה עודכנה."); return redirect("/me#saved")
 
 @app.route("/fav/<int:jid>", methods=["POST"])
 @need("teen")
@@ -4110,6 +4147,8 @@ def parent_stop(tok):
     try: uid, em = _parent_ser().loads(tok, max_age=3 * 365 * 86400)
     except (BadData, ValueError, TypeError): flash("הקישור אינו תקין."); return redirect("/")
     if request.method == "GET": return sure("הפסקת המיילים", "לא נשלח לכתובת הזו יותר עדכונים על ראיונות ועל קבלה לעבודה.", "הסרת האימייל שלי")
+    k, t = "noparent:%d" % int(uid), _tag("noparent", em); old = get_setting(k) or ""      # נשמרת חתימה, לא הכתובת: כדי שאי אפשר יהיה להוסיף אותה שוב
+    if t not in old and q("SELECT 1 FROM users WHERE id=?", (int(uid),), True): put_setting(k, (old + " " + t).strip()[-2000:])
     ex("UPDATE users SET parent_email=NULL WHERE id=? AND parent_email=?", (int(uid), em)); ex("DELETE FROM mailq WHERE addr=?", (em,))
     flash("הוסר. לא יישלחו אליך יותר מיילים על המשתמש הזה."); return redirect("/")
 
@@ -4295,7 +4334,9 @@ def chat_report(aid):
 
 @app.route("/chat/<int:aid>", methods=["GET", "POST"])
 def chat(aid):
-    if not session.get("uid") and not session.get("admin"): return redirect(f"/login?next=/chat/{aid}")
+    if not session.get("uid") and not session.get("admin"):
+        if request.method == "POST": keep_text()
+        return redirect(f"/login?next=/chat/{aid}")
     a, uid = chat_app(aid)
     if request.method == "POST":
         if uid is None: abort(403)
@@ -4688,6 +4729,7 @@ T["me"] = """{% extends 'base' %}{% block c %}<div class="dash">{% include 'side
 {% if shifts %}<h2>משמרות קרובות</h2><ul class="shl">{% for sh in shifts %}<li><span class="dt"><b>{{sh.d.strftime('%d')}}</b><span>{{ sh.heb|days }}</span></span><b>{{sh.a.title}}</b><span>{{sh.a.business}}</span><bdi dir="ltr">{{ sh.a|hours }}</bdi></li>{% endfor %}</ul>{% endif %}
 {% if earn %}<h2>הכנסה חודשית משוערת</h2><ul class="shl">{% for e in earn %}<li><b>{{e.title}}</b><span class="hb" aria-hidden="true"><i style="width:{{ (100 * e.m / top)|round|int }}%"></i></span><span>{{ '{:,}'.format(e.m) }} ₪</span></li>{% endfor %}{% if earn|length > 1 %}<li><b>סך הכול</b><span>{{ '{:,}'.format(total) }} ₪</span></li>{% endif %}</ul><p class="mut sm">הערכה חודשית לפי השכר והשעות במשרות שהתקבלת אליהן</p>{% endif %}
 <h2 id="saved">משרות שמורות</h2>{% if favs %}<div class="jlist">{% for j in favs %}{% include 'card' %}{% endfor %}</div>{% else %}<div class="nores n-saved"><h2>אין עדיין משרות שמורות</h2><p>לוחצים על הלב בכרטיס משרה כדי לשמור אותה לכאן.</p></div>{% endif %}
+{% if gone %}<div class="card" style="margin-top:16px"><p><b>{{ 'משרה ששמרת כבר לא פתוחה:' if gone|length == 1 else 'משרות ששמרת כבר לא פתוחות:' }}</b> {% for j in gone[:6] %}<bdi>{{ j.title }}</bdi>{{ ', ' if not loop.last }}{% endfor %}{% if gone|length > 6 %} +{{ gone|length - 6 }}{% endif %}</p><form method="post" action="/fav/clean"><button class="btn ghost sm">הסרה מהרשימה</button></form></div>{% endif %}
 {% if rec %}<h2>משרות שמתאימות לגיל ולעיר שלך</h2><div class="jlist">{% for j in rec %}{% include 'card' %}{% endfor %}</div>{% endif %}
 <h2 id="alerts">התראות על משרות חדשות</h2><div class="card alc"><p class="mut" style="margin-top:0">בוחרים עיר ותחום, ומקבלים מייל ברגע שעולה משרה מתאימה. אפשר עד 5 התראות.</p>
 {% for al in alerts %}<div class="alr"><span><b>{{ (al.jtype|tr) if al.jtype else 'כל סוגי העבודה' }}</b> · {{ (al.city|tr) if al.city else 'בכל הארץ' }}</span><form method="post" action="/alerts/{{al.id}}/del"><button class="btn sm ghost" aria-label="מחיקת ההתראה: {{ (al.jtype|tr) if al.jtype else 'כל סוגי העבודה' }}, {{ (al.city|tr) if al.city else 'בכל הארץ' }}">מחיקה</button></form></div>{% endfor %}
@@ -5043,7 +5085,7 @@ T["qr"] = """{% extends 'base' %}{% block c %}<div class="card narrow qr"><h1> �
 <button class="btn ghost" style="margin-top:10px" data-print> הדפסה</button></div>{% endblock %}"""
 
 
-T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" dir="{{ 'ltr' if lang=='en' else 'rtl' }}" data-theme="dark"><head><meta charset="utf-8">
+T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" dir="{{ 'ltr' if lang=='en' else 'rtl' }}" data-theme="dark"{{ ' data-lost' if lost }}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" id="tc" content="#020B10"><meta name="description" content="{{ desc if rawd else desc|tr }}"><meta name="robots" content="{{ 'noindex,follow' if noindex else 'index,follow,max-snippet:-1' }}"><link rel="canonical" href="{{ canon }}">{% if GSV %}<meta name="google-site-verification" content="{{ GSV }}">{% endif %}
 <meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title if raw else title|tr }}"><meta property="og:description" content="{{ desc if rawd else desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary_large_image">
 {% if ld %}<script type="application/ld+json">{{ ld|tojson }}</script>{% endif %}{% if lang!='en' %}<link rel="preload" href="/static/rubik-hebrew.woff2?v=1" as="font" type="font/woff2" crossorigin>{% endif %}<link rel="preload" href="/static/rubik-latin.woff2?v=1" as="font" type="font/woff2" crossorigin>
@@ -6649,6 +6691,12 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 ניסיון => Experience
 על המעסיק => About the employer
 דירוג => Rating
+צריך להתחבר כדי להמשיך. => Please log in to continue.
+מי שמקבל/ת מיילים בכתובת הזו ביקש/ה שלא נשלח לשם עדכונים. השאירו את השדה ריק, או כתבו כתובת אחרת. => The person at this address asked us not to send updates there. Leave the field empty or use a different address.
+משרה ששמרת כבר לא פתוחה: => A job you saved is no longer open:
+משרות ששמרת כבר לא פתוחות: => Jobs you saved that are no longer open:
+הסרה מהרשימה => Remove from the list
+הרשימה עודכנה. => The list was updated.
 המשרה סגורה למועמדים חדשים => This job is closed to new applicants
 הדף נשאר פתוח רק למי שהגיש אליה. => This page stays open only for people who applied.
 ביטלת את המועמדות, והמשרה כבר לא מקבלת מועמדים. => You withdrew your application, and this job no longer accepts applicants.
@@ -7602,14 +7650,16 @@ def manifest():
     r = app.response_class(json.dumps(MANIFEST, ensure_ascii=False), mimetype="application/manifest+json"); r.headers["Cache-Control"] = "public, max-age=86400"; return r
 
 # שומר רק קבצים קבועים (עיצוב, תמונות) ודף "אין חיבור". דפים עם מידע אישי לא נשמרים אף פעם.
-SW_JS = """const C='tj-%s',OFF='/offline',WAKE='/waking';
+SW_JS = """const C='tj-%s',OFF='/offline',WAKE='/waking',W=new Map();
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll([OFF,WAKE,'/static/icon-192.png','/static/topo.webp?v=1','/static/rubik-hebrew.woff2?v=1','/static/rubik-latin.woff2?v=1'])));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.registration.navigationPreload&&self.registration.navigationPreload.enable()));self.clients.claim()});
 self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==location.origin)return;
 if(r.mode==='navigate'){
 // השרת החינמי "נרדם" אחרי זמן בלי כניסות ומתעורר לאט: אם אין תשובה תוך 4 שניות (או שהשרת עונה 502/503), מציגים מסך המתנה שמתרענן לבד
-const net=Promise.resolve(e.preloadResponse).then(p=>p||fetch(r));let t;const slow=new Promise(ok=>{t=setTimeout(()=>ok('slow'),4000)});
-e.respondWith(Promise.race([net,slow]).then(x=>{clearTimeout(t);if(x==='slow'||x.status===502||(x.status===503&&!x.headers.get('X-Maintenance')))return caches.match(WAKE).then(w=>w||net);return x})
+const net=Promise.resolve(e.preloadResponse).then(p=>p||fetch(r));let t;
+// פעם אחת לכל כתובת: ברשת איטית הדף נטען מחדש ושוב לא הספיק ב-4 שניות, ומסך ההמתנה חזר בלי סוף. חזרה מ-Google לא נטענת פעמיים, כי הקוד שלה חד-פעמי
+const again=u.pathname.startsWith('/auth/')||Date.now()-(W.get(u.href)||0)<90000,slow=again?new Promise(()=>{}):new Promise(ok=>{t=setTimeout(()=>ok('slow'),4000)});
+e.respondWith(Promise.race([net,slow]).then(x=>{clearTimeout(t);if(x==='slow'||x.status===502||(x.status===503&&!x.headers.get('X-Maintenance'))){if(W.size>50)W.clear();W.set(u.href,Date.now());return caches.match(WAKE).then(w=>w||net)}return x})
 .catch(()=>{clearTimeout(t);return caches.match(OFF)}));return}
 if(u.pathname.startsWith('/static/')||u.pathname.startsWith('/s/')){e.respondWith(caches.match(r).then(m=>m||fetch(r).then(res=>{if(res.ok){const cp=res.clone();caches.open(C).then(c=>c.put(r,cp))}return res})))}});"""
 
