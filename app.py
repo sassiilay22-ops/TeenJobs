@@ -215,6 +215,7 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("jobs", "checked INTEGER"),         # 1 = הצוות אישר את המשרה אחרי דיווח, אז דיווח אחד כבר לא מוריד אותה
             ("jobs", "on_date TEXT"),            # התאריך של עבודה חד-פעמית
             ("jobs", "vac INTEGER"),             # 1 = המעסיק הצהיר שהעבודה רק בחופשות בית הספר (חובה כשהגיל המינימלי 14)
+            ("jobs", "why TEXT"),                # 19.3: למה המשרה לא אושרה. המעסיק רואה את זה
             ("jobs", "paused BIGINT"),           # מתי המעסיק עצר את המשרה. שעה אחר כך המועמדים מקבלים מייל
             ("apps", "told INTEGER"),            # 0 = המעסיק עוד לא קיבל מייל על המועמדות (נכנסת למייל המרוכז הבא)
             ("apps", "hired INTEGER"),           # 1 = התקבל/ה לעבודה בשלב כלשהו. רק מי שהתקבל יכול לדרג
@@ -423,7 +424,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "19.2"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "19.3"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -765,6 +766,7 @@ def validate_job(f):
     err = []
     try:
         age, wage, s, e = int(f["min_age"]), float(f["wage"]), int(f["start_h"]), int(f["end_h"])
+        if not math.isfinite(wage): raise ValueError      # "nan" עבר את כל בדיקות השכר
     except (ValueError, KeyError):
         return ["יש למלא מספרים תקינים בגיל, שכר ושעות."]
     if age < 14: err.append("גיל העסקה מינימלי בישראל הוא 14.")
@@ -781,6 +783,7 @@ def validate_job(f):
         d = on_date_of(f)
         if not d: err.append("בעבודה חד-פעמית צריך לבחור באיזה תאריך היא.")
         elif d < il_day(): err.append("התאריך של העבודה כבר עבר. בחרו תאריך חדש.")
+        elif d == il_day() and e <= il_hour(): err.append("השעות של העבודה היום כבר עברו. בחרו שעות מאוחרות יותר או תאריך אחר.")
         elif d > il_day(time.time() + 180 * DAY): err.append("אפשר לפרסם עבודה חד-פעמית עד חצי שנה מראש.")
     if age == 14 and not f.get("vac"): err.append("בגיל 14 מותר לעבוד רק בחופשות הרשמיות של בית הספר. סמנו שהעבודה היא רק בחופשות, או העלו את הגיל המינימלי ל-15.")
     wk = 0 if once else max(e - s, 0) * max(dpw_of(f), 0)
@@ -1561,8 +1564,8 @@ def _ai_job(jid):
     # רק אישור ברור של מעסיק שכבר אימתת מתפרסם לבד. מעסיק חדש (גם אם Claude אישר) מחכה לאישור שלך,
     # כך שאי אפשר לפתוח עסק מומצא ולהעלות משרה ישר לאתר
     publish = v == "approve" and risk <= 30 and AI_AUTO_APPROVE and bool(j["verified"]) and not j["hold"]      # משרה שהצוות עצר חוזרת רק באישור ידני
-    ex("UPDATE jobs SET ai_verdict=?, ai_note=?, approved=? WHERE id=?",
-       (v, f"{risk}/100 · {note}", -1 if v == "reject" else (1 if publish else 0), jid))
+    ex("UPDATE jobs SET ai_verdict=?, ai_note=?, approved=?, why=? WHERE id=?",
+       (v, f"{risk}/100 · {note}", -1 if v == "reject" else (1 if publish else 0), note if v == "reject" else None, jid))
     if publish: job_live(jid)
     if v == "reject":
         flash("הבדיקה האוטומטית זיהתה בעיה במשרה: " + note)
@@ -1789,8 +1792,8 @@ def help_answer(text):
     best = max(((len(m) * w + w, i) for i, (rx, _, _, _, w) in enumerate(_HELP) if (m := rx.findall(raw) or rx.findall(t))), default=None, key=lambda x: (x[0], -x[1]))
     danger = any(_HELP[i][0].search(raw) or _HELP[i][0].search(t) for i in (0, 1))
     if danger: best = (99, 0 if _HELP[0][0].search(raw) or _HELP[0][0].search(t) else 1)
-    names = {**{c.lower().replace("'", ""): c for c in CITY_POS}, **{(EX.get(c) or c).lower(): c for c in CITY_POS}, **_CITY_ALIAS}
-    city = next((names[n] for n in sorted(names, key=len, reverse=True) if re.search(r"(?<!\w)[בלמהו]?" + re.escape(n) + r"(?!\w)", low)), "")
+    names = _city_names()
+    city = next((names[n] for n in sorted(names, key=len, reverse=True) if re.search(r"(?<!\w)[בלמהו]?" + re.escape(n) + r"(?!\w)", _nq(low))), "")
     jt = next((TYPES[i] for p, i in _TYPE_WORDS if re.search(p, low + " ")), "")
     am = re.search(r"(?:גיל|בן|בת|אני|age|aged|im|i am)\s*(1[4-9]|2[01])(?!\d)", low); age = am[1] if am else ""
     if not danger and (city or jt or (age and best and best[0] <= 3)) and not (best and _HELP[best[1]][4] >= 5):
@@ -1855,14 +1858,61 @@ def job_map():
 
 HOURLY = ("(CASE WHEN j.wage_period='month' THEN j.wage/NULLIF((j.end_h-j.start_h)*(CASE WHEN j.days_per_week>0 THEN j.days_per_week*4.33e0 WHEN j.days_per_week=-2 THEN 2 ELSE 1 END),0) "
           "WHEN j.wage_period='job' THEN j.wage/NULLIF(j.end_h-j.start_h,0) ELSE j.wage END)")      # שכר לשעה, גם למשרות עם שכר חודשי או לעבודה
+# ---------- חיפוש חופשי ----------
+# "בייביסיטר בחיפה", "משרות לנוער בתל אביב" ו-"waiter haifa" צריכים למצוא משרות, ולא רק מילים שכתובות בדיוק כמו במשרה
+_SYN = [g.split("|") for g in ("בייביסיטר|בייבי סיטר|שמרטפ|babysit|nanny", "דוגווקר|דוג ווקר|דוג-ווקר|dog", "מלצר|waiter|waitress", "קופאי|קופה|cashier", "מוכר|מוכרנ|מכירות|sales|seller",
+        "שליח|משלוח|deliver|courier", "ניקיון|נקיון|clean", "מטבח|kitchen", "פיצ|pizza", "קפה|cafe|coffee", "מסעד|restaurant", "חנות|חנויות|קמעונ|shop|store|retail", "גינון|גינה|garden",
+        "אירוע|event", "קיץ|summer", "שיעור|מורה פרטי|tutor|lesson", "הדרכ|מדריכ|קייטנ|camp|counselor", "משרד|office", "מתמטיקה|math", "אנגלית|english", "מחסנ|מחסן|warehouse", "שירות לקוחות|customer")]
+_TWO = {"בייביסיטר", "ביביסיטר", "דוגווקר", "babysitter", "dogwalker"}      # מילה אחת שהרבה כותבים כשתיים
+_FILL = set("עבודה עבודות משרה משרות לעבודה לעבוד נוער לנוער נערים נערות לנערים לנערות צעירים לצעירים בני לבני בן לבן בת לבת גיל לגיל מגיל של או את ליד באזור אזור מחפש מחפשת מחפשים רוצה job jobs work in at for near the a an and or of teen teens teenager teenagers".split())
+_AGEW = {"גיל", "לגיל", "מגיל", "בגיל", "בן", "בת", "בני", "לבן", "לבת", "לבני", "age", "aged", "ages"}
+_FINAL = dict(zip("כמנפצ", "ךםןףץ"))
+def _nq(s):
+    """שם עיר בצורה אחידה להשוואה: בלי ניקוד, גרשיים ומקפים, ו"קרית" כמו "קריית"."""
+    s = re.sub(r"[\u0591-\u05BD\u05BF-\u05C7\"״׳'’`]", "", (s or "").lower())
+    return re.sub(r"(?<![א-ת])([בלמהו]?)קרית ", r"\1קריית ", " ".join(re.sub(r"[-־–]", " ", s).split()))
+
+_CN = {}
+def _city_names():
+    if not _CN: _CN.update({**{_nq(c): c for c in CITY_POS}, **{_nq(EX.get(c) or c): c for c in CITY_POS}, **{_nq(k): v for k, v in _CITY_ALIAS.items()}})
+    return _CN
+
+def search_terms(text):
+    """מפרק חיפוש חופשי לקבוצות. כל קבוצה צריכה להתקיים, ובתוך קבוצה מספיקה אפשרות אחת. מחזיר ([(תנאי, ערכים)], גיל או None)."""
+    cols = ("j.title", "e.business", "j.description", "j.jtype", "j.city"); names = _city_names(); out = []; age = None
+    esc = lambda w: w.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    def group(anywhere, starts=(), city=None):
+        c, p = (["j.city=?"], [city]) if city else ([], [])
+        for w in dict.fromkeys(anywhere): c += [f"{x} LIKE ? ESCAPE '!'" for x in cols]; p += [f"%{esc(w)}%"] * len(cols)
+        for w in dict.fromkeys(starts): c += [f"(' '||{x}) LIKE ? ESCAPE '!'" for x in cols]; p += [f"% {esc(w)}%"] * len(cols)      # רק בתחילת מילה, כדי ש"בוקר" לא ימצא "יוקר"
+        out.append(("AND (" + " OR ".join(c) + ") ", p))
+    text = re.sub(r"[\u0591-\u05BD\u05BF-\u05C7]", "", text[:80]); toks = [t for t in re.split(r"[\s,()./]+", text) if t]
+    if not toks: group([text]); return out, age
+    i = 0
+    while i < len(toks) and len(out) < 6:
+        for n in range(min(4, len(toks) - i), 0, -1):      # עיר, גם עם אות שימוש ("בתל אביב") ובאנגלית
+            k = _nq(" ".join(toks[i:i + n])); hit_ = k if k in names else k[1:] if k[:1] in "בלמהו" and k[1:] in names else ""
+            if hit_: break
+        if hit_: group([hit_], city=names[hit_]); i += n; continue
+        w = toks[i].lower(); nxt = toks[i + 1].lower() if i + 1 < len(toks) else ""
+        if w in _AGEW and (m := re.fullmatch(r"(1[4-9]|2[01])\+?", nxt)): age = int(m[1]); i += 2; continue
+        if w + nxt in _TWO or w[1:] + nxt in _TWO: w += nxt; i += 1
+        i += 1
+        if w in _FILL or len(w) == 1 and len(toks) > 1: continue
+        bare = w[1:] if re.fullmatch("[ובלמהש][א-ת]{3,}", w) else ""
+        syn = next((g for g in _SYN for s in g if w.startswith(s) or bare.startswith(s)), [])
+        starts = [bare] if bare else []
+        for x in (w, bare):
+            if m := re.fullmatch("([א-ת]{3,}?)(?:יות|ים|ות|ית)", x): starts += [m[1], m[1][:-1] + _FINAL.get(m[1][-1], m[1][-1])]
+        group([w] + syn, starts)
+    return out, age
+
 def search_jobs(a):
     sql = LIST_SQL; p = []
     if a.get("q"):
-        # כל מילה בחיפוש צריכה להופיע איפשהו במשרה (שם, עסק, תיאור, תחום או עיר). % ו-_ הם תווים רגילים ולא "הכול"
-        words = re.findall(r"[^\s,()./]+", a["q"][:80])[:6] or [a["q"][:80]]
-        for w in words:
-            w = w.replace("!", "!!").replace("%", "!%").replace("_", "!_")
-            sql += "AND (" + " OR ".join(f"{c} LIKE ? ESCAPE '!'" for c in ("j.title", "e.business", "j.description", "j.jtype", "j.city")) + ") "; p += [f"%{w}%"] * 5
+        terms, qage = search_terms(a["q"])
+        for c, v in terms: sql += c; p += v
+        if qage: sql += "AND COALESCE(j.min_age,0)<=? AND (j.max_age IS NULL OR j.max_age>=?) "; p += [qage] * 2
     for col, opts in (("city", CITIES), ("jtype", TYPES)):
         v = a.get(col)
         if v == OTHER:      # "אחר": לפי מה שהמשתמש כתב, ואם לא כתב – כל מה שלא ברשימה הקבועה
@@ -4013,6 +4063,16 @@ def tell_changes(old):
     out += [(r["parent_email"], f"{BRAND} – התנאים בעבודה של {r['name'] or ''} השתנו", f"שלום,\nהמעסיק שינה את התנאים במשרה \"{new['title']}\" של {r['name'] or ''}.\n{msg}") for r in rows if r["parent_email"]]
     mail_many(out); flash("מי שהוזמן לראיון או התקבל מקבל מייל על שינוי התנאים.")
 
+JOB_COLS = ("title", "city", "jtype", "wage", "min_age", "start_h", "end_h", "days", "duration", "no_exp", "weekend", "description", "requirements", "wage_period", "days_per_week", "phone", "address", "branch_id", "max_age", "on_date", "vac")
+JOB_LIVE = {"wage", "min_age", "start_h", "end_h", "days", "duration", "no_exp", "weekend", "days_per_week", "max_age", "on_date", "vac"}
+def stays_live(j, v):
+    """האם משרה שכבר אושרה נשארת באתר אחרי עריכה. כן, אם לא השתנה כלום או רק שעות, ימים, תאריך ושכר (validate_job כבר בדק אותם מול החוק).
+    טקסט, עיר, טלפון, גיל מינימלי נמוך יותר או שכר שקפץ ביותר מחצי: הצוות בודק שוב לפני שבני נוער רואים."""
+    if j["approved"] != 1 or j["hold"]: return False
+    same = lambda x: " ".join(str(x).split()) if x else ""
+    new = dict(zip(JOB_COLS, v)); ch = {k for k in JOB_COLS if (float(j[k] or 0) != new[k] if k == "wage" else same(j[k] or ("hour" if k == "wage_period" else "")) != same(new[k]))}
+    return ch <= JOB_LIVE and new["min_age"] >= (j["min_age"] or 0) and ("wage" not in ch or new["wage"] <= (j["wage"] or 0) * 1.5)
+
 @app.route("/employer/job/<int:jid>", methods=["GET", "POST"])
 @need("employer")
 def job_form(jid):
@@ -4031,7 +4091,8 @@ def job_form(jid):
     brs = q("SELECT id, name, city FROM branches WHERE employer_id=? AND (active=1 OR id=?) ORDER BY name",
             (uid, (j["branch_id"] if j else None) or 0)) if kind == "business" else []
     ctx = dict(jtypes=PRIVATE_TYPES if kind == "private" else BIZ_TYPES, kind=kind, branches=brs,
-               need_branch=emp_size(emp) == "enterprise" and bool(brs), tpl_keys=PRIVATE_TPL if kind == "private" else BIZ_TPL)
+               need_branch=emp_size(emp) == "enterprise" and bool(brs), tpl_keys=PRIVATE_TPL if kind == "private" else BIZ_TPL,
+               live=bool(j and j["approved"] == 1 and not j["hold"]), why=j["why"] if j and j["approved"] == -1 else "")
     if request.method == "POST":
         f = request.form; err = validate_job(f)
         if hits_count("job:%d" % uid, 3600) >= 20: err = ["שמרתם הרבה משרות בשעה האחרונה. נסו שוב מאוחר יותר."]
@@ -4045,7 +4106,7 @@ def job_form(jid):
         elif ctx["need_branch"]: err.append("בחרו לאיזה סניף שייכת המשרה.")
         if err:
             for e in err: flash(" " + e)
-            return render_template("jobform", j=f, jid=jid, sel_days=f.getlist("day"), **ctx)
+            return render_template("jobform", j=f, jid=jid, sel_days=f.getlist("day"), **ctx), 400
         if not jid and not em_ok(cur_user()):      # מפרסמים רק אחרי אישור האימייל. המשרה נשמרת וחוזרת לטופס מיד אחר כך
             save_draft(f); return need_confirm("/employer/job/0")
         v = (f["title"][:80], pick(f, "city", CITIES), jt, float(f["wage"]), int(f["min_age"]), int(f["start_h"]),
@@ -4056,8 +4117,9 @@ def job_form(jid):
         od = on_date_of(f) if f.get("duration") == DURS[1] else None
         if od: v = v[:7] + (DAYS[(date.fromisoformat(od).weekday() + 1) % 7],) + v[8:14] + (0,) + v[15:]      # היום בשבוע נקבע לפי התאריך, ואין תדירות
         v += (od, int(bool(f.get("vac")) and f["min_age"] == "14"))
-        cols = "title=?,city=?,jtype=?,wage=?,min_age=?,start_h=?,end_h=?,days=?,duration=?,no_exp=?,weekend=?,description=?,requirements=?,wage_period=?,days_per_week=?,phone=?,address=?,branch_id=?,max_age=?,on_date=?,vac=?,checked=NULL,approved=0"
         bm = "" if emp["ban_ok"] else ban_match(uid, phone=f.get("phone", ""))
+        keep = bool(jid) and not bm and stays_live(j, v)
+        cols = ",".join(c + "=?" for c in JOB_COLS) + ("" if keep else ",checked=NULL,approved=0,why=NULL")
         if bm: ex("UPDATE employers SET flagged=1, review_flags=?, verified=0, verification_status='pending' WHERE user_id=?", (bm, uid))
         if jid and j["on_date"] and j["on_date"] < il_day(): ex("UPDATE jobs SET active=1 WHERE id=?", (jid,))      # עבודה שעברה וקיבלה תאריך חדש חוזרת לפעול
         if jid and j["on_date"] and j["on_date"] >= il_day() and j["on_date"] != od: ex("UPDATE apps SET rem=NULL WHERE job_id=?", (jid,))      # התאריך זז: התזכורת תישלח לפי התאריך החדש
@@ -4065,8 +4127,11 @@ def job_form(jid):
         else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,on_date,vac,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
         hit("job:%d" % uid)
         if not jid: drop_draft()
-        verdict = _ai_job(jx)
         off = jid and not q("SELECT active FROM jobs WHERE id=?", (jid,), True)["active"]
+        if keep:
+            if not off: job_live(jid)
+            flash("השינויים נשמרו. המשרה עדיין מושהית: כדי שיראו אותה באתר, הפעילו אותה מהרשימה." if off else "השינויים נשמרו, והמשרה נשארת באתר."); return redirect("/employer")
+        verdict = _ai_job(jx)
         if verdict == "published": flash("השינויים נשמרו. המשרה עדיין מושהית: כדי שיראו אותה באתר, הפעילו אותה מהרשימה." if off else "המשרה פורסמה באתר.")
         elif verdict != "reject":      # ספק או שה-AI לא זמין – מחכה לאישור ידני, והמנהל מקבל מייל
             mail_async(ADMIN_EMAIL, f"{BRAND} – משרה חדשה ממתינה לאישור: {f['title']}", "משרה חדשה ממתינה לאישור שלך.\n\n" + job_brief(jx))
@@ -4380,12 +4445,12 @@ def chat(aid):
                            title=L("צ'אט עם ", "Chat with ") + cut((a["business"] if teen_side else a["tname"]) or "", 40), raw=True, noindex=True)
 
 # ===================== ניהול (אימות מעסיקים + דיווחים) =====================
-def notify_decision(jid, ok):
+def notify_decision(jid, ok, why=""):
     j = q("SELECT j.title, j.active, u.email FROM jobs j JOIN users u ON u.id=j.employer_id WHERE j.id=?", (jid,), True)
     if j and ok and not j["active"]: mail_async(j["email"], f"{BRAND} – המשרה שלך אושרה: {j['title']}", f"המשרה \"{j['title']}\" אושרה, אבל היא מושהית, ולכן לא רואים אותה באתר.\nכדי להפעיל אותה: {site()}/employer#jobs")
     elif j: mail_async(j["email"], f"{BRAND} – המשרה שלך {'אושרה' if ok else 'לא אושרה'}: {j['title']}",
                      (f"המשרה \"{j['title']}\" אושרה ומפורסמת עכשיו באתר:\n{site()}/job/{jid}" if ok else
-                      f"המשרה \"{j['title']}\" לא אושרה לפרסום. אפשר לערוך אותה ולשלוח שוב:\n{site()}/employer"))
+                      f"המשרה \"{j['title']}\" לא אושרה לפרסום.\n" + (f"הסיבה: {why}\n" if why else "") + f"אפשר לתקן אותה ולשלוח שוב:\n{site()}/employer/job/{jid}\n\nחושבים שזו טעות? כתבו לנו: {site()}/support"))
 
 def admin_action(f):
     """כל הפעולות של המנהל, מכל דפי הניהול. מחזיר True אם בוצעה פעולה."""
@@ -4434,7 +4499,10 @@ def admin_action(f):
         if f.get("verify_emp"):
             ex("UPDATE employers SET ban_ok=1, verified=1, verification_status='verified' WHERE user_id=(SELECT employer_id FROM jobs WHERE id=?)", (n,))
         flash("המשרה אושרה ופורסמה." if q("SELECT active FROM jobs WHERE id=?", (n,), True)["active"] else "המשרה אושרה. היא מושהית אצל המעסיק, ולכן עוד לא רואים אותה באתר.")
-    elif act == "reject": ex(f"UPDATE jobs SET approved=-1, hold=1 WHERE id=? AND {NOT_GONE}", (n,)); notify_decision(n, False); flash("המשרה נדחתה.")
+    elif act == "reject":
+        why = " ".join((f.get("why") or "").split())[:300]
+        if ex_n(f"UPDATE jobs SET approved=-1, hold=1, why=? WHERE id=? AND {NOT_GONE}", (why or None, n)) != 1: flash("המעסיק כבר מחק את המשרה הזו."); return True
+        notify_decision(n, False, why); flash("המשרה נדחתה, והמעסיק מקבל מייל עם הסיבה." if why else "המשרה נדחתה.")
     elif act == "hide": ex(f"UPDATE jobs SET approved=0, hold=1 WHERE id=? AND {NOT_GONE}", (n,)); flash("המשרה הורדה מהאתר וממתינה לבדיקה.")
     elif act == "delete_job": tell_applicants("j.id=? AND COALESCE(j.hold,0)<>2", (n,), "הצוות שלנו הסיר את המשרה מהאתר"); purge_job(n); flash("המשרה נמחקה לגמרי.")
     elif act == "recheck_job": _ai_job(n); flash("Claude בדק את המשרה שוב.")
@@ -4448,7 +4516,7 @@ def admin_action(f):
         if not old: flash("העסק לא נמצא."); return True
         ex("UPDATE employers SET verification_status=?, verified=? WHERE user_id=?", (v, int(v == "verified"), n))
         if v == "rejected":      # עסק שנדחה: כל המשרות יורדות והשיחות נסגרות, עד שהמנהל מאשר משרה מחדש
-            ex(f"UPDATE jobs SET approved=-1, hold=1 WHERE employer_id=? AND {NOT_GONE}", (n,))
+            ex(f"UPDATE jobs SET approved=-1, hold=1, why=NULL WHERE employer_id=? AND {NOT_GONE}", (n,))
         if v == "rejected" and vstatus(old) != v: refund_alert(n, "העסק נדחה באימות. דף התשלום מבטיח החזר מלא לעסק שלא אושר לפרסום.")
         if v in ("verified", "rejected") and vstatus(old) != v:
             u = q("SELECT u.email, e.business FROM users u JOIN employers e ON e.user_id=u.id WHERE u.id=?", (n,), True)
@@ -4752,7 +4820,7 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 <div><label>כתובת (לא חובה)</label><input name="address" maxlength="80" value="{{ b.address or '' }}" placeholder="רחוב ומספר"></div>
 <div><label>טלפון של הסניף (לא חובה)</label><input name="phone" type="tel" inputmode="numeric" maxlength="13" dir="ltr" value="{{ (b.phone|phone) if b.phone else '' }}" placeholder="050-123-4567"></div></div>{% endmacro %}
 {% macro jrow(j) %}{% set live = j.approved == 1 and j.active %}<div class="jr{{ '' if j.active else ' off' }}"><div class="jr-main"><div class="jr-top">{% if live %}<a class="jr-t" href="/job/{{j.id}}">{{j.title}}</a>{% else %}<b class="jr-t">{{j.title}}</b>{% endif %}{% if not j.active %} <span class="tag">לא פעילה</span>{% endif %}{% if j.bname and size != 'enterprise' %} <span class="tag">{{j.bname}}</span>{% endif %}{% if j.approved == -1 %} <span class="tag p">לא אושרה</span>{% elif not j.approved %} <span class="tag o">ממתינה לאישור</span>{% else %} <span class="tag g">מפורסמת</span>{% endif %}{% if (j.boost_until or 0) > now_ts or pro_until > now_ts %} <span class="tag promo">{% if (j.boost_until or 0) > now_ts and pro_until <= now_ts %}מקודמת עד {{ j.boost_until|dmy }}{% else %}מקודמת{% endif %}</span>{% endif %}</div>
-<div class="jr-meta"><span>{% if j.napps == 1 %}מועמד אחד{% else %}<b>{{j.napps}}</b> מועמדים{% endif %}</span>{% if j.nnew %}<span class="jr-new"><b>{{j.nnew}}</b> {{ 'חדש' if j.nnew == 1 else 'חדשים' }}</span>{% endif %}<span>{% if views.get(j.id, 0) == 1 %}צפייה אחת ב-30 יום{% else %}<b>{{ views.get(j.id, 0) }}</b> צפיות ב-30 יום{% endif %}</span></div></div>
+<div class="jr-meta"><span>{% if j.napps == 1 %}מועמד אחד{% else %}<b>{{j.napps}}</b> מועמדים{% endif %}</span>{% if j.nnew %}<span class="jr-new"><b>{{j.nnew}}</b> {{ 'חדש' if j.nnew == 1 else 'חדשים' }}</span>{% endif %}<span>{% if views.get(j.id, 0) == 1 %}צפייה אחת ב-30 יום{% else %}<b>{{ views.get(j.id, 0) }}</b> צפיות ב-30 יום{% endif %}</span></div>{% if j.approved == -1 and j.why %}<p class="jr-why"><b>למה לא אושרה:</b> <span dir="auto">{{ j.why }}</span> <a href="/employer/job/{{j.id}}"><u>לתיקון המשרה</u></a></p>{% endif %}</div>
 <div class="jr-act">{% if live %}<button type="button" class="copyb" data-copy="/job/{{j.id}}" aria-label="העתקת הקישור למשרה: {{j.title}}"><span class="copyb-btn"><span class="copyb-a">העתקת קישור</span><span class="copyb-ok" aria-hidden="true">הועתק</span></span></button>{% endif %}
 <a class="btn sm" style="text-transform:capitalize" href="/employer/job/{{j.id}}/applicants" aria-label="מועמדים: {{j.title}}{% if j.nnew %}, {{j.nnew}} {{ 'חדש' if j.nnew == 1 else 'חדשים' }}{% endif %}">מועמדים{% if j.nnew %} <span class="badge">{{j.nnew}}</span>{% endif %}</a>
 <div class="bgrp" role="group" aria-label="פעולות על המשרה"><a href="/employer/job/{{j.id}}" aria-label="עריכה: {{j.title}}">עריכה</a><a href="/employer/job/{{j.id}}/copy" title="משרה חדשה עם אותם פרטים" aria-label="שכפול: {{j.title}}">שכפול</a>{% if (pay_on or is_admin) and j.approved == 1 and j.active and pro_until <= now_ts %}<a class="boostb" href="/employer/job/{{j.id}}/boost">הקפצה</a>{% endif %}<form method="post" action="/employer/job/{{j.id}}/toggle"><button aria-label="{{'השהיה' if j.active else 'הפעלה'}}: {{j.title}}">{{'השהיה' if j.active else 'הפעלה'}}</button></form>{% if not j.hold or j.approved == -1 %}<form method="post" action="/employer/job/{{j.id}}/delete" data-qconfirm data-q="למחוק את המשרה? אי אפשר לבטל את זה, והשיחות עם המועמדים ייסגרו."><button aria-label="מחיקה: {{j.title}}">מחיקה</button></form>{% endif %}</div></div></div>{% endmacro %}
@@ -4823,6 +4891,7 @@ T["biz"] = """{% extends 'base' %}{% block c %}<div class="bizp">
 
 T["jobform"] = """{% extends 'base' %}{% block c %}{% if not guest %}<div class="dash">{% include 'side' %}<div class="dm">{% endif %}<header class="jf-h"><h1>{{ 'עריכת משרה' if jid else 'פרסום משרה חדשה' }}</h1></header>
 {% if guest %}<p class="gst">ממלאים את המשרה עכשיו, ונרשמים רק בסוף. כבר יש לכם חשבון? <a href="/login?next=/switch/employer"><u>התחברות</u></a></p>{% endif %}
+{% if why %}<div class="pnote"><b>המשרה לא אושרה.</b> <span dir="auto">{{ why }}</span> <span>תקנו ושמרו, והיא תישלח שוב לבדיקה.</span></div>{% elif live %}<div class="pnote"><b>המשרה באתר.</b> <span>שינוי בשעות, בימים, בתאריך או בשכר עולה מיד. שינוי בטקסט, בעיר או בפרטי הקשר, הורדת הגיל והעלאה גדולה של השכר נבדקים שוב, ועד אז המשרה לא מוצגת.</span></div>{% endif %}
 {% if not jid %}<div class="tpl"><b>תבניות מוכנות:</b>{% for k in tpl_keys %}{% set x = JOB_TPL[k] %}<button type="button" class="qc" data-tpl="{{k}}">{{ x.label|tr }}</button>{% endfor %}<small class="mut">הטופס יתמלא לבד, ואפשר לשנות הכול לפני השמירה.</small></div>{% endif %}
 <aside class="jf-law"><p>לפי חוק עבודת הנוער: מגיל 14 רק בחופשות ובעבודה קלה, מגיל 15 גם בשנת הלימודים, עד 8 שעות ביום, עד גיל 16 לא בין 20:00–08:00, ועד 18 לא בין 22:00–06:00, שכר לא נמוך מהמינימום לגיל, ובעבודות מסוכנות (כמו מטבח ושליחויות) הגיל המינימלי באתר גבוה יותר.</p></aside>
 {% if kind == 'private' %}<div class="pnote"><b>משרה של אדם פרטי.</b> אל תבקשו מבני הנוער מספר זהות, תמונות או כסף. את הכתובת רואים רק משתמשים מחוברים, ומספיק לכתוב את שם הרחוב.</div>{% endif %}
@@ -4910,7 +4979,8 @@ T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card
 <h2 id="pend">ממתינות לאישור שלך</h2>{% for p in pend %}<div class="card adm-row"><div class="grow"><a href="/admin/job/{{p.id}}"><b><u>{{p.title}}</u></b></a> · {{p.business}} {% if not p.verified %}<span class="tag o">עסק לא מאומת</span>{% endif %} · {{p.city|tr}} · {% if p.min_age %}מגיל {{p.min_age}}{% else %}<span>הגיל לא צוין</span>{% endif %}
 <p class="mut sm clamp">{{ p.description or '' }}</p>{% if p.ai_note %}<span class="tag {{ 'g' if p.ai_verdict=='approve' else 'o' }}">Claude: {{p.ai_verdict}}</span> <small class="mut">{{p.ai_note}}</small>{% endif %}</div>
 <form method="post" class="acts"><input type="hidden" name="id" value="{{p.id}}">{% if not p.verified %}<input type="hidden" name="verify_emp" value="1">{% endif %}
-<button class="btn sm" name="act" value="approve">{{ 'אישור + אימות העסק' if not p.verified else 'אישור' }}</button><button class="btn sm ghost" name="act" value="reject">דחייה</button><button class="btn sm danger" name="act" value="delete_job" data-confirm="למחוק את המשרה לגמרי?">מחיקה</button></form></div>
+<button class="btn sm" name="act" value="approve">{{ 'אישור + אימות העסק' if not p.verified else 'אישור' }}</button><button class="btn sm danger" name="act" value="delete_job" data-confirm="למחוק את המשרה לגמרי?">מחיקה</button></form>
+<form method="post" class="acts rej"><input type="hidden" name="id" value="{{p.id}}"><input name="why" maxlength="300" class="grow" aria-label="סיבת הדחייה של {{p.title}}" placeholder="למה לדחות? המעסיק יראה את הסיבה"><button class="btn sm ghost" name="act" value="reject">דחייה</button></form></div>
 {% else %}<div class="card empty">אין משרות שמחכות לך</div>{% endfor %}
 
 {% if pubs %}<h2 id="pub">פרטים חדשים של עסקים</h2>{% for p in pubs %}<div class="card adm-row"><div class="grow"><b>{{p.business}}</b><ul class="sm" style="margin:6px 0">{% for k, v in p.d.items() %}<li><b>{{ PUB_LABEL[k] }}:</b> <span dir="auto">{% if k == 'video' %}<a href="{{ video_url(v) }}" target="_blank" rel="noopener noreferrer nofollow"><u>צפייה בסרטון</u></a>{% elif k == 'instagram' %}<a href="https://www.instagram.com/{{v}}/" target="_blank" rel="noopener noreferrer nofollow"><u>@{{v}}</u></a>{% else %}{{v}}{% endif %}</span></li>{% endfor %}</ul></div>
@@ -4996,7 +5066,8 @@ T["admin_job"] = """{% extends 'base' %}{% block c %}<a class="mut" href="/admin
 <form method="post" class="acts" style="margin-top:14px"><input type="hidden" name="id" value="{{j.id}}">
 {% if j.approved != 1 %}<button class="btn" name="act" value="approve">אישור ופרסום</button>{% if not j.verified %}<button class="btn" name="act" value="approve" data-addhidden="verify_emp">אישור + אימות העסק</button>{% endif %}{% else %}<button class="btn ghost" name="act" value="hide">הורדה מהאתר</button>{% endif %}
 <button class="btn ghost" name="act" value="recheck_job">בדיקה חוזרת עם Claude</button>
-<button class="btn danger" name="act" value="delete_job" data-confirm="למחוק את המשרה לגמרי?">מחיקת המשרה</button></form></div>
+<button class="btn danger" name="act" value="delete_job" data-confirm="למחוק את המשרה לגמרי?">מחיקת המשרה</button></form>
+{% if j.approved != -1 %}<form method="post" class="acts rej" style="margin-top:12px"><input type="hidden" name="id" value="{{j.id}}"><input name="why" maxlength="300" class="grow" aria-label="סיבת הדחייה" placeholder="למה לדחות? המעסיק יראה את הסיבה"><button class="btn ghost" name="act" value="reject">דחיית המשרה</button></form>{% elif j.why %}<p class="mut">סיבת הדחייה: <span dir="auto">{{ j.why }}</span></p>{% endif %}</div>
 
 <h2>המעסיק</h2><div class="card"><b>{{j.business}}</b> <span class="tag {{ 'g' if j.verified else 'o' }}">{{'מאומת' if j.verified else 'לא מאומת'}}</span>{% if j.banned %}<span class="tag p">חסום</span>{% endif %}
 <p class="mut">אימייל: <span dir="ltr">{{j.email}}</span> · מספר עוסק: {{j.reg_no or 'לא צוין'}}{% if j.phone %} · טלפון: <span dir="ltr">{{j.phone|phone}}</span>{% endif %}</p>
@@ -6691,6 +6762,14 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 ניסיון => Experience
 על המעסיק => About the employer
 דירוג => Rating
+השינויים נשמרו, והמשרה נשארת באתר. => Changes saved. The job stays on the site.
+השעות של העבודה היום כבר עברו. בחרו שעות מאוחרות יותר או תאריך אחר. => The hours for today's job have already passed. Pick later hours or another date.
+למה לא אושרה: => Why it wasn't approved:
+לתיקון המשרה => Fix the job
+המשרה לא אושרה. => The job wasn't approved.
+תקנו ושמרו, והיא תישלח שוב לבדיקה. => Fix it and save, and it goes back for review.
+המשרה באתר. => The job is live.
+שינוי בשעות, בימים, בתאריך או בשכר עולה מיד. שינוי בטקסט, בעיר או בפרטי הקשר, הורדת הגיל והעלאה גדולה של השכר נבדקים שוב, ועד אז המשרה לא מוצגת. => Changes to hours, days, date or pay go live right away. Changes to the text, city or contact details, a lower minimum age or a big pay raise are reviewed again, and the job is hidden until then.
 צריך להתחבר כדי להמשיך. => Please log in to continue.
 מי שמקבל/ת מיילים בכתובת הזו ביקש/ה שלא נשלח לשם עדכונים. השאירו את השדה ריק, או כתבו כתובת אחרת. => The person at this address asked us not to send updates there. Leave the field empty or use a different address.
 משרה ששמרת כבר לא פתוחה: => A job you saved is no longer open:
