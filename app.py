@@ -212,6 +212,7 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("users", "born TEXT"),              # תאריך לידה (YYYY-MM-DD). הגיל (age) מחושב ממנו ומתעדכן לבד
             ("users", "seen BIGINT"),            # הכניסה האחרונה לאתר (שניות, מתעדכן פעם ביום)
             ("users", "alerted BIGINT"),         # 19.4: מתי נשלח המייל האחרון על משרות חדשות (לכל היותר אחד ביום)
+            ("messages", "told INTEGER"),        # 19.5: 0 = לא נשלח מייל כי הצד השני היה בשיחה. אם לא קרא, המייל יוצא אחר כך
             ("users", "warned BIGINT"),          # מתי נשלח מייל "החשבון עומד להימחק" לחשבון שננטש
             ("reports", "trust INTEGER"), ("reports", "net TEXT"),      # האם הדיווח נספר להורדה אוטומטית, ומאיזו רשת (מגובב)
             ("jobs", "checked INTEGER"),         # 1 = הצוות אישר את המשרה אחרי דיווח, אז דיווח אחד כבר לא מוריד אותה
@@ -426,7 +427,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "19.4"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "19.5"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -935,7 +936,7 @@ def purge_job(jid):
 def tell_applicants(where, a, why):
     """משרה נעלמת מהאתר: מייל אחד לכל מי שהמועמדות שלו עוד פתוחה. לקרוא לפני המחיקה. where: תנאי על jobs (j)."""
     rows = q(f"""SELECT u.id uid, u.email, u.name, u.parent_email, a.status, j.title FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=a.user_id
-                 WHERE {where} AND a.status NOT IN (?,?) AND COALESCE(u.banned,0)=0 ORDER BY a.id""", tuple(a) + (WITHDRAWN, STATUSES[4]))
+                 WHERE {where} AND a.status NOT IN (?,?) AND COALESCE(a.rem,0)<2 AND COALESCE(u.banned,0)=0 ORDER BY a.id""", tuple(a) + (WITHDRAWN, STATUSES[4]))
     per = {}
     for r in rows: per.setdefault((r["email"], r["name"] or ""), []).append(r["title"])
     mail_many([(em, f"{BRAND} – המשרה הוסרה: {ts[0]}",
@@ -952,7 +953,7 @@ def parent_msgs(rows, text):
 def _booked(ids):
     """מי שהוזמן לראיון או התקבל למשרות האלה."""
     return q("""SELECT u.id uid, u.email, u.name, u.parent_email, j.title FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=a.user_id
-                WHERE a.job_id IN (%s) AND a.status IN (?,?) AND COALESCE(u.banned,0)=0 ORDER BY a.id""" % ",".join("?" * len(ids)), (*ids, STATUSES[2], STATUSES[3])) if ids else []
+                WHERE a.job_id IN (%s) AND a.status IN (?,?) AND COALESCE(a.rem,0)<2 AND COALESCE(u.banned,0)=0 ORDER BY a.id""" % ",".join("?" * len(ids)), (*ids, STATUSES[2], STATUSES[3])) if ids else []
 
 def hold_jobs(where, a, sets, p=()):
     """עוצר משרות לבדיקה (דיווח, דחייה, הורדה). מי שכבר קבע להגיע לשם, וההורה שלו, יודעים מיד שלא מגיעים בינתיים. מחזיר כמה משרות נעצרו."""
@@ -2137,7 +2138,8 @@ def job(jid):
                       WHERE a.user_id=? AND a.job_id=?""", (uid, jid), True)
     myr = {"stars": ap["my_stars"], "comment": ap["my_comment"]} if ap and ap["my_stars"] is not None else None
     can_rate = bool(ap) and (ap["hired"] == 1 or ap["status"] == STATUSES[3])
-    if ap and ap["status"] == WITHDRAWN: ap = None      # ביטלו מועמדות? אפשר להגיש שוב
+    if ap and (ap["status"] == WITHDRAWN or ap["rem"] == 2 and not closed): ap = None      # rem=2: הגישו לתאריך הקודם של עבודה שחזרה עם תאריך חדש
+    #      # ביטלו מועמדות? אפשר להגיש שוב
     if uid and session.get("mode") == "teen" and not (cur_user() or {"born": 1})["born"]: session["after_me"] = f"/job/{jid}"      # אחרי השלמת הגיל חוזרים למשרה
     emp = qc("SELECT * FROM employers WHERE user_id=?", (j["employer_id"],), True)
     more = qc(LIST_SQL + "AND j.city=? AND j.id<>? ORDER BY j.id DESC LIMIT 3", (j["city"], jid))
@@ -2425,7 +2427,7 @@ def mail_tick():
     def go():
         try:
             with app.test_request_context(base_url=_SITE["url"] or "http://localhost/"):
-                for fn in (mail_retry, app_digest, paused_mails, alert_digest):
+                for fn in (mail_retry, app_digest, paused_mails, alert_digest, chat_mails):
                     try: fn()
                     except Exception as err: print("⚠", fn.__name__, type(err).__name__)
         except Exception as err: print("⚠ שליחה חוזרת של מיילים נכשלה:", type(err).__name__)
@@ -2727,14 +2729,18 @@ def pw_notice(email):
                  f"Hello!\nThe password of your {BRAND} account was just changed, and all other devices were signed out.\nWasn't you? Choose a new password now: {site()}/forgot"))
 
 # ---------- מחיקת חשבון ----------
+def tell_employers(uid, why):
+    """החשבון של הנער/ה נמחק או נחסם: מעסיק שכבר קבע ראיון או עבודה צריך לדעת."""
+    for r in q("""SELECT j.title, eu.email, u.name, a.status FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users eu ON eu.id=j.employer_id JOIN users u ON u.id=a.user_id
+                  WHERE a.user_id=? AND j.employer_id<>? AND a.status IN (?,?) AND COALESCE(a.rem,0)<2 AND COALESCE(j.hold,0)<>2""", (uid, uid, STATUSES[2], STATUSES[3])):
+        mail_async(r["email"], f"{BRAND} – {r['name'] or 'מועמד/ת'} כבר לא באתר: {r['title']}",
+                   f"שלום,\n{r['name'] or 'מועמד/ת'} {'התקבל/ה לעבודה' if r['status'] == STATUSES[3] else 'הוזמן/ה לראיון'} במשרה \"{r['title']}\", ו{why}.\n"
+                   f"הצ'אט ביניכם כבר לא פעיל. אם קבעתם משמרת או ראיון, כדאי לא לבנות עליהם עד שמוודאים. עדיין מחפשים? אפשר לפרסם את המשרה שוב: {site()}/employer")
+
 def delete_user(uid, email):
     """מוחק חשבון עם כל המידע שלו. מי שמושפע מקבל מייל לפני כן: מועמדים של המעסיק, ומעסיקים שהנער/ה התקבל/ה או הוזמן/ה אליהם."""
     tell_applicants("j.employer_id=? AND COALESCE(j.hold,0)<>2", (uid,), "המעסיק סגר את החשבון שלו באתר")
-    for r in q("""SELECT j.title, eu.email, u.name, a.status FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users eu ON eu.id=j.employer_id JOIN users u ON u.id=a.user_id
-                  WHERE a.user_id=? AND j.employer_id<>? AND a.status IN (?,?) AND COALESCE(j.hold,0)<>2""", (uid, uid, STATUSES[2], STATUSES[3])):
-        mail_async(r["email"], f"{BRAND} – {r['name'] or 'מועמד/ת'} כבר לא באתר: {r['title']}",
-                   f"שלום,\n{r['name'] or 'מועמד/ת'} {'התקבל/ה לעבודה' if r['status'] == STATUSES[3] else 'הוזמן/ה לראיון'} במשרה \"{r['title']}\", והחשבון שלו/ה באתר נמחק.\n"
-                   f"הצ'אט ביניכם כבר לא פעיל. אם קבעתם משמרת או ראיון, כדאי לא לבנות עליהם עד שמוודאים. עדיין מחפשים? אפשר לפרסם את המשרה שוב: {site()}/employer")
+    tell_employers(uid, "החשבון שלו/ה באתר נמחק")
     keep_evidence("employer_id=?", (uid,)); refresh_cases("user_id=?", (uid,))      # מי שדווח לא יכול למחוק את הראיות
     ex("DELETE FROM mailq WHERE addr=?", (email,)); ex("DELETE FROM settings WHERE k=?", ("noparent:%d" % uid,))
     ex("DELETE FROM messages WHERE app_id IN (SELECT a.id FROM apps a JOIN jobs j ON j.id=a.job_id WHERE j.employer_id=?) OR app_id IN (SELECT id FROM apps WHERE user_id=?)", (uid, uid))
@@ -2919,7 +2925,7 @@ def me_view(uid, pf=None, perr=""):
     if u["age"]: rec_sql += "AND COALESCE(j.min_age,0)<=? AND (j.max_age IS NULL OR j.max_age>=?) "; rp += [u["age"]] * 2
     rec = [j for j in qc(rec_sql + "ORDER BY CASE WHEN j.city=? THEN 0 ELSE 1 END, j.id DESC LIMIT 12", tuple(rp) + (u["city"] or "",)) if j["id"] not in applied][:3]
     # הכנסות ומשמרות: מהמשרות שהתקבלו אליהן
-    hired = [a for a in aps if a["status"] == STATUSES[3]]
+    hired = [a for a in aps if a["status"] == STATUSES[3] and (a["rem"] or 0) < 2]
     earn = []
     for a in [x for x in hired if not x["on_date"] or x["on_date"] >= il_day()]: earn.append({"title": a["title"], "m": month_est(a)})      # אותו חישוב כמו בדף המשרה ובהשוואה
     total = sum(e["m"] for e in earn); top = max([e["m"] for e in earn] or [1]) or 1
@@ -2989,14 +2995,14 @@ def apply(jid):
         session["amsg"] = request.form.get("message", "")[:500]      # מה שנכתב לא הולך לאיבוד
         flash("ההודעה למעסיק אינה ברורה. כתבו כמה מילים, או השאירו ריק."); return redirect(f"/job/{jid}#apply")
     if not em_ok(u): session["amsg"] = request.form.get("message", "")[:500]; return need_confirm(f"/job/{jid}#apply")
-    old = q("SELECT id, status FROM apps WHERE user_id=? AND job_id=?", (u["id"], jid), True)
+    old = q("SELECT id, status, rem FROM apps WHERE user_id=? AND job_id=?", (u["id"], jid), True)
     if u["age"] > 21: flash("האתר מיועד לגילאי 14–21, ולכן אי אפשר להגיש ממנו מועמדות חדשה.")
     elif j["on_date"] and j["on_date"] < il_day(): flash("התאריך של העבודה הזו כבר עבר.")
     elif j["on_date"] == il_day() and il_hour() >= (j["start_h"] if j["start_h"] is not None else 24): flash("העבודה הזו כבר התחילה היום.")
     elif j["min_age"] and u["age"] < j["min_age"]: flash(f"המשרה מיועדת מגיל {j['min_age']}.")
     elif j["max_age"] and u["age"] > j["max_age"]: flash(L(f"המשרה מיועדת עד גיל {j['max_age']}.", f"This job is for people up to age {j['max_age']}."))
     elif j["employer_id"] == u["id"]: flash("זו משרה שפרסמת בעצמך, ולכן אי אפשר להגיש אליה מועמדות.")
-    elif old and old["status"] != WITHDRAWN: flash("כבר הגשת מועמדות למשרה הזו.")
+    elif old and old["status"] != WITHDRAWN and old["rem"] != 2: flash("כבר הגשת מועמדות למשרה הזו.")
     elif hits_count("apply:%d" % u["id"], 3600) >= 30: flash("הגשת הרבה מועמדויות בשעה האחרונה. נסו שוב מאוחר יותר.")
     else:
         hit("apply:%d" % u["id"])
@@ -3953,8 +3959,8 @@ def employer():
 
 def employer_view(uid, emp, ef=None, eerr=""):
     drf = get_draft()
-    if drf and emp and not ef: return redirect("/employer/job/0")
-    if drf and not session.pop("draft_note", None):
+    if drf and emp and not ef and not session.get("draft_go"): session["draft_go"] = 1; return redirect("/employer/job/0")      # פעם אחת. אחר כך יש תזכורת בדף, כדי שאפשר יהיה להגיע למועמדים
+    if drf and not emp and not session.pop("draft_note", None):
         session["draft_note"] = 1
         flash("המשרה שלכם שמורה. עוד צעד אחד: כמה פרטים על העסק, ומיד אחר כך המשרה מחכה לפרסום.")
     kind = emp_kind(emp) if emp else (request.args.get("as") if request.args.get("as") in ACCOUNT_TYPES else
@@ -3976,7 +3982,8 @@ def employer_view(uid, emp, ef=None, eerr=""):
     st["branches"] = sum(1 for b in branches if b["active"])
     mine = {j["id"] for j in js}; views = {}
     if mine:      # צפיות ב-30 הימים האחרונים לכל משרה (מהמונים הקיימים, בלי מידע אישי על הצופים)
-        for r in q("SELECT k, SUM(n) n FROM stats WHERE d>=? AND k LIKE ? GROUP BY k", (il_day(time.time() - 29 * DAY), "jv:%")):
+        ks = ["jv:%d" % i for i in mine]
+        for r in q("SELECT k, SUM(n) n FROM stats WHERE d>=? AND k IN (%s) GROUP BY k" % ",".join("?" * len(ks)), (il_day(time.time() - 29 * DAY), *ks)):
             try: i = int(r["k"][3:])
             except ValueError: continue
             if i in mine: views[i] = int(r["n"] or 0)
@@ -3995,7 +4002,7 @@ def employer_view(uid, emp, ef=None, eerr=""):
     need_info = bool(emp) and kind == "business" and not (emp["branch_count"] and emp["category"])
     t = emp_tier(emp) if emp else ("private" if kind == "private" else "small")
     pd = bool(emp) and biz_paid(uid, emp); free1 = bool(emp) and not pd and first_free(uid)
-    return render_template("emp", emp=emp, js=js, st=st, paid=(not emp) or pd or free1, free1=free1, views=views, pay_on=PAY_ON,
+    return render_template("emp", drf=drf if emp else None, emp=emp, js=js, st=st, paid=(not emp) or pd or free1, free1=free1, views=views, pay_on=PAY_ON,
                            pro_until=(emp["pro_until"] or 0) if emp else 0, now_ts=time.time(), PRICE_BOOST=PRICE_BOOST, PRICE_PRO=PRICE_PRO,
                            price=amount_due(emp) if emp else price_now(t),
                            list_price=TIER_PRICES[t][1], launch=launch_on(t) and not (emp and emp["paid"]), upgrade=bool(emp and emp["paid"]), tier=t,
@@ -4074,7 +4081,11 @@ def drop_draft():
 def save_draft(f):
     data = {k: (v if k == "day" else v[0]) for k, v in f.to_dict(flat=False).items() if k != "_t"}
     drop_draft(); tok = secrets.token_urlsafe(18)
-    ex("INSERT INTO drafts(token, data) VALUES(?,?)", (tok, json.dumps(data, ensure_ascii=False)[:20000])); session["draft"] = tok
+    ex("INSERT INTO drafts(token, data) VALUES(?,?)", (tok, json.dumps(data, ensure_ascii=False)[:20000])); session["draft"] = tok; session.pop("draft_go", None)
+
+@app.route("/employer/draft/del", methods=["POST"])
+@need("employer")
+def draft_del(): drop_draft(); flash("הטיוטה נמחקה."); return redirect("/employer")
 
 def purge_stats(now=None):
     ex("DELETE FROM stats WHERE d<?", (il_day((now or time.time()) - 400 * 86400),))
@@ -4130,7 +4141,7 @@ def tell_changes(old):
     new = q("SELECT * FROM jobs WHERE id=?", (old["id"],), True); a, b = _terms(old), _terms(new)
     diff = [f"{k}: היה {a[k]}, עכשיו {b[k]}" for k in a if a[k] != b[k]]
     if not diff: return
-    rows = q("SELECT u.email, u.name, u.parent_email, a.status FROM apps a JOIN users u ON u.id=a.user_id WHERE a.job_id=? AND a.status IN (?,?) AND COALESCE(u.banned,0)=0", (old["id"], STATUSES[2], STATUSES[3]))
+    rows = q("SELECT u.email, u.name, u.parent_email, a.status FROM apps a JOIN users u ON u.id=a.user_id WHERE a.job_id=? AND a.status IN (?,?) AND COALESCE(a.rem,0)<2 AND COALESCE(u.banned,0)=0", (old["id"], STATUSES[2], STATUSES[3]))
     if not rows: return
     msg = "\n".join(diff) + "\n\nזה לא מה שסיכמתם? שאלו את המעסיק בצ'אט באתר, ספרו להורה, ואפשר גם לבטל את המועמדות.\n" + f"משהו לא בסדר? {site()}/support"
     out = [(r["email"], f"{BRAND} – התנאים במשרה השתנו: {new['title']}", f"היי {r['name'] or ''},\nהמעסיק שינה את התנאים במשרה \"{new['title']}\".\n{msg}\nהמועמדויות שלך: {site()}/me#apps") for r in rows]
@@ -4197,6 +4208,7 @@ def job_form(jid):
         if bm: ex("UPDATE employers SET flagged=1, review_flags=?, verified=0, verification_status='pending' WHERE user_id=?", (bm, uid))
         if jid and j["on_date"] and j["on_date"] < il_day(): ex("UPDATE jobs SET active=1 WHERE id=?", (jid,))      # עבודה שעברה וקיבלה תאריך חדש חוזרת לפעול
         if jid and j["on_date"] and j["on_date"] >= il_day() and j["on_date"] != od: ex("UPDATE apps SET rem=NULL WHERE job_id=?", (jid,))      # התאריך זז: התזכורת תישלח לפי התאריך החדש
+        if jid and j["on_date"] and j["on_date"] < il_day(): ex("UPDATE apps SET rem=2 WHERE job_id=?", (jid,))      # שייכים לתאריך הקודם
         if jid: ex(f"UPDATE jobs SET {cols} WHERE id=?", v + (jid,)); jx = jid; tell_changes(j)
         else: jx = ex("INSERT INTO jobs(title,city,jtype,wage,min_age,start_h,end_h,days,duration,no_exp,weekend,description,requirements,wage_period,days_per_week,phone,address,branch_id,max_age,on_date,vac,employer_id,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", v + (uid,))
         hit("job:%d" % uid)
@@ -4273,8 +4285,9 @@ def job_filled(jid):
     if j["hold"]: flash("המשרה בבדיקה של הצוות, ולכן אי אפשר לעדכן מועמדים כרגע."); return redirect("/employer#jobs")
     if not q("SELECT 1 FROM apps WHERE job_id=? AND status=?", (jid, STATUSES[3]), True): flash("קודם מסמנים את מי שהתקבל, ואז סוגרים את המשרה."); return redirect(f"/employer/job/{jid}/applicants")
     ex("UPDATE jobs SET active=0, paused=NULL WHERE id=?", (jid,)); out = []
-    for r in q("SELECT a.id, u.email, u.name, COALESCE(u.banned,0) ban FROM apps a JOIN users u ON u.id=a.user_id WHERE a.job_id=? AND a.status IN (?,?,?)", (jid, *STATUSES[:3])):
+    for r in q("SELECT a.id, a.status, u.id uid, u.email, u.name, u.parent_email, COALESCE(u.banned,0) ban FROM apps a JOIN users u ON u.id=a.user_id WHERE a.job_id=? AND a.status IN (?,?,?)", (jid, *STATUSES[:3])):
         if ex_n("UPDATE apps SET status=? WHERE id=? AND status IN (?,?,?)", (STATUSES[4], r["id"], *STATUSES[:3])) != 1 or r["ban"]: continue
+        if r["status"] == STATUSES[2]: out += parent_msgs([{**dict(r), "title": j["title"]}], "המשרה אוישה, ולכן הראיון כבר לא בתוקף.")
         out.append((r["email"], f"{BRAND} – המשרה אוישה: {j['title']}", f"היי {r['name'] or ''},\nהמעסיק מצא עובד/ת למשרה \"{j['title']}\", ולכן המועמדות שלך נסגרה. זה לא אומר שום דבר עליך.\nמשרות שפתוחות עכשיו: {site()}/jobs"))
     mail_many(out); flash("המשרה נסגרה, ומי שחיכה לתשובה מקבל על זה מייל."); return redirect(f"/employer/job/{jid}/applicants")
 
@@ -4317,13 +4330,13 @@ def notify_parent(a, status):
 @need("teen")
 def withdraw(aid):
     """בן/בת הנוער מבטל/ת מועמדות. המעסיק מקבל עדכון קצר."""
-    a = q("""SELECT a.id, a.status, a.told, j.title, j.employer_id, u.email FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=j.employer_id
+    a = q("""SELECT a.id, a.status, a.told, a.rem, j.title, j.employer_id, u.email FROM apps a JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=j.employer_id
              WHERE a.id=? AND a.user_id=?""", (aid, session["uid"]), True) or abort(404)
     if a["status"] in (WITHDRAWN, STATUSES[4]): return redirect("/me#apps")
     ex("UPDATE apps SET status=? WHERE id=?", (WITHDRAWN, aid))
     me_ = q("SELECT id uid, name, parent_email FROM users WHERE id=?", (session["uid"],), True)
-    big = a["status"] in (STATUSES[2], STATUSES[3])      # כבר קבעו ראיון או עבודה: המעסיק חייב לדעת
-    if big or not (a["told"] == 0 and a["status"] == STATUSES[0]) and not hits_count("wd:%d" % aid, 86400):      # מועמדות שהמעסיק עוד לא שמע עליה מתבטלת בשקט
+    big = a["status"] in (STATUSES[2], STATUSES[3]) and a["rem"] != 2      # כבר קבעו ראיון או עבודה: המעסיק חייב לדעת
+    if big or a["rem"] != 2 and not (a["told"] == 0 and a["status"] == STATUSES[0]) and not hits_count("wd:%d" % aid, 86400):      # מועמדות שהמעסיק עוד לא שמע עליה מתבטלת בשקט
         hit("wd:%d" % aid)
         what = "לא יגיע/תגיע לעבודה" if a["status"] == STATUSES[3] else "ביטל/ה את הראיון" if big else "ביטל/ה את המועמדות"
         mail_async(a["email"], f"{BRAND} – {'חשוב: ' + (me_['name'] or 'מועמד/ת') + ' ' + what if big else 'מועמדות בוטלה'}: {a['title']}",
@@ -4472,6 +4485,22 @@ def chat_report(aid):
                f"לתיק ולפעולות (סגירת השיחה, חסימה): {site()}/admin/case/{cid}")
     flash("הדיווח נשלח לצוות. נבדוק בהקדם. אם יש סכנה מיידית, התקשרו למשטרה (100)."); return redirect(f"/chat/{aid}")
 
+_HERE = {}      # מי נמצא עכשיו בשיחה: (שיחה, משתמש) -> מתי הדף שלו בדק לאחרונה אם יש הודעות
+def chat_here(aid, uid):
+    """הצד השני נמצא בשיחה עכשיו (הדף פתוח אצלו, או שכתב בשתי הדקות האחרונות), ולכן אין צורך במייל."""
+    return _HERE.get((aid, uid), 0) > time.time() - 45 or bool(q("SELECT 1 FROM messages WHERE app_id=? AND sender_id=? AND t>? LIMIT 1", (aid, uid, time.time() - 120), True))
+
+def chat_mails(now=None):
+    """הודעה שלא נשלח עליה מייל כי הצד השני היה בשיחה, ואחרי 5 דקות עוד לא נקראה: מייל אחד לכל שיחה."""
+    now = now or time.time(); done = set()
+    for r in q("""SELECT m.id, m.app_id, m.sender_id, m.seen, m.t, a.user_id, a.status, a.shut, j.hold, j.title, j.employer_id, e.business, u.name tname FROM messages m JOIN apps a ON a.id=m.app_id
+                  JOIN jobs j ON j.id=a.job_id JOIN employers e ON e.user_id=j.employer_id JOIN users u ON u.id=a.user_id WHERE m.told=0 ORDER BY m.id LIMIT 500"""):
+        if not r["seen"] and r["t"] > now - 300: continue
+        if ex_n("UPDATE messages SET told=1 WHERE id=? AND told=0", (r["id"],)) != 1 or r["seen"] or r["shut"] or r["hold"] or r["status"] == WITHDRAWN or (r["app_id"], r["sender_id"]) in done: continue
+        done.add((r["app_id"], r["sender_id"])); teen = r["sender_id"] == r["user_id"]; who = r["tname"] if teen else r["business"]
+        em = q("SELECT email FROM users WHERE id=? AND COALESCE(banned,0)=0", (r["employer_id"] if teen else r["user_id"],), True)
+        if em: mail_async(em["email"], f"{BRAND} – הודעה חדשה מ{who}", f"שלום!\nקיבלת הודעה חדשה מ{who} לגבי המשרה \"{r['title']}\".\nלקריאה ולתשובה: {site()}/chat/{r['app_id']}")
+
 @app.route("/chat/<int:aid>", methods=["GET", "POST"])
 def chat(aid):
     if not session.get("uid") and not session.get("admin"):
@@ -4487,6 +4516,12 @@ def chat(aid):
         elif hits_count("msg:%d" % uid, 3600) >= 60: err = "שלחתם הרבה הודעות בשעה האחרונה. נסו שוב בעוד קצת."
         elif chat_check(_recent_digits(aid, uid, body))[0]:
             kind, err = chat_check(_recent_digits(aid, uid, body)); stat("chat_block")
+            if kind == "risk" and uid == a["employer_id"]:      # שלוש הודעות מסוכנות ביממה מאותו מבוגר: השיחה נסגרת מיד, גם אם המנהל ישן
+                hit("riskby:%d" % aid)
+                if hits_count("riskby:%d" % aid, DAY) >= 3:
+                    ex("UPDATE apps SET shut=1 WHERE id=?", (aid,)); err = "הצוות שלנו סגר את השיחה הזו. שאלות? כתבו לנו בדף התמיכה."
+                    cid = add_case("auto", f"השיחה נסגרה אוטומטית: {a['title']} · {a['business']} · {a['tname']}", f"המעסיק ניסה לשלוח 3 הודעות מסוכנות ביממה. האחרונה: {body[:400]}", aid, a["job_id"], None, uid, chat_text(aid))
+                    mail_async(ADMIN_EMAIL, f"{BRAND} – ⚠ שיחה נסגרה אוטומטית ({a['business']})", f"המעסיק ניסה לשלוח 3 הודעות מסוכנות ביממה, ולכן השיחה עם {a['tname']} נסגרה.\nההודעה האחרונה: {body[:400]}\n\nלתיק, לפתיחת השיחה או לחסימה: {site()}/admin/case/{cid}")
             if kind == "risk" and hits_count("chatrisk:%d" % aid, 3600) < 1:      # מייל אחד לשעה לכל שיחה
                 hit("chatrisk:%d" % aid)
                 side = "בן/בת הנוער" if uid == a["user_id"] else "המעסיק"
@@ -4497,9 +4532,9 @@ def chat(aid):
         else:
             err = ""; hit("msg:%d" % uid)
             last = q("SELECT sender_id, seen FROM messages WHERE app_id=? ORDER BY id DESC LIMIT 1", (aid,), True)
-            ex("INSERT INTO messages(app_id, sender_id, body, t, seen) VALUES(?,?,?,?,0)", (aid, uid, body, time.time()))
-            if not (last and last["sender_id"] == uid and not last["seen"]):      # מייל אחד עד שקוראים, לא על כל הודעה
-                other = a["employer_id"] if uid == a["user_id"] else a["user_id"]
+            other = a["employer_id"] if uid == a["user_id"] else a["user_id"]; here = chat_here(aid, other)
+            ex("INSERT INTO messages(app_id, sender_id, body, t, seen, told) VALUES(?,?,?,?,0,?)", (aid, uid, body, time.time(), 0 if here else 1))
+            if not here and not (last and last["sender_id"] == uid and not last["seen"]):      # מייל אחד עד שקוראים, לא על כל הודעה
                 who = a["tname"] if uid == a["user_id"] else a["business"]
                 em = q("SELECT email FROM users WHERE id=?", (other,), True)
                 if em: mail_async(em["email"], f"{BRAND} – הודעה חדשה מ{who}",
@@ -4507,6 +4542,9 @@ def chat(aid):
         if request.form.get("ajax"): return ({"ok": not err, "err": tr(err) if err else ""}, 400 if err else 200)
         if err: flash(err)
         return redirect(f"/chat/{aid}#end")
+    if uid:
+        if len(_HERE) > 5000: _HERE.clear()
+        _HERE[(aid, uid)] = time.time()
     after = request.args.get("after", type=int)
     msgs = q("SELECT id, sender_id, body, t, seen FROM messages WHERE app_id=? AND id>? ORDER BY id", (aid, after or 0))
     if uid and any(m["sender_id"] != uid and not m["seen"] for m in msgs):      # כותבים למסד רק כשבאמת יש משהו חדש לסמן כנקרא
@@ -4617,7 +4655,7 @@ def admin_action(f):
         if u and (u["email"] or "").lower() in ADMINS: flash("אי אפשר לחסום מנהל."); return True
         refund_alert(n, "המשתמש נחסם והעסק שלו נמחק." if act == "ban" else "העסק נמחק על ידי המנהל.")
         tell_applicants("j.employer_id=? AND COALESCE(j.hold,0)<>2", (n,), "הצוות שלנו הסיר את המעסיק מהאתר")
-        if act == "ban": remember_ban(n)
+        if act == "ban": remember_ban(n); tell_employers(n, "החשבון שלו/ה באתר כבר לא פעיל")
         had = q("SELECT 1 FROM employers WHERE user_id=?", (n,), True)
         purge_jobs("employer_id=?", (n,))
         ex("DELETE FROM branches WHERE employer_id=?", (n,))
@@ -4905,6 +4943,7 @@ T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %
 {% if emp %}<div class="klass"><span class="tag {{ 'v' if size == 'enterprise' else '' }}">{{ SIZE_LABEL[size]|tr }}</span>{% if emp.branch_count %}<span class="tag">{{ 'סניף אחד' if emp.branch_count == '1' else emp.branch_count ~ ' סניפים' }}</span>{% endif %}<span class="tag {{ {'verified':'g','pending':'o','rejected':'p'}.get(vs,'') }}">{{ VLABEL[vs]|tr }}</span><span class="tag">תוכנית: {{ PLAN_LABEL.get(emp.subscription_plan or 'free', 'חינם')|tr }}</span></div>{% endif %}
 <p>{% if not emp %}בוחרים מי מגייס, עונים על כמה שאלות קצרות ומפרסמים את המשרה הראשונה.{% elif vs == 'verified' %}{% if priv %}החשבון מאומת.{% else %}העסק מאומת.{% endif %} משרות שעוברות את הבדיקה האוטומטית מתפרסמות מיד.{% elif vs == 'rejected' %}האימות לא אושר. אפשר לעדכן את הפרטים למטה, או לכתוב לנו בדף התמיכה.{% else %}{% if priv %}החשבון ממתין לאימות.{% else %}העסק ממתין לאימות.{% endif %} המשרות יתפרסמו אחרי אישור הצוות.{% endif %}</p></div>
 {% if emp %}<a class="btn" href="{{ '/employer/job/0' if paid else '/employer/pay' }}">{{ 'בקשת עזרה חדשה' if priv else 'פרסום משרה חדשה' }}</a>{% endif %}</section>
+{% if drf %}<div class="paybar"><div><b>יש משרה שהתחלתם ועוד לא פורסמה</b><br><span dir="auto">{{ drf.title }}</span></div><a class="btn sm" href="/employer/job/0">המשך לפרסום</a><form method="post" action="/employer/draft/del"><button class="btn sm ghost">מחיקת הטיוטה</button></form></div>{% endif %}
 {% if just_paid %}<div class="okline" role="status"><b>התשלום התקבל</b> <span>שלחנו לך אישור במייל. עכשיו אפשר לפרסם משרות.</span></div>{% endif %}
 {% if free1 %}<div class="pnote"><b>המשרה הראשונה בחינם.</b> <a href="/pricing"><u>המחירים</u></a></div>{% endif %}
 {% if emp and pro_until > now_ts %}<div class="pnote"><b>מנוי פרו פעיל עד {{ pro_until|dmy }}.</b> כל המשרות שלכם מקודמות בראש הרשימה.</div>{% elif emp and pay_on and not priv and js %}<div class="pnote">מנוי פרו: כל המשרות שלכם בראש הרשימה למשך חודש, ופרסום ללא הגבלה. {{ '%g'|format(PRICE_PRO) }} ₪. <a href="/employer/pro"><u>לפרטים</u></a></div>{% endif %}
@@ -5026,10 +5065,10 @@ const tq=new URLSearchParams(location.search).get('tpl'),tb=tq&&document.querySe
 
 T["applicants"] = """{% extends 'base' %}{% block c %}<div class="dash">{% include 'side' %}<div class="dm"><header class="jf-h"><a class="jf-back" href="/employer#jobs">→ חזרה</a><h1>{{j.title}}</h1>{% if aps %}<p class="jf-sub">{% if aps|length == 1 %}מועמד אחד{% else %}<b>{{ aps|length }}</b> מועמדים{% endif %}</p>{% endif %}</header>
 {% if aps|selectattr('status', 'equalto', STATUSES[3])|list and aps|selectattr('status', 'in', STATUSES[:3])|list %}<form class="paybar" method="post" action="/employer/job/{{j.id}}/filled" data-qconfirm data-q="לסגור את המשרה ולעדכן את כל מי שלא התקבל?"><div><b>מצאתם את מי שחיפשתם?</b><br><span>המשרה תרד מהאתר, ומי שעוד מחכה יקבל תשובה במייל.</span></div><button class="btn sm">סגירת המשרה</button></form>{% endif %}
-{% if aps %}<div class="aps">{% for a in aps %}<article class="ap"><div class="ap-hd"><div class="ap-id"><span class="av" aria-hidden="true">{{ (a.name or "?")[0]|upper }}</span><b class="ap-n">{{a.name}}</b><span class="ap-meta">גיל <b>{{a.age}}</b> · {{a.city|tr}} · הוגשה {{ a.created|ago }}</span></div>
+{% if aps %}<div class="aps">{% for a in aps %}<article class="ap"><div class="ap-hd"><div class="ap-id"><span class="av" aria-hidden="true">{{ (a.name or "?")[0]|upper }}</span><b class="ap-n">{{a.name}}</b><span class="ap-meta">{% if a.status in STATUSES %}גיל <b>{{a.age}}</b> · {{a.city|tr}} · {% endif %}הוגשה {{ a.created|ago }}</span></div>
 <div class="ap-act"><a class="btn sm" href="/chat/{{a.id}}">צ'אט{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a>
 {% if a.status not in STATUSES %}<span class="tag o">המועמדות בוטלה</span>{% else %}<form method="post" action="/employer/app/{{a.id}}" class="ap-st"><select name="status" aria-label="סטטוס המועמדות: {{a.name}}">{% for s in STATUSES %}<option {{'selected' if a.status==s}} value="{{s}}">{{s|tr}}</option>{% endfor %}</select><button class="btn sm ghost">עדכון</button></form>{% endif %}</div></div>
-{% if a.skills or a.experience or a.bio or a.message %}<dl class="ap-dl">{% if a.skills %}<div><dt>כישורים</dt><dd>{{a.skills}}</dd></div>{% endif %}{% if a.experience %}<div><dt>ניסיון</dt><dd dir="auto" style="white-space:pre-line">{{a.experience}}</dd></div>{% endif %}{% if a.bio %}<div><dt>על המועמד/ת</dt><dd dir="auto" style="white-space:pre-line">{{a.bio}}</dd></div>{% endif %}{% if a.message %}<div class="ap-msg"><dt>הודעה</dt><dd dir="auto" style="white-space:pre-line">{{a.message}}</dd></div>{% endif %}</dl>{% endif %}</article>{% endfor %}</div>
+{% if a.status in STATUSES and (a.skills or a.experience or a.bio or a.message) %}<dl class="ap-dl">{% if a.skills %}<div><dt>כישורים</dt><dd>{{a.skills}}</dd></div>{% endif %}{% if a.experience %}<div><dt>ניסיון</dt><dd dir="auto" style="white-space:pre-line">{{a.experience}}</dd></div>{% endif %}{% if a.bio %}<div><dt>על המועמד/ת</dt><dd dir="auto" style="white-space:pre-line">{{a.bio}}</dd></div>{% endif %}{% if a.message %}<div class="ap-msg"><dt>הודעה</dt><dd dir="auto" style="white-space:pre-line">{{a.message}}</dd></div>{% endif %}</dl>{% endif %}</article>{% endfor %}</div>
 {% else %}<div class="nores n-chat"><h2>עדיין אין מועמדים</h2><p>כשמישהו יגיש מועמדות, תקבלו מייל והיא תופיע כאן.</p></div>{% endif %}</div></div>{% endblock %}"""
 
 T["admin"] = """{% extends 'base' %}{% block c %}{% if not ok %}<div class="card narrow"><h1>ניהול</h1>
@@ -6841,6 +6880,10 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 ניסיון => Experience
 על המעסיק => About the employer
 דירוג => Rating
+יש משרה שהתחלתם ועוד לא פורסמה => You started a job that isn't published yet
+המשך לפרסום => Continue to publish
+מחיקת הטיוטה => Delete draft
+הטיוטה נמחקה. => Draft deleted.
 השינויים נשמרו, והמשרה נשארת באתר. => Changes saved. The job stays on the site.
 השעות של העבודה היום כבר עברו. בחרו שעות מאוחרות יותר או תאריך אחר. => The hours for today's job have already passed. Pick later hours or another date.
 למה לא אושרה: => Why it wasn't approved:
