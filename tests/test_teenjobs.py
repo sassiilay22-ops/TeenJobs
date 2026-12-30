@@ -68,7 +68,7 @@ def test_youth_law_validation(mod):
     with mod.app.test_request_context():
         assert not mod.validate_job(_job_form(mod))
         assert any("08:00" in e for e in mod.validate_job(_job_form(mod, min_age="15", start_h="7", end_h="11", jtype=mod.TYPES[0])))
-        assert any("22:00" in e for e in mod.validate_job(_job_form(mod, end_h="23")))
+        assert any("20:00" in e for e in mod.validate_job(_job_form(mod, end_h="21"))) and any("22:00" in e for e in mod.validate_job(_job_form(mod, end_h="23", vac="on")))
         assert any("8 שעות" in e for e in mod.validate_job(_job_form(mod, start_h="9", end_h="18")))
         assert any("מינימום" in e for e in mod.validate_job(_job_form(mod, wage="20")))
 
@@ -76,7 +76,7 @@ def test_job_templates_are_legal(mod):
     with mod.app.test_request_context():
         for k, x in mod.JOB_TPL.items():
             f = _job_form(mod, title=x["title"], jtype=x["jtype"], wage=str(x["wage"]), min_age=str(x["min_age"]), start_h=str(x["start_h"]),
-                          end_h=str(x["end_h"]), days_per_week=str(x["dpw"]), description=x["description"])
+                          end_h=str(x["end_h"]), days_per_week=str(x["dpw"]), description=x["description"], day=x["days"], vac="on" if x.get("vac") else "")
             assert not mod.validate_job(f), k
 
 # ---------- הרשמה, התחברות והגבלת קצב ----------

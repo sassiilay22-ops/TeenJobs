@@ -11,7 +11,7 @@ def day(mod, n): return mod.il_day(time.time() + n * 86400)
 
 def form(mod, **kw):
     f = dict(title="מלצרות בבית קפה", city="חיפה", jtype=mod.TYPES[5], wage="40", wage_period="hour", min_age="16", start_h="16", end_h="20", day="א",
-             days_per_week="2", duration=mod.DURS[0], description="הגשה ללקוחות בבית קפה שכונתי ונעים", requirements="")
+             days_per_week="2", duration=mod.DURS[0], description="הגשה ללקוחות בבית קפה שכונתי ונעים", requirements="", vac="on", sat="on")
     f.update(kw); return f
 
 @pytest.fixture(autouse=True)
@@ -101,10 +101,11 @@ def test_admin_fixes_birth_date(client, make, mod):
 # ---------- גיל 14 ועבודה עם תאריך ----------
 def test_age_14_only_in_vacations(mod):
     with mod.app.test_request_context("/"):
-        x = dict(min_age="14", jtype=mod.TYPES[0], wage="45"); assert any("חופשות" in e for e in mod.validate_job(form(mod, **x)))
-        assert not mod.validate_job(form(mod, vac="on", **x)) and not mod.validate_job(form(mod, **{**x, "min_age": "15"}))
+        x = dict(min_age="14", jtype=mod.TYPES[0], wage="45"); assert any("חופשות" in e for e in mod.validate_job(form(mod, vac="", **x)))
+        assert not mod.validate_job(form(mod, vac="on", **x)) and mod.validate_job(form(mod, vac="", **{**x, "min_age": "15"})) and not mod.validate_job(form(mod, **{**x, "min_age": "15"}))
 
-def test_one_time_job_needs_a_real_date(mod):
+def test_one_time_job_needs_a_real_date(mod, monkeypatch):
+    monkeypatch.setattr(mod, "il_hour", lambda: 8)      # שהבדיקה לא תלויה בשעה שבה מריצים אותה
     with mod.app.test_request_context("/"):
         bad = lambda d: [e for e in mod.validate_job(form(mod, duration=mod.DURS[1], on_date=d)) if "תאריך" in e or "חצי שנה" in e]
         assert bad("") and bad("2020-01-01") and bad("abc") and bad(day(mod, 300)) and not bad(day(mod, 0)) and not bad(day(mod, 30))

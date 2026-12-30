@@ -21,7 +21,10 @@ def test_max_age_validation():
 def test_max_age_saved_and_filtered(client, make):
     biz, uid = make.employer()
     e = client().login(biz, "employer")
-    r = e.post("/employer/job/0", _form(title="משרה עד גיל 17", max_age="17"))
+    e.post("/employer/job/0", _form(title="משרה בעסק", max_age="17"))
+    assert A.q("SELECT max_age FROM jobs WHERE title='משרה בעסק'", (), True)["max_age"] is None      # עסק לא מגביל גיל מלמעלה (הפליה)
+    A.ex("UPDATE employers SET account_type='private' WHERE user_id=?", (uid,))
+    r = e.post("/employer/job/0", _form(title="משרה עד גיל 17", max_age="17", jtype=A.TYPES[0], wage="45"))
     assert r.status_code in (200, 302)
     j = A.q("SELECT id, max_age FROM jobs WHERE title=?", ("משרה עד גיל 17",), True)
     assert j and j["max_age"] == 17

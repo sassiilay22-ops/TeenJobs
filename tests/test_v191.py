@@ -8,7 +8,7 @@ def _id(mod, e): return _one(mod, "SELECT id FROM users WHERE email=?", (e,))["i
 def day(mod, n): return mod.il_day(time.time() + n * DAY)
 def form(mod, **kw):
     f = dict(title="מלצרות בבית קפה", city="חיפה", jtype=mod.TYPES[5], wage="40", wage_period="hour", min_age="16", start_h="16", end_h="20", day="א",
-             days_per_week="2", duration=mod.DURS[0], description="הגשה ללקוחות בבית קפה שכונתי ונעים", requirements="")
+             days_per_week="2", duration=mod.DURS[0], description="הגשה ללקוחות בבית קפה שכונתי ונעים", requirements="", vac="on", sat="on")
     f.update(kw); return f
 
 @pytest.fixture(autouse=True)

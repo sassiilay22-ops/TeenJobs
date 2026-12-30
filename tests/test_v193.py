@@ -10,7 +10,7 @@ def _site(mod, monkeypatch): monkeypatch.setattr(mod, "site", lambda: H)
 TXT = "הגשה ללקוחות בבית קפה שכונתי ונעים"
 def form(mod, **k):
     return {**dict(title="מלצרית לבית קפה", city="חיפה", jtype=mod.TYPES[5], wage="40", wage_period="hour", min_age="16", start_h="9", end_h="15", day="ה", days_per_week="3",
-                   duration=mod.DURS[0], description=TXT, requirements="", no_exp="1", phone="", address=""), **k}
+                   duration=mod.DURS[0], description=TXT, requirements="", no_exp="1", vac="on", sat="on", phone="", address=""), **k}
 
 @pytest.fixture
 def biz(client, make, mod):

@@ -3,7 +3,7 @@ import subprocess, re, time, shutil
 import pytest
 
 JOB = {"title": "מלצר/ית לסניף בחיפה", "city": "חיפה", "jtype": "מלצרות", "wage": "40", "wage_period": "hour", "days_per_week": "3",
-       "min_age": "16", "start_h": "16", "end_h": "21", "day": ["א", "ג"], "duration": "קבועה", "no_exp": "on",
+       "min_age": "16", "start_h": "16", "end_h": "20", "day": ["א", "ג"], "duration": "קבועה", "no_exp": "on",
        "description": "הגשה ללקוחות ופינוי שולחנות בסניף שכונתי עם צוות צעיר.", "requirements": "", "phone": "", "address": ""}
 
 

@@ -5,7 +5,7 @@ BIZ = {"account_type": "business", "business": "הקפה של דנה", "city": "
 def biz(mod, **kw): return {**BIZ, "category": mod.BIZ_CATS[0], **kw}
 def form(mod, **kw):
     return {"title": "מלצרות בבית קפה", "city": "חיפה", "jtype": mod.TYPES[5], "wage": "40", "wage_period": "hour", "min_age": "16", "start_h": "9", "end_h": "15", "days_per_week": "2", "day": ["ה"],
-            "duration": mod.DURS[0], "description": "הגשה ללקוחות בבית קפה שכונתי ונעים", "requirements": "", **kw}
+            "duration": mod.DURS[0], "description": "הגשה ללקוחות בבית קפה שכונתי ונעים", "requirements": "", "vac": "on", **kw}
 def apply(mod, client, make, jid, status=None, **u):
     e = make.user(**u); t = client(ip="10.189.1.%d" % (jid % 250)).login(e, "teen"); t.post(f"/apply/{jid}", {"message": "אשמח לעבוד אצלכם"})
     a = mod.q("SELECT a.id, a.user_id FROM apps a JOIN users u ON u.id=a.user_id WHERE u.email=? AND a.job_id=?", (e, jid), True)
@@ -93,7 +93,7 @@ def test_weekly_hours_for_minors(mod):
         assert bad(start_h="8", end_h="16", days_per_week="6") and not bad(start_h="8", end_h="16", days_per_week="5") and not bad(start_h="8", end_h="16", days_per_week="6", min_age="18")
 
 def test_changed_terms_are_mailed(client, make, mod, sent):
-    e, uid = make.employer(); j = make.job(uid); _, _, u1 = apply(mod, client, make, j, status=mod.STATUSES[3], name="מתקבלת"); mod.ex("UPDATE users SET parent_email='parent189@t.test' WHERE id=?", (u1,)); apply(mod, client, make, j, name="ממתין")
+    e, uid = make.employer(); j = make.job(uid); mod.ex("UPDATE jobs SET vac=1 WHERE id=?", (j,)); _, _, u1 = apply(mod, client, make, j, status=mod.STATUSES[3], name="מתקבלת"); mod.ex("UPDATE users SET parent_email='parent189@t.test' WHERE id=?", (u1,)); apply(mod, client, make, j, name="ממתין")
     c = client(ip="10.189.8.1").login(e, "employer"); sent.clear(); c.post(f"/employer/job/{j}", form(mod, wage="45")); m = [x for x in sent if "השתנו" in x[1]]
     assert len(m) == 2 and all("היה 40 ₪ לשעה, עכשיו 45 ₪ לשעה" in b and "שעות" not in b.split("\n\n")[0].replace("לשעה", "") for _, _, b in m) and "parent189@t.test" in [x[0] for x in m]
     sent.clear(); c.post(f"/employer/job/{j}", form(mod, wage="45", description="הגשה ללקוחות בבית קפה שכונתי ונעים מאוד")); assert not [x for x in sent if "השתנו" in x[1]]

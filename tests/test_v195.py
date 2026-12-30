@@ -26,6 +26,7 @@ def test_live_chat_sends_no_mail_per_message(P, sent, mod):
     assert not sent
 
 def test_unread_after_leaving_still_gets_one_mail(P, sent, mod):
+    mod.ex("UPDATE messages SET told=1")      # הודעות שנשארו מבדיקות אחרות
     P.c.get(f"/chat/{P.aid}"); sent.clear(); P.say(P.b, "הודעה ראשונה"); P.say(P.b, "הודעה שנייה"); assert not sent
     mod.chat_mails(); assert not sent
     mod.chat_mails(time.time() + 400); assert len(to(sent, P.teen)) == 1 and f"/chat/{P.aid}" in sent[0][2]; mod.chat_mails(time.time() + 900); assert len(sent) == 1
@@ -48,7 +49,7 @@ def test_draft_does_not_lock_the_dashboard(P, client, mod):
 def test_redated_job_is_a_new_round(P, sent, mod):
     day = lambda n: mod.il_day(time.time() + n * 86400); mod.ex("UPDATE jobs SET on_date=?, duration=?, active=0 WHERE id=?", (day(-3), mod.DURS[1], P.job)); mod.ex("UPDATE apps SET status=?, hired=1 WHERE id=?", (mod.STATUSES[3], P.aid))
     j = mod.q("SELECT * FROM jobs WHERE id=?", (P.job,), True); sent.clear()
-    r = P.b.post(f"/employer/job/{P.job}", dict(title=j["title"], city=j["city"], jtype=j["jtype"], wage="40", wage_period="hour", min_age="16", start_h="9", end_h="15", days_per_week="2", duration=mod.DURS[1], on_date=day(5), description=j["description"], requirements="", no_exp="on"))
+    r = P.b.post(f"/employer/job/{P.job}", dict(title=j["title"], city=j["city"], jtype=j["jtype"], wage="40", wage_period="hour", min_age="16", start_h="9", end_h="15", days_per_week="2", duration=mod.DURS[1], on_date=day(5), description=j["description"], requirements="", no_exp="on", vac="on", sat="on"))
     assert r.status_code == 302 and mod.q("SELECT on_date FROM jobs WHERE id=?", (P.job,), True)["on_date"] == day(5); assert not to(sent, P.teen) and not to(sent, P.mom)
     mod.ex("UPDATE jobs SET approved=1, active=1 WHERE id=?", (P.job,)); assert "משמרות קרובות" not in P.c.get("/me").text
     h = P.c.get(f"/job/{P.job}").text; assert f'action="/apply/{P.job}"' in h and f'action="/rate/{P.job}"' in h

@@ -47,7 +47,7 @@ def test_private_registration_flow(client, make, mod):
     assert mod.TYPES[0] in form and "מטבח ופיצה" not in form and "משרה של אדם פרטי" in form
     c.post("/employer/job/0", _job(mod, jtype="מטבח ופיצה"))             # עבודת עסק – נחסמת לאדם פרטי
     assert not mod.q("SELECT 1 FROM jobs WHERE employer_id=?", (uid,), True)
-    c.post("/employer/job/0", _job(mod, title="בייביסיטר לשני ילדים", jtype=mod.TYPES[0], min_age="15", start_h="16", end_h="19",
+    c.post("/employer/job/0", _job(mod, title="בייביסיטר לשני ילדים", jtype=mod.TYPES[0], min_age="16", start_h="16", end_h="19",
                                     description="שמירה על שני ילדים אחרי הגן, משחקים וארוחת ערב קלה"))
     j = mod.q("SELECT * FROM jobs WHERE employer_id=?", (uid,), True)
     assert j and j["branch_id"] is None and j["approved"] == 0         # אדם פרטי לא מאומת: תמיד בדיקה ידנית
