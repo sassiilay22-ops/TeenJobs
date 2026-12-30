@@ -2,7 +2,7 @@
 זו טיוטה שנכתבה לפי החוק, ולא ייעוץ משפטי: לפני שפותחים את האתר עורך דין צריך לעבור עליה.
 כששינוי חשוב נכנס לתנאים, מעדכנים את TERMS_DATE. כל המשתמשים הקיימים יתבקשו לאשר את הנוסח החדש."""
 
-TERMS_DATE = "2026-12-30"
+TERMS_DATE = "2026-12-30.2"
 TERMS_SHOWN = ("30 בדצמבר 2026", "30 December 2026")
 
 _SUP = '<a href="/support"><u>דף התמיכה</u></a>', '<a href="/support"><u>support page</u></a>'
@@ -30,8 +30,8 @@ TERMS = [
     ("minors", "מתחת לגיל 18", "Under 18", [
         ("ההרשמה היא מגיל 14. מתחת לגיל 18 נרשמים רק אחרי שהורה או אפוטרופוס יודע על זה ומסכים לתנאים.",
          "You must be at least 14 to sign up. Under 18, you sign up only after a parent or guardian knows about it and agrees to these terms."),
-        ("מתחת לגיל 16 צריך להוסיף לפרופיל אימייל של הורה לפני שמגישים מועמדות. ההורה מקבל על זה מייל, ויכול להסיר את הכתובת שלו.",
-         "Under 16, you must add a parent's email to your profile before you apply. The parent gets an email about it and can remove their address."),
+        ("מתחת לגיל 16 צריך להוסיף לפרופיל אימייל של הורה לפני שמגישים מועמדות. אפשר להגיש רק אחרי שההורה מאשר בלחיצה במייל. ההורה יכול לבטל בכל רגע, ואז אי אפשר להגיש מועמדויות חדשות.",
+         "Under 16, you must add a parent's email to your profile before you apply. You can apply only after the parent approves with one click in the email. The parent can cancel at any time, and then no new applications can be sent."),
         ("הורה יכול לבקש מאיתנו לראות את המידע של הילד או הילדה, לתקן אותו או לסגור את החשבון. פונים דרך %s, ואנחנו מוודאים שמדובר בהורה." % _SUP[0],
          "A parent can ask us to see or correct their child's information, or to close the account. Write to us on the %s, and we will verify that you are the parent." % _SUP[1]),
         ("לפני ראיון או עבודה מספרים להורה לאן הולכים, מי המעסיק ומתי חוזרים.",

@@ -224,6 +224,7 @@ EMP_COLS = [("employers", "account_type TEXT CHECK (account_type IN ('business',
             ("jobs", "checked INTEGER"),         # 1 = הצוות אישר את המשרה אחרי דיווח, אז דיווח אחד כבר לא מוריד אותה
             ("jobs", "on_date TEXT"),            # התאריך של עבודה חד-פעמית
             ("jobs", "vac INTEGER"),             # 1 = המעסיק הצהיר שהעבודה רק בחופשות בית הספר (חובה כשהגיל המינימלי 14)
+            ("users", "parent_ok TEXT"),         # 19.8: התאריך שבו ההורה (parent_email) אישר בלחיצה במייל. ריק = עוד לא אישר
             ("jobs", "sat INTEGER"),             # 19.6: 1 = העבודה בשבת מיועדת רק למי שיום המנוחה השבועי שלו הוא יום אחר
             ("users", "terms_v TEXT"),           # 19.6: איזה נוסח של תנאי השימוש המשתמש אישר (TERMS_DATE). ריק = צריך לבקש אישור מחדש
             ("jobs", "why TEXT"),                # 19.3: למה המשרה לא אושרה. המעסיק רואה את זה
@@ -435,7 +436,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "19.7"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "19.8"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -695,9 +696,10 @@ def fmt_phone(p):
 
 NAME_RX = re.compile(r"[A-Za-z\u0590-\u05FF][A-Za-z\u0590-\u05FF'\"׳״\- ]{0,38}[A-Za-z\u0590-\u05FF'׳.]")
 def name_ok(n):
-    """שם או כינוי: אותיות בעברית/אנגלית (ורווח, מקף, גרש), 2–40 תווים, ולא הקלדה אקראית."""
+    """שם או כינוי: אותיות בעברית/אנגלית (ורווח, מקף, גרש), 2–40 תווים, ולא הקשה אקראית ברורה.
+    שמות לא עוברים את מודל השפה: הוא דחה שמות אמיתיים כמו דניאל, אחמד, פאטמה, יצחק וסבטלנה (19.8)."""
     n = " ".join((n or "").split())
-    return bool(NAME_RX.fullmatch(n)) and not junk(n, 2)
+    return bool(NAME_RX.fullmatch(n)) and not junk(n, 2, False)
 
 def text_ok(t, min_letters=3):
     """טקסט חופשי לא חובה: ריק זה בסדר, אחרת חייב להיראות כמו מילים אמיתיות."""
@@ -723,7 +725,7 @@ def other_err(f, name, label):
 
 _FINAL_MID = re.compile("[ךםןףץ](?=[א-ת])")          # אות סופית באמצע מילה – סימן מובהק להקלדה אקראית
 _CONSONANTS = re.compile("[b-df-hj-np-tv-xzB-DF-HJ-NP-TV-XZ]{6,}")
-def junk(text, min_letters=2):
+def junk(text, min_letters=2, model=True):
     """True כשהטקסט נראה כמו הקלדה אקראית ולא כמו מילים אמיתיות (סינון חינמי, לפני ה-AI)."""
     t = (text or "").strip()
     letters = re.findall("[A-Za-zא-ת]", t)
@@ -733,7 +735,7 @@ def junk(text, min_letters=2):
     words = re.findall("[A-Za-z]{2,}|[א-ת]{2,}", t)
     hard = sum(1 for w in words if _mash(w))                                        # הקשה אקראית מובהקת
     hard += len(re.findall("[א-ת][A-Za-z]|[A-Za-z][א-ת]|[A-Za-zא-ת]\\d{3,}", t))     # עברית, אנגלית ומספרים דבוקים זה לזה
-    soft = sum(1 for w in words if len(w) >= 4 and not _mash(w) and _unlikely(w))   # רצף אותיות שלא דומה לשפה אמיתית
+    soft = sum(1 for w in words if model and len(w) >= 4 and not _mash(w) and _unlikely(w))   # רצף אותיות שלא דומה לשפה אמיתית
     return (hard > 0 and hard >= len(words) * 0.3) or (hard + soft > 0 and (hard + soft) * 2 > len(words))
 
 _LM = {}
@@ -759,8 +761,9 @@ def _unlikely(w):
     if w in m["known"]: return False
     he = "א" <= w[0] <= "ת"; c, n = m["he" if he else "en"]
     s = "^" + w + "$"
-    score = sum(math.log((c.get(s[i:i + 2], 0) + 0.2) / n) for i in range(len(s) - 1)) / (len(s) - 1)
-    return score < (-6.4 if he else -6.9)       # הספים כוונו על דוגמאות: 25 מ-26 ג'יבריש נחסמו, 0 מ-66 שמות אמיתיים
+    k = 100000 / n      # גודל קבוע: אחרת כל טקסט שמוסיפים לאתר מזיז את הסף
+    score = sum(math.log((c.get(s[i:i + 2], 0) * k + 0.2) / 100000) for i in range(len(s) - 1)) / (len(s) - 1)
+    return score < (-7.2 if he else -7.7)       # 19.8: כוון על 154 שמות, 19 מילים של עסקים ו-30 דוגמאות של הקלדה אקראית
 
 # word list that teaches the model what real Hebrew/English job and business words look like
 _VOCAB = """טכנאי טכנאית מקדונלדס פארם סופר קראטה סטארטאפ קפה מסעדה מסעדת פיצה פיצריה המבורגר בורגר שווארמה פלאפל חומוס סושי גלידה גלידריה מאפה מאפייה קונדיטוריה בייקרי קייטרינג מלצר מלצרית ברמן ברמנית שף טבח טבחית שוטף כלים קופאי קופאית מוכר מוכרת מוכרן מוכרנית סדרן סדרנית מחסנאי מחסן שליח שליחה שליחויות קורקינט אופניים אופנוע דוג ווקר דוגווקר כלבים חתולים וטרינר חיות בייביסיטר שמרטף שמרטפית ילדים תינוקות פעוטון גננת סייעת מטפלת קייטנה מדריך מדריכה צופים תנועת נוער חוג חוגים מתמטיקה אנגלית פיזיקה כימיה מחשבים תכנות מורה פרטי שיעורים תגבור בגרות מציל בריכה שחייה כדורגל כדורסל טניס ג'ודו כושר חדר מכון סטודיו יוגה פילאטיס ריקוד מוזיקה גיטרה פסנתר תופים צלם צילום וידאו עריכה גרפיקה עיצוב אינסטגרם טיקטוק פייסבוק יוטיוב אתר אינטרנט שיווק מכירות טלמרקטינג מוקד שירות לקוחות משרד מזכירה פקיד פקידה קבלה ניקיון נקיון גינון גינה דשא השקיה צביעה שיפוצים הובלות אריזה סבלות מחסנים מפעל ייצור חקלאות קטיף משתלה פרחים חנות בגדים נעליים אופנה תכשיטים צעצועים ספרים קוסמטיקה מספרה מעצב שיער ציפורניים קניון סופרמרקט מרכול מכולת קיוסק פיצוציה תחנת דלק שטיפת רכבים מוסך חשמלאי אינסטלטור נגר מסגר טכנולוגיה הייטק חברה עסק עסקים שותפות עמותה מועצה עירייה מתנס ספרייה מוזיאון קולנוע תיאטרון אולם אירועים חתונות ימי הולדת הפעלות ליצן קוסם דיג'יי הגברה תאורה שופרסל רמי לוי ויקטורי יוחננוף טיב טעם ארומה גרג לנדוור רולדין קופיקס אילנס ברגר קינג ברגרס דומינוס האט קסטרו פוקס רנואר זארה גולף איקאה אייס הום סנטר עזריאלי דיזנגוף תל אביב ירושלים חיפה אילת נתניה חדרה עפולה טבריה צפת נהריה עכו כרמיאל קריות אשקלון רחובות רמלה לוד חולון בת ים גבעתיים רמת השרון הוד כפר יונה זכרון קיסריה כהן מזרחי פרץ ביטון דהן אברהם פרידמן יוסי דוד משה דני רון נועה מאיה שירה תמר יעל מיכל אחראי אחראית רציני רצינית חרוץ זמין גמיש משמרות ערב בוקר צהריים סופש חופשות קיץ פסח חנוכה סוכות שכר טיפים בונוס נסיעות הכשרה ניסיון דרוש דרושה דרושים מחפשים עוזר עוזרת סיוע עזרה קשישים סבא סבתא קניות בישול כביסה גיהוץ סידור ארגון ארכיון הקלדה תרגום כתיבה עריכת סרטונים משחקים גיימינג מחשב טלפונים סלולר תיקון מעבדה אופטיקה משקפיים מרפאה קליניקה פיזיותרפיה רוקחות בית מרקחת נודלס פלייס הולמס אקספרס מרקט סנטר פיטנס ספורט קלאב לאונג' בוטיק גורמה דליקטסן טייק אוויי משלוחים
@@ -1863,7 +1866,7 @@ HELP = [
   "בחופשות הרשמיות של בית הספר מגיל 14, בעבודה קלה. בשנת הלימודים מגיל 16, אחרי הלימודים ועד 20:00.", "During official school holidays from 14, in light work. During the school year from 16, after school and until 20:00.",
   [("/guides/working-age", "מאיזה גיל מותר לעבוד", "Working age")], 6),
  (r"הור(?:ים|ה)|אמא|אבא|parent|\bmom\b|\bdad\b",
-  "מתחת לגיל 18 נרשמים רק כשההורים יודעים ומסכימים. מתחת לגיל 16 חייבים להוסיף בפרופיל אימייל של הורה, ומגיל 16 זו בחירה. ההורה יקבל עדכון כשמזמינים אתכם לראיון או כשהתקבלתם.", "Under 18, you sign up only when your parents know and agree. Under 16 you must add a parent's email in your profile; from 16 it is optional. Your parent will hear when you're invited to an interview or hired.",
+  "מתחת לגיל 18 נרשמים רק כשההורים יודעים ומסכימים. מתחת לגיל 16 חייבים להוסיף בפרופיל אימייל של הורה, וההורה צריך לאשר בלחיצה לפני שמגישים. מגיל 16 זו בחירה. ההורה יקבל עדכון כשמזמינים אתכם לראיון או כשהתקבלתם.", "Under 18, you sign up only when your parents know and agree. Under 16 you must add a parent's email in your profile, and the parent must approve with one click before you apply. From 16 it is optional. Your parent will hear when you're invited to an interview or hired.",
   [("/me#edit", "הוספת אימייל של הורה", "Add a parent's email")], 4),
  (r"אמין|אמיתי|מאומת|בטוח|verified|trust|legit|safe",
   "כל משרה נבדקת לפני פרסום, ומעסיק שעבר אימות מסומן \"מעסיק מאומת\". ועדיין: מספרים להורה לאן הולכים, ונפגשים במקום העבודה או במקום ציבורי.", "Every job is checked before it goes live, and verified employers are marked. Still: tell a parent where you're going, and meet at the workplace or in public.",
@@ -2220,7 +2223,7 @@ def job(jid):
     where = L(f" ב{j['city']}", f" in {EX.get(j['city'], j['city'])}") if j["city"] in CITY_URL else ""
     desc = L(f"{j['title']}{where} אצל {j['business']}{', מגיל %d' % j['min_age'] if j['min_age'] else ''}. ",
              f"{j['title']}{where} at {j['business']}{', from age %d' % j['min_age'] if j['min_age'] else ''}. ") + cut(j["description"], 110)
-    return render_template("job", j=j, rv=rv, ap=ap, emp=emp, more=more, celebrate=session.pop("celebrate", None), raw=True, rawd=True, myr=myr, can_rate=can_rate, draft_msg=session.pop("amsg", ""),
+    return render_template("job", j=j, rv=rv, ap=ap, emp=emp, more=more, celebrate=session.pop("celebrate", None), raw=True, rawd=True, myr=myr, can_rate=can_rate, draft_msg=session.get("amsg", "") if parent_wait(cur_user()) else session.pop("amsg", ""),
                            title=f"{j['title']}{where} – {j['business']}", desc=desc, ld=None if closed else job_ld(j), closed=closed, noindex=closed)
 
 # ===================== נתיבים: משתמשים =====================
@@ -2917,7 +2920,7 @@ def account_export():
     if not uid or not cur_user(): return redirect("/login?next=/account")
     rows = lambda sql: [dict(r) for r in q(sql, (uid,))]
     data = {"site": BRAND, "date": il_day(),
-            "profile": rows("SELECT email, name, age, born, city, skills, experience, bio, parent_email, terms_at, terms_v FROM users WHERE id=?"),
+            "profile": rows("SELECT email, name, age, born, city, skills, experience, bio, parent_email, parent_ok, terms_at, terms_v FROM users WHERE id=?"),
             "business": rows("SELECT business, city, about, contact_email, instagram, video, reg_no, account_type, branch_count, category FROM employers WHERE user_id=?"),
             "branches": rows("SELECT name, city, address, phone, active FROM branches WHERE employer_id=?"),
             "jobs": rows("SELECT title, city, jtype, wage, wage_period, min_age, max_age, start_h, end_h, days, duration, on_date, description, requirements, phone, address, active, created FROM jobs WHERE employer_id=?"),
@@ -2973,18 +2976,41 @@ def me_page():
             perr = "מי שמקבל/ת מיילים בכתובת הזו ביקש/ה שלא נשלח לשם עדכונים. השאירו את השדה ריק, או כתבו כתובת אחרת." if age >= 16 else "ההורה ביקש שלא נשלח מיילים לכתובת הזו. דברו עם ההורים, וכתבו כתובת אחרת שהם מסכימים לה."
         if not perr and not pe and age < 16: perr = "מתחת לגיל 16 צריך לכתוב אימייל של הורה."
         if perr: return me_view(uid, f, perr), 400      # מה שהוקלד נשאר בטופס, והשגיאה מוצגת לידו
-        ex("UPDATE users SET name=?,age=?,born=?,city=?,skills=?,experience=?,bio=?,parent_email=? WHERE id=?",
-           (f["name"][:40], age, born, pick(f, "city", CITIES), f.get("skills", "")[:300], f.get("experience", "")[:1000], f.get("bio", "")[:1000], pe or None, uid))
-        if pe and pe != (me_row["parent_email"] or "") and hits_count("parent:%d" % uid, 86400) < 3:
-            hit("parent:%d" % uid)
-            mail_async(pe, f"{BRAND} – {f['name'][:40]} הוסיף/ה אותך כהורה",
-                       f"שלום,\n{f['name'][:40]} מחפש/ת עבודה ב-{BRAND} (אתר עבודות לבני נוער) והוסיף/ה את האימייל שלך כהורה.\n"
-                       "מעכשיו תקבלו מייל קצר כשמזמינים אותו/ה לראיון עבודה או כשהוא/היא מתקבל/ת לעבודה – לא יותר מזה.\n\n"
-                       + (f"מתחת לגיל 16 אי אפשר להגיש מועמדות באתר בלי אימייל של הורה. לא מסכימים? הסירו את האימייל בקישור למטה, ואי אפשר יהיה להגיש עם הכתובת הזו.\nמה חשוב לדעת: {site()}/terms#minors\n\n" if age < 16 else "") +
-                       f"לא מכירים את {f['name'][:40]} או לא רוצים לקבל את המיילים? להסרה בלחיצה: {site()}/parent/stop/{_parent_ser().dumps([uid, pe])}")
-        flash("הפרופיל נשמר.")
+        ex("UPDATE users SET name=?,age=?,born=?,city=?,skills=?,experience=?,bio=?,parent_ok=CASE WHEN parent_email=? THEN parent_ok END,parent_email=? WHERE id=?",      # הורה אחר = צריך אישור חדש
+           (f["name"][:40], age, born, pick(f, "city", CITIES), f.get("skills", "")[:300], f.get("experience", "")[:1000], f.get("bio", "")[:1000], pe, pe or None, uid))
+        note = "הפרופיל נשמר."
+        if pe and pe != (me_row["parent_email"] or ""):
+            sent = parent_mail(uid, f["name"][:40], pe, age < 16)
+            if age < 16: note = "הפרופיל נשמר. שלחנו להורה מייל עם כפתור אישור. אחרי שההורה מאשר אפשר להגיש מועמדות." if sent else "הפרופיל נשמר, אבל כבר שלחנו היום כמה מיילים להורה. מחר אפשר לשלוח שוב מהאזור האישי."
+        flash(note)
         return redirect(safe_path(session.pop("after_me", "")) or "/me")
     return me_view(uid)
+
+def parent_mail(uid, name, pe, kid):
+    """המייל הראשון להורה. מתחת לגיל 16 יש בו גם כפתור אישור, ובלי האישור אי אפשר להגיש מועמדות. עד 3 ביום. מחזיר אם נשלח."""
+    if hits_count("parent:%d" % uid, 86400) >= 3: return False
+    hit("parent:%d" % uid)
+    if kid:
+        mail_async(pe, f"{BRAND} – {name} צריך/ה את האישור שלך כדי לחפש עבודה",
+                   f"שלום,\n{name} נרשם/ה ל-{BRAND}, לוח משרות לבני נוער, וכתב/ה שזה האימייל של ההורה.\n"
+                   "מתחת לגיל 16 אפשר להגיש מועמדות באתר רק אחרי שהורה או אפוטרופוס מאשר.\n"
+                   "אחרי האישור נשלח לך מייל קצר רק כשיש זימון לראיון, קבלה לעבודה או שינוי בהם.\n\n"
+                   f"לדף האישור: {site()}/parent/ok/{_parent_ok_ser().dumps([uid, pe])}\n\n"
+                   f"לא מסכימים או לא מכירים? אפשר פשוט להתעלם, ובלי אישור לא תישלח אף מועמדות. \nלהסרת הכתובת שלך: {site()}/parent/stop/{_parent_ser().dumps([uid, pe])}")
+        return True
+    mail_async(pe, f"{BRAND} – {name} הוסיף/ה אותך כהורה",
+               f"שלום,\n{name} מחפש/ת עבודה ב-{BRAND} (אתר עבודות לבני נוער) והוסיף/ה את האימייל שלך כהורה.\n"
+               "מעכשיו תקבלו מייל קצר כשמזמינים אותו/ה לראיון עבודה או כשהוא/היא מתקבל/ת לעבודה – לא יותר מזה.\n\n"
+               f"לא מכירים את {name} או לא רוצים לקבל את המיילים?\nלהסרה בלחיצה: {site()}/parent/stop/{_parent_ser().dumps([uid, pe])}")
+    return True
+
+@app.route("/me/parent", methods=["POST"])
+@need("teen")
+def parent_again():
+    """שליחה חוזרת של בקשת האישור להורה."""
+    u = cur_user()
+    if parent_wait(u): flash("שלחנו שוב. אם המייל לא הגיע, כדאי לבדוק גם בספאם." if parent_mail(u["id"], (u["name"] or "")[:40], u["parent_email"], True) else "כבר שלחנו היום כמה מיילים להורה. אפשר לשלוח שוב מחר.")
+    return redirect("/me")
 
 def me_view(uid, pf=None, perr=""):
     u = cur_user()
@@ -3064,7 +3090,10 @@ def surprise():          # "תפתיע אותי": משרה פתוחה אקראי
 def no_parent(u):
     """מתחת לגיל 16 אי אפשר להגיש מועמדות בלי אימייל של הורה (19.7)."""
     return bool(u and u["born"] and age_of(u["born"]) < 16 and not u["parent_email"])
-app.jinja_env.globals["no_parent"] = no_parent
+def parent_wait(u):
+    """מתחת לגיל 16, יש אימייל של הורה, וההורה עוד לא אישר (19.8)."""
+    return bool(u and u["born"] and age_of(u["born"]) < 16 and u["parent_email"] and not u["parent_ok"])
+app.jinja_env.globals.update(no_parent=no_parent, parent_wait=parent_wait)
 
 @app.route("/apply/<int:jid>", methods=["POST"])
 @need("teen")
@@ -3073,6 +3102,7 @@ def apply(jid):
     j = q("SELECT * FROM jobs WHERE id=? AND active=1 AND approved=1", (jid,), True) or abort(404)
     if not u["born"]: session["after_me"] = f"/job/{jid}"; flash("כדי להגיש מועמדות יש להשלים תאריך לידה בפרופיל."); return redirect("/me#edit")
     if no_parent(u): session["after_me"] = f"/job/{jid}#apply"; session["amsg"] = request.form.get("message", "")[:500]; flash("מתחת לגיל 16 צריך להוסיף לפרופיל אימייל של הורה לפני שמגישים מועמדות."); return redirect("/me#edit")
+    if parent_wait(u): session["amsg"] = request.form.get("message", "")[:500]; flash("אפשר להגיש רק אחרי שההורה לוחץ על כפתור האישור במייל."); return redirect(f"/job/{jid}#apply")
     bad = free_text_err(request.form.get("message", ""), NO_CONTACT_APPLY)
     if bad: session["amsg"] = request.form.get("message", "")[:500]; flash(bad); return redirect(f"/job/{jid}#apply")
     if not text_ok(request.form.get("message", ""), 2):
@@ -3194,9 +3224,9 @@ def alert_add():
 def alert_del(aid):
     ex("DELETE FROM alerts WHERE id=? AND user_id=?", (aid, session["uid"])); flash("ההתראה נמחקה."); return redirect("/me#alerts")
 
-def sure(head, msg, btn):
+def sure(head, msg, btn, links=False):
     """קישור מהמייל שמשנה משהו: קודם שואלים, והשינוי קורה רק בלחיצה. תוכנות שסורקות מיילים פותחות כל קישור לבד, וכך ביטלו התראות בלי שאף אחד ביקש."""
-    return render_template("sure", head=head, msg=msg, btn=btn, title=head, noindex=True, canon=site() + "/")
+    return render_template("sure", head=head, msg=msg, btn=btn, links=links, title=head, noindex=True, canon=site() + "/")
 
 @app.route("/alerts/off/<tok>", methods=["GET", "POST"])
 def alert_off(tok):
@@ -4380,15 +4410,33 @@ def job_filled(jid):
 
 def _parent_ser(): return URLSafeTimedSerializer(app.secret_key, salt="parent-stop")
 
+def _parent_ok_ser(): return URLSafeTimedSerializer(app.secret_key, salt="parent-ok")
+
+@app.route("/parent/ok/<tok>", methods=["GET", "POST"])
+def parent_approve(tok):
+    """ההורה מאשר לנער/ה מתחת לגיל 16 להגיש מועמדויות. הקישור מתאים רק לכתובת שאליה נשלח, ותקף 30 יום."""
+    try: uid, em = _parent_ok_ser().loads(tok, max_age=30 * 86400)
+    except (BadData, ValueError, TypeError): uid, em = 0, ""
+    u = uid and q("SELECT id, name, email, parent_ok FROM users WHERE id=? AND parent_email=? AND COALESCE(banned,0)=0", (int(uid), em), True)
+    if not u: flash("הקישור כבר לא בתוקף. אפשר לבקש מהילד או מהילדה לשלוח מייל חדש מהאזור האישי."); return redirect("/")
+    if u["parent_ok"]: flash("כבר אישרת. תודה!"); return redirect("/")
+    n = u["name"] or ""
+    if request.method == "GET":
+        return sure("אישור הורה", L(f"בלחיצה על הכפתור אני מאשר/ת שאני הורה או אפוטרופוס של {n}, שקראתי את תנאי השימוש ומדיניות הפרטיות, ושאני מסכים/ה להרשמה ולהגשת מועמדויות לעבודה באתר. אפשר לבטל בכל רגע מהקישור במייל.",
+                    f"By clicking the button I confirm that I am a parent or guardian of {n}, that I have read the terms of use and the privacy policy, and that I agree to {n} signing up and applying for jobs on this site. I can cancel at any time using the link in the email."), "אני ההורה ואני מאשר/ת", links=True)
+    if ex_n("UPDATE users SET parent_ok=? WHERE id=? AND parent_email=? AND parent_ok IS NULL", (il_day(), int(uid), em)):
+        mail_async(u["email"], f"{BRAND} – ההורה אישר, אפשר להגיש מועמדות", f"שלום {n},\nקיבלנו את האישור של ההורה. מעכשיו אפשר להגיש מועמדות למשרות באתר.\n\nלחיפוש משרות: {site()}/jobs")
+    flash("תודה, האישור נשמר. נעדכן אותך במייל כשיהיה זימון לראיון או קבלה לעבודה."); return redirect("/")
+
 @app.route("/parent/stop/<tok>", methods=["GET", "POST"])
 def parent_stop(tok):
     """קישור ההסרה שנשלח להורה: מוחק את האימייל שלו מהפרופיל של הנער/ה."""
     try: uid, em = _parent_ser().loads(tok, max_age=3 * 365 * 86400)
     except (BadData, ValueError, TypeError): flash("הקישור אינו תקין."); return redirect("/")
-    if request.method == "GET": return sure("הפסקת המיילים", "לא נשלח לכתובת הזו יותר עדכונים על ראיונות ועל קבלה לעבודה. מתחת לגיל 16 אי אפשר להגיש מועמדויות חדשות בלי אימייל של הורה.", "הסרת האימייל שלי")
+    if request.method == "GET": return sure("הפסקת המיילים", "לא נשלח לכתובת הזו יותר עדכונים על ראיונות ועל קבלה לעבודה. מתחת לגיל 16 אי אפשר להגיש מועמדויות חדשות בלי אישור של הורה.", "הסרת האימייל שלי")
     k, t = "noparent:%d" % int(uid), _tag("noparent", em); old = get_setting(k) or ""      # נשמרת חתימה, לא הכתובת: כדי שאי אפשר יהיה להוסיף אותה שוב
     if t not in old and q("SELECT 1 FROM users WHERE id=?", (int(uid),), True): put_setting(k, (old + " " + t).strip()[-2000:])
-    ex("UPDATE users SET parent_email=NULL WHERE id=? AND parent_email=?", (int(uid), em)); ex("DELETE FROM mailq WHERE addr=?", (em,))
+    ex("UPDATE users SET parent_email=NULL, parent_ok=NULL WHERE id=? AND parent_email=?", (int(uid), em)); ex("DELETE FROM mailq WHERE addr=?", (em,))
     flash("הוסר. לא יישלחו אליך יותר מיילים על המשתמש הזה."); return redirect("/")
 
 def notify_parent(a, status):
@@ -4957,7 +5005,7 @@ T["forgot"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>�
 <form class="f" method="post"><div><label>אימייל</label><input type="email" name="email" dir="ltr" autocomplete="email" inputmode="email" maxlength="120" autocapitalize="none" spellcheck="false" required autofocus></div><button class="btn">שליחת קישור</button></form>
 <p class="mut"><a href="/login"><u>חזרה להתחברות</u></a></p></div>{% endblock %}"""
 
-T["sure"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>{{ head|tr }}</h1><p>{{ msg|tr }}</p>
+T["sure"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>{{ head|tr }}</h1><p>{{ msg|tr }}</p>{% if links %}<p class="sm"><a href="/terms" target="_blank" rel="noopener"><u>תנאי שימוש</u></a> · <a href="/privacy" target="_blank" rel="noopener"><u>מדיניות פרטיות</u></a></p>{% endif %}
 <form class="f" method="post"><button class="btn">{{ btn|tr }}</button></form><p class="mut sm"><a href="/"><u>חזרה לדף הבית</u></a></p></div>{% endblock %}"""
 
 T["reset"] = """{% extends 'base' %}{% block c %}<div class="card narrow"><h1>סיסמה חדשה</h1>
@@ -4999,6 +5047,7 @@ T["me"] = """{% extends 'base' %}{% block c %}<div class="dash">{% include 'side
 {% if missing %}<div class="ms"><span>חסר בפרופיל:</span> {% for m in missing %}<a href="#edit" data-open="edit">{{m|tr}}</a>{% endfor %}</div>{% endif %}</div>
 <div class="pr" style="--p:{{ pct }}" role="img" aria-label="{{ 'הפרופיל מלא' if pct == 100 else 'השלמת הפרופיל' }}"><span><b>{{ pct }}%</b><span>פרופיל</span></span></div></section>
 <div class="kpg"><a class="st" href="#apps"><small>מועמדויות שנשלחו</small><b>{{ aps|length }}</b><svg class="i"><use href="#i-send"/></svg></a><a class="st" href="#apps"><small>זימונים לראיון</small><b>{{ counts[STATUSES[2]] }}</b><svg class="i"><use href="#i-chat"/></svg></a><a class="st" href="#saved"><small>משרות שמורות</small><b>{{ favs|length }}</b><svg class="i"><use href="#i-heart"/></svg></a><a class="st" href="#alerts"><small>התראות פעילות</small><b>{{ alerts|length }}</b><svg class="i"><use href="#i-bell"/></svg></a></div>
+{% if parent_wait(me) %}<div class="card pwait"><p><b>מחכים לאישור של ההורה.</b> שלחנו מייל אל <bdi dir="ltr">{{ me.parent_email }}</bdi>. מתחת לגיל 16 אפשר להגיש מועמדות רק אחרי שההורה לוחץ על כפתור האישור במייל. הכתובת לא נכונה? <a href="#edit" data-open="edit"><u>אפשר לשנות אותה בפרופיל</u></a></p><form method="post" action="/me/parent" data-once><button class="btn sm">שליחת המייל להורה שוב</button></form></div>{% endif %}
 <h2 id="apps">סטטוס המועמדויות</h2><div class="track">{% for a in aps %}{% set k = STATUSES.index(a.status) if a.status in STATUSES else 5 %}
 <div class="tr s{{ k if k < 5 else 'x' }}"><div class="top"><span><a href="/job/{{a.job_id}}"><b>{{a.title}}</b></a> <span class="mut sm">{{a.business}} · נשלחה {{ a.created|ago }}</span></span><span><span class="stx">{{ ('נשלחה' if a.status == STATUSES[0] else a.status)|tr|replace('!', '') }}</span><a class="lk" href="/chat/{{a.id}}">צ'אט עם המעסיק{% if a.unread %} <span class="badge">{{a.unread}}</span>{% endif %}</a>{% if a.status not in (STATUSES[4], WITHDRAWN) %} <form class="wd" method="post" action="/apps/{{a.id}}/withdraw" data-qconfirm data-q="לבטל את המועמדות למשרה הזו?"><button class="lk" aria-label="ביטול המועמדות: {{a.title}}">ביטול</button></form>{% endif %}</span></div>
 {% if k < 4 %}<ol class="stp" aria-hidden="true">{% for s in ['נשלחה', STATUSES[1], STATUSES[2], STATUSES[3]] %}<li{{ ' class=on' if loop.index0 <= k }}>{{ s|tr|replace('!', '') }}</li>{% endfor %}</ol>{% endif %}</div>
@@ -5020,8 +5069,8 @@ T["me"] = """{% extends 'base' %}{% block c %}<div class="dash">{% include 'side
 <div><label>ניסיון תעסוקתי (אם יש)</label><textarea name="experience" maxlength="1000">{{v.experience or ''}}</textarea></div>
 <div><label>קצת עליי</label><textarea name="bio" maxlength="1000">{{v.bio or ''}}</textarea></div>
 {% set kid = me.born and me.age and me.age < 16 %}<div><label for="pe">{% if kid %}אימייל של הורה{% elif me.born %}אימייל של הורה (לא חובה){% else %}אימייל של הורה (חובה מתחת לגיל 16){% endif %}</label><input id="pe" type="email" name="parent_email"{{ ' required' if kid }} maxlength="120" dir="ltr" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{v.parent_email or ''}}" placeholder="parent@example.com">
-<small class="mut">ההורה יקבל מייל קצר רק כשמזמינים אותך לראיון או כשמתקבלים לעבודה. {% if kid %}מתחת לגיל 16 זה חובה כדי להגיש מועמדות.{% else %}אפשר להסיר בכל רגע.{% endif %}</small></div>
-<small class="mut">לא מציגים טלפון או כתובת. אל תכתבו אותם בפרופיל.</small><small class="mut">בלי תאריך לידה ועיר אי אפשר להגיש מועמדות, ומתחת לגיל 16 צריך גם אימייל של הורה. כל השאר לא חובה. מעסיק רואה את הפרופיל רק אחרי שהגשתם אליו. <a href="/privacy#notice"><u>מה עושים עם המידע</u></a></small><button class="btn" style="justify-self:start">שמירה</button></form></details></div></div>{% endblock %}"""
+<small class="mut">ההורה יקבל מייל קצר רק כשמזמינים אותך לראיון או כשמתקבלים לעבודה. {% if kid %}מתחת לגיל 16 אפשר להגיש מועמדות רק אחרי שההורה מאשר במייל. אם מחליפים כתובת, צריך אישור חדש.{% else %}אפשר להסיר בכל רגע.{% endif %}</small></div>
+<small class="mut">לא מציגים טלפון או כתובת. אל תכתבו אותם בפרופיל.</small><small class="mut">בלי תאריך לידה ועיר אי אפשר להגיש מועמדות, ומתחת לגיל 16 צריך גם אישור של הורה במייל. כל השאר לא חובה. מעסיק רואה את הפרופיל רק אחרי שהגשתם אליו. <a href="/privacy#notice"><u>מה עושים עם המידע</u></a></small><button class="btn" style="justify-self:start">שמירה</button></form></details></div></div>{% endblock %}"""
 
 T["emp"] = """{% extends 'base' %}{% block c %}{% set priv = kind == 'private' %}
 {% macro brf(b) %}<div class="grid"><div><label>שם הסניף</label><input name="name" required minlength="2" maxlength="60" value="{{ b.name or '' }}" placeholder="למשל: סניף הרצליה פיתוח"></div>
@@ -5502,6 +5551,7 @@ T["job"] = """{% extends 'base' %}{% block c %}{% set age_no = mode == 'teen' an
 {% elif age_no %}<div class="agew" role="note"><span><b>המשרה הזו לא מתאימה לגיל שלך.</b> {{ ('Ages %d to %d.' if lang == 'en' else 'היא מיועדת לגילאי %d עד %d.')|format(j.min_age or 14, j.max_age) if j.max_age else ('From age %d.' if lang == 'en' else 'היא מיועדת מגיל %d.')|format(j.min_age) }} <a href="/jobs?age={{me.age}}"><u>משרות שמתאימות לך</u></a></span></div>
 {% elif mode=='teen' and not me.born %}<p><b>כדי להגיש מועמדות חסר תאריך הלידה שלך בפרופיל.</b></p><a class="btn lg" href="/me#edit" style="width:100%">השלמת הפרופיל</a>
 {% elif mode=='teen' and no_parent(me) %}<p><b>מתחת לגיל 16 צריך להוסיף אימייל של הורה לפני שמגישים.</b></p><a class="btn lg" href="/me#edit" style="width:100%">הוספת אימייל של הורה</a>
+{% elif mode=='teen' and parent_wait(me) %}<p><b>מחכים לאישור של ההורה.</b></p><p class="mut sm">שלחנו מייל עם כפתור אישור. אחרי הלחיצה אפשר להגיש כאן.</p><form method="post" action="/me/parent" data-once><button class="btn lg">שליחת המייל להורה שוב</button></form>
 {% elif mode=='teen' %}<form class="f" method="post" action="/apply/{{j.id}}" data-once><textarea name="message" maxlength="500" placeholder="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)" aria-label="הודעה קצרה למעסיק (לא לכתוב טלפון/כתובת)">{{ draft_msg }}</textarea><button class="btn lg">שליחת מועמדות</button></form>
 {% elif not me %}<a class="btn lg" href="/login?next=/job/{{j.id}}" style="width:100%">התחברו כדי להגיש מועמדות</a><p class="mut sm" style="margin:10px 0 0">אין לכם חשבון? <a href="/register?role=teen&next=/job/{{j.id}}"><u>להרשמה</u></a></p>
 {% else %}<p class="mut"><a href="/switch/teen?next=/job/{{j.id}}"><u>עברו לחשבון נוער</u></a> כדי להגיש מועמדות.</p>{% endif %}
@@ -5601,7 +5651,7 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 {% for s in LG.secs %}<section class="lgl-s" id="{{ s.id }}"><h2>{{ s.h }}</h2><ul>{% for p in s.ps %}<li>{{ p|safe }}</li>{% endfor %}</ul></section>{% endfor %}
 <section class="lgl-s" id="owner"><h2>מי מפעיל את האתר</h2>{% if OWNER %}<ul>{% for k, v in OWNER %}<li>{{ k|tr }}: <b><bdi>{{ v }}</bdi></b></li>{% endfor %}</ul>{% endif %}<p>לכל פנייה: <a href="/support"><u>תמיכה ויצירת קשר</u></a></p></section>
 <p class="mut sm lgl-x">ראו גם: <a href="/privacy"><u>מדיניות פרטיות</u></a> · <a href="/cancel"><u>ביטול עסקה</u></a> · <a href="/support"><u>תמיכה ויצירת קשר</u></a></p></div></div>
-{% elif page=='privacy' %}<div class="lgl"><header class="lgl-h"><h1>מדיניות פרטיות</h1><p class="lead">כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><p class="mut">עודכן: דצמבר 2026</p></header><aside class="lgl-toc" aria-label="בדף הזה"><b>בדף הזה</b><ol><li><a href="#notice">חובה או בחירה</a></li><li><a href="#collect">איזה מידע אנחנו אוספים</a></li><li><a href="#who">מי רואה את המידע</a></li><li><a href="#vendors">שירותים חיצוניים שמקבלים מידע</a></li><li><a href="#minors">קטינים</a></li><li><a href="#delete">כמה זמן שומרים ואיך מוחקים</a></li><li><a href="#security">אבטחה</a></li><li><a href="#contact">יצירת קשר</a></li></ol></aside><div class="lgl-b"><section class="lgl-tldr"><h2>בקצרה</h2><ul><li>איננו מוכרים מידע, ואין באתר עוגיות פרסום או מעקב.</li><li>מעסיק רואה את הפרופיל שלכם רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>פרטי כרטיס האשראי לא מגיעים אלינו. התשלום מתבצע ב-PayPal.</li><li>בהגדרות החשבון אפשר להוריד קובץ עם המידע שלכם, או למחוק את החשבון. מה נמחק ומה נשמר כתוב למטה.</li></ul></section><section class="lgl-s" id="notice"><h2>חובה או בחירה</h2><ul><li>שום חוק לא מחייב אתכם למסור לנו מידע. זו בחירה שלכם.</li><li>בלי שם ואימייל אי אפשר לפתוח חשבון. בלי תאריך לידה ועיר, ומתחת לגיל 16 גם בלי אימייל של הורה, אי אפשר להגיש מועמדות. בלי פרטי עסק ומשרה אי אפשר לפרסם. כל השאר לא חובה.</li><li>המידע משמש להפעלת החשבון, להעברת מועמדות למעסיק שבחרתם, לבדיקת משרות ועסקים, לשמירה על בטיחות, לשליחת עדכונים ולטיפול בתשלומים.</li><li>יש לכם זכות לראות את המידע עליכם ולבקש לתקן או למחוק אותו (סעיפים 13 ו-14 לחוק הגנת הפרטיות). אפשר גם להתלונן ברשות להגנת הפרטיות.</li></ul><p>מי אחראי על המידע:</p>{% if OWNER %}<ul>{% for k, v in OWNER %}<li>{{ k|tr }}: <b><bdi>{{ v }}</bdi></b></li>{% endfor %}</ul>{% endif %}<p>לכל פנייה: <a href="/support"><u>תמיכה ויצירת קשר</u></a></p></section><section class="lgl-s" id="collect"><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, תאריך לידה, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>אימייל של הורה, חובה מתחת לגיל 16 ובחירה מגיל 16: ההורה מקבל מייל כשמזמינים אתכם לראיון או כשאתם מתקבלים לעבודה, ויכול להסיר את עצמו בלחיצה.</li><li>הודעות בצ'אט: נשמרות באתר. מסנן אוטומטי חוסם פרטי קשר, קללות והודעות שלא בטוחות לבני נוער, ועל הודעות מסוכנות מנהל האתר מקבל עדכון.</li><li>סטטיסטיקה: כמה דפים נצפו בכל יום ומאיזה אתר הגיעו אלינו (למשל Google). רק מספרים, בלי עוגיות ובלי לשמור מי גלש.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>עסק יכול להוסיף אימייל, אינסטגרם וסרטון. הם מופיעים במשרות שלו אחרי בדיקה.</li><li>צ'אט העזרה עונה תשובות מוכנות מתוך האתר. השאלות לא נשמרות ולא נשלחות לאף אחד.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפות התצוגה (מצב כהה או בהיר, אפשרויות נגישות ועצירת התנועה ברקע) והמשרות שבחרתם להשוואה, שנשמרות בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul></section><section class="lgl-s" id="who"><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה, והאימייל והאינסטגרם של העסק, מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם פרטי, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו. את השם המלא, אם כתבתם אותו, הוא רואה רק אם קיבל אתכם לעבודה.</li><li>דירוג ותגובה שכתבתם על מקום עבודה מוצגים לכולם עם השם הפרטי שלכם.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul></section><section class="lgl-s" id="vendors"><h2>שירותים חיצוניים שמקבלים מידע</h2><ul><li>Render (אחסון האתר) ו-Supabase (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li><li>Cloudflare: רשת ההגנה ש-Render עובד דרכה. כל כניסה לאתר עוברת בה, ולכן היא רואה את כתובת ה-IP שלכם.</li><li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>YouTube ו-TikTok: רק אם לוחצים על סרטון בדף משרה. אז הסרטון נטען מהם, והם רואים את כתובת ה-IP שלכם.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google (התחברות): כשנכנסים עם Google, אנחנו מקבלים רק שם, כתובת אימייל ומזהה חשבון. לא מקבלים סיסמה, אנשי קשר או מידע אחר.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער.</li></ul></section><section class="lgl-s" id="minors"><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 נרשמים רק כשההורים יודעים ומסכימים, ומומלץ לספר להם על כל עבודה וראיון.</li><li>הורה יכול לבקש לראות, לתקן או למחוק את המידע של הילד או הילדה דרך דף התמיכה. קודם נוודא שמדובר בהורה.</li></ul></section><section class="lgl-s" id="delete"><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>חשבון שלא נכנסו אליו שנתיים נמחק עם כל המידע שלו, 30 יום אחרי שנשלח על זה מייל. כניסה אחת לאתר מבטלת את המחיקה. חשבון של עסק ששילם או שיש לו משרה פעילה לא נמחק לבד.</li><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון, ואז הפרופיל, המועמדויות, המשרות, השמירות, הדירוגים וההתראות נמחקים מיד. מה שנשמר אחרי המחיקה כתוב בשורות הבאות.</li><li>כשמעסיק מוחק משרה, המועמדויות והשיחות שלה נמחקות אחרי 30 יום. מייל נשמר רק עד שהוא נשלח, ואם השליחה נכשלת עד 4 ימים, כדי לנסות שוב.</li><li>אם שיחה או משרה דווחו, או שהמסנן חסם הודעה מסוכנת, עותק נשמר אצל הצוות עד שנה, גם אם אחד הצדדים מוחק את החשבון. כך אפשר לטפל בפגיעה.</li><li>עסק שנחסם: שם העסק, מספר העוסק והטלפונים שלו נשמרים כדי לזהות אם הוא נרשם שוב.</li><li>מידע שנמחק יכול להישאר בעותק הגיבוי של האתר עד שהגיבוי מוחלף. הגיבוי משמש רק לשחזור אחרי תקלה.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul></section><section class="lgl-s" id="security"><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, והחיבור לאתר מוצפן (HTTPS).</li></ul></section><section class="lgl-s" id="contact"><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul></section>
+{% elif page=='privacy' %}<div class="lgl"><header class="lgl-h"><h1>מדיניות פרטיות</h1><p class="lead">כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח.</p><p class="mut">עודכן: דצמבר 2026</p></header><aside class="lgl-toc" aria-label="בדף הזה"><b>בדף הזה</b><ol><li><a href="#notice">חובה או בחירה</a></li><li><a href="#collect">איזה מידע אנחנו אוספים</a></li><li><a href="#who">מי רואה את המידע</a></li><li><a href="#vendors">שירותים חיצוניים שמקבלים מידע</a></li><li><a href="#minors">קטינים</a></li><li><a href="#delete">כמה זמן שומרים ואיך מוחקים</a></li><li><a href="#security">אבטחה</a></li><li><a href="#contact">יצירת קשר</a></li></ol></aside><div class="lgl-b"><section class="lgl-tldr"><h2>בקצרה</h2><ul><li>איננו מוכרים מידע, ואין באתר עוגיות פרסום או מעקב.</li><li>מעסיק רואה את הפרופיל שלכם רק אחרי שהגשתם מועמדות למשרה שלו.</li><li>פרטי כרטיס האשראי לא מגיעים אלינו. התשלום מתבצע ב-PayPal.</li><li>בהגדרות החשבון אפשר להוריד קובץ עם המידע שלכם, או למחוק את החשבון. מה נמחק ומה נשמר כתוב למטה.</li></ul></section><section class="lgl-s" id="notice"><h2>חובה או בחירה</h2><ul><li>שום חוק לא מחייב אתכם למסור לנו מידע. זו בחירה שלכם.</li><li>בלי שם ואימייל אי אפשר לפתוח חשבון. בלי תאריך לידה ועיר, ומתחת לגיל 16 גם בלי אישור של הורה במייל, אי אפשר להגיש מועמדות. בלי פרטי עסק ומשרה אי אפשר לפרסם. כל השאר לא חובה.</li><li>המידע משמש להפעלת החשבון, להעברת מועמדות למעסיק שבחרתם, לבדיקת משרות ועסקים, לשמירה על בטיחות, לשליחת עדכונים ולטיפול בתשלומים.</li><li>יש לכם זכות לראות את המידע עליכם ולבקש לתקן או למחוק אותו (סעיפים 13 ו-14 לחוק הגנת הפרטיות). אפשר גם להתלונן ברשות להגנת הפרטיות.</li></ul><p>מי אחראי על המידע:</p>{% if OWNER %}<ul>{% for k, v in OWNER %}<li>{{ k|tr }}: <b><bdi>{{ v }}</bdi></b></li>{% endfor %}</ul>{% endif %}<p>לכל פנייה: <a href="/support"><u>תמיכה ויצירת קשר</u></a></p></section><section class="lgl-s" id="collect"><h2>איזה מידע אנחנו אוספים</h2><ul><li>בני נוער: אימייל, שם, תאריך לידה, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים.</li><li>אימייל של הורה, חובה מתחת לגיל 16 ובחירה מגיל 16. מתחת לגיל 16 ההורה מאשר בלחיצה, ואנחנו שומרים את תאריך האישור. ההורה מקבל מייל כשמזמינים אתכם לראיון או כשאתם מתקבלים לעבודה, ויכול להסיר את עצמו בלחיצה.</li><li>הודעות בצ'אט: נשמרות באתר. מסנן אוטומטי חוסם פרטי קשר, קללות והודעות שלא בטוחות לבני נוער, ועל הודעות מסוכנות מנהל האתר מקבל עדכון.</li><li>סטטיסטיקה: כמה דפים נצפו בכל יום ומאיזה אתר הגיעו אלינו (למשל Google). רק מספרים, בלי עוגיות ובלי לשמור מי גלש.</li><li>מעסיקים: אימייל, שם העסק, עיר, תיאור, מספר עוסק, ופרטי המשרות כולל טלפון וכתובת אם הוזנו.</li><li>עסק יכול להוסיף אימייל, אינסטגרם וסרטון. הם מופיעים במשרות שלו אחרי בדיקה.</li><li>צ'אט העזרה עונה תשובות מוכנות מתוך האתר. השאלות לא נשמרות ולא נשלחות לאף אחד.</li><li>תשלומים: מספר ההזמנה, הסכום, הסטטוס והאימייל של חשבון PayPal שממנו שולם. פרטי כרטיס האשראי לא מגיעים אלינו.</li><li>מידע טכני: עוגיית התחברות אחת (הכרחית), והעדפות התצוגה (מצב כהה או בהיר, אפשרויות נגישות ועצירת התנועה ברקע) והמשרות שבחרתם להשוואה, שנשמרות בדפדפן שלכם. כדי לחסום ניסיונות פריצה נשמר זמנית מזהה מוצפן של כתובת IP או אימייל, ונמחק אחרי יממה. אין באתר עוגיות פרסום או מעקב.</li></ul></section><section class="lgl-s" id="who"><h2>מי רואה את המידע</h2><ul><li>משרות מוצגות לכולם. הטלפון והכתובת של משרה, והאימייל והאינסטגרם של העסק, מוצגים רק למשתמשים מחוברים.</li><li>מעסיק רואה את הפרופיל שלכם (שם פרטי, גיל, עיר, כישורים, ניסיון, קצת עליי וההודעה) רק אחרי שהגשתם מועמדות למשרה שלו. את השם המלא, אם כתבתם אותו, הוא רואה רק אם קיבל אתכם לעבודה.</li><li>דירוג ותגובה שכתבתם על מקום עבודה מוצגים לכולם עם השם הפרטי שלכם.</li><li>מנהל האתר רואה את המידע כדי לבדוק משרות ועסקים, לטפל בדיווחים ולשמור על הבטיחות.</li><li>איננו מוכרים מידע ואיננו משתמשים בו לפרסום.</li></ul></section><section class="lgl-s" id="vendors"><h2>שירותים חיצוניים שמקבלים מידע</h2><ul><li>Render (אחסון האתר) ו-Supabase (מסד הנתונים): כל המידע באתר נשמר אצלם, בשרתים מחוץ לישראל.</li><li>Cloudflare: רשת ההגנה ש-Render עובד דרכה. כל כניסה לאתר עוברת בה, ולכן היא רואה את כתובת ה-IP שלכם.</li><li>Brevo: שליחת מיילים (קוד כניסה, איפוס סיסמה, עדכונים והתראות). מקבל את האימייל ואת תוכן ההודעה.</li><li>YouTube ו-TikTok: רק אם לוחצים על סרטון בדף משרה. אז הסרטון נטען מהם, והם רואים את כתובת ה-IP שלכם.</li><li>PayPal: תשלום של עסקים. התשלום מתבצע אצלם, לפי מדיניות הפרטיות של PayPal.</li><li>Google (התחברות): כשנכנסים עם Google, אנחנו מקבלים רק שם, כתובת אימייל ומזהה חשבון. לא מקבלים סיסמה, אנשי קשר או מידע אחר.</li><li>data.gov.il (רשם החברות): כשעסק מזין מספר עוסק, האתר בודק אותו במאגר הממשלתי הפתוח.</li><li>Anthropic (Claude): כשהבדיקה האוטומטית פעילה, תוכן המשרה ופרטי העסק נשלחים לבדיקת בטיחות. לא נשלחים אימייל או טלפון של בני נוער.</li></ul></section><section class="lgl-s" id="minors"><h2>קטינים</h2><ul><li>האתר מיועד לגילאי 14–21. מתחת לגיל 18 נרשמים רק כשההורים יודעים ומסכימים, ומומלץ לספר להם על כל עבודה וראיון.</li><li>הורה יכול לבקש לראות, לתקן או למחוק את המידע של הילד או הילדה דרך דף התמיכה. קודם נוודא שמדובר בהורה.</li></ul></section><section class="lgl-s" id="delete"><h2>כמה זמן שומרים ואיך מוחקים</h2><ul><li>חשבון שלא נכנסו אליו שנתיים נמחק עם כל המידע שלו, 30 יום אחרי שנשלח על זה מייל. כניסה אחת לאתר מבטלת את המחיקה. חשבון של עסק ששילם או שיש לו משרה פעילה לא נמחק לבד.</li><li>המידע נשמר כל עוד החשבון קיים. בהגדרות החשבון אפשר למחוק את החשבון, ואז הפרופיל, המועמדויות, המשרות, השמירות, הדירוגים וההתראות נמחקים מיד. מה שנשמר אחרי המחיקה כתוב בשורות הבאות.</li><li>כשמעסיק מוחק משרה, המועמדויות והשיחות שלה נמחקות אחרי 30 יום. מייל נשמר רק עד שהוא נשלח, ואם השליחה נכשלת עד 4 ימים, כדי לנסות שוב.</li><li>אם שיחה או משרה דווחו, או שהמסנן חסם הודעה מסוכנת, עותק נשמר אצל הצוות עד שנה, גם אם אחד הצדדים מוחק את החשבון. כך אפשר לטפל בפגיעה.</li><li>עסק שנחסם: שם העסק, מספר העוסק והטלפונים שלו נשמרים כדי לזהות אם הוא נרשם שוב.</li><li>מידע שנמחק יכול להישאר בעותק הגיבוי של האתר עד שהגיבוי מוחלף. הגיבוי משמש רק לשחזור אחרי תקלה.</li><li>רשומות תשלום נשמרות גם אחרי מחיקת חשבון, כפי שנדרש לפי דיני מס והנהלת חשבונות.</li><li>אפשר לראות ולתקן את הפרטים שלכם באזור האישי, ולבקש עותק של המידע או תיקון שלו דרך דף התמיכה.</li></ul></section><section class="lgl-s" id="security"><h2>אבטחה</h2><ul><li>הסיסמאות נשמרות מוצפנות, והחיבור לאתר מוצפן (HTTPS).</li></ul></section><section class="lgl-s" id="contact"><h2>יצירת קשר</h2><ul><li>לכל שאלה או בקשה בנושא פרטיות: <a href="/support">דף התמיכה ויצירת קשר</a>.</li></ul></section>
 <p class="mut sm lgl-x">ראו גם: <a href="/terms"><u>תנאי שימוש</u></a> · <a href="/support"><u>תמיכה ויצירת קשר</u></a></p></div></div>
 {% elif page=='cancel' %}<h1>ביטול עסקה</h1><p>שילמתם על פרסום עסק, על הקפצת משרה או על מנוי פרו? אפשר לבטל תוך 14 יום מהתשלום או מקבלת המייל עם פרטי העסקה, לפי המאוחר. ההחזר מגיע תוך 14 יום מהבקשה, לאותו אמצעי תשלום. <a href="/terms#pay"><u>תנאי הביטול המלאים</u></a></p>
 {% if sent %}<div class="card" role="status"><b>בקשת הביטול נשלחה.</b> נחזור אליכם במייל שכתבתם.</div>{% else %}
@@ -5990,7 +6040,7 @@ EN = dict(l.split(" => ") for l in """
 (לבחור בנושא "נגישות") => (choose the topic 'Accessibility')
 עודכן: דצמבר 2026. כאן מוסבר איזה מידע האתר אוסף, למה, מי רואה אותו ולאן הוא נשלח. => Updated: December 2026. This explains what information the site collects, why, who sees it and where it is sent.
 איזה מידע אנחנו אוספים => What we collect
-אימייל של הורה, חובה מתחת לגיל 16 ובחירה מגיל 16: ההורה מקבל מייל כשמזמינים אתכם לראיון או כשאתם מתקבלים לעבודה, ויכול להסיר את עצמו בלחיצה. => A parent's email, required under 16 and optional from 16: the parent gets an email when you are invited to an interview or hired, and can remove themselves in one click.
+אימייל של הורה, חובה מתחת לגיל 16 ובחירה מגיל 16. מתחת לגיל 16 ההורה מאשר בלחיצה, ואנחנו שומרים את תאריך האישור. ההורה מקבל מייל כשמזמינים אתכם לראיון או כשאתם מתקבלים לעבודה, ויכול להסיר את עצמו בלחיצה. => A parent's email, required under 16 and optional from 16. Under 16 the parent approves with one click, and we keep the approval date. The parent gets an email when you are invited to an interview or hired, and can remove themselves in one click.
 הודעות בצ'אט: נשמרות באתר. מסנן אוטומטי חוסם פרטי קשר, קללות והודעות שלא בטוחות לבני נוער, ועל הודעות מסוכנות מנהל האתר מקבל עדכון. => Chat messages: saved on the site. An automatic filter blocks contact details, swearing and messages that are unsafe for teens, and the site admin is notified about dangerous ones.
 סטטיסטיקה: כמה דפים נצפו בכל יום ומאיזה אתר הגיעו אלינו (למשל Google). רק מספרים, בלי עוגיות ובלי לשמור מי גלש. => Statistics: how many pages were viewed each day and which site visitors came from (for example Google). Numbers only, with no cookies and no record of who visited.
 בני נוער: אימייל, שם, תאריך לידה, עיר, כישורים, ניסיון ו״קצת עליי״ (רק מה שמילאתם), משרות ששמרתם, התראות, מועמדויות וההודעה שצירפתם, דירוגים ודיווחים. => Teens: email, name, date of birth, city, skills, experience and 'about me' (only what you filled in), saved jobs, alerts, applications and the message you attached, ratings and reports.
@@ -7029,7 +7079,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 מתחת לגיל 18: ההורים שלי יודעים שאני נרשם/ת לאתר, ומסכימים. => Under 18: my parents know I am signing up, and they agree.
 אין חובה בחוק למסור לנו פרטים, אבל בלי שם ואימייל אי אפשר לפתוח חשבון. הם משמשים להפעלת החשבון ולקשר בין מועמדים למעסיקים. => The law does not require you to give us details, but without a name and email you cannot open an account. We use them to run your account and to connect candidates and employers.
 מה עושים עם המידע => What we do with your information
-בלי תאריך לידה ועיר אי אפשר להגיש מועמדות, ומתחת לגיל 16 צריך גם אימייל של הורה. כל השאר לא חובה. מעסיק רואה את הפרופיל רק אחרי שהגשתם אליו. => You need a date of birth and a city to apply, and under 16 also a parent's email. Everything else is optional. An employer sees your profile only after you apply to them.
+בלי תאריך לידה ועיר אי אפשר להגיש מועמדות, ומתחת לגיל 16 צריך גם אישור של הורה במייל. כל השאר לא חובה. מעסיק רואה את הפרופיל רק אחרי שהגשתם אליו. => You need a date of birth and a city to apply, and under 16 also a parent's approval by email. Everything else is optional. An employer sees your profile only after you apply to them.
 מי מפעיל את האתר => Who runs the site
 ביטול עסקה => Cancel a purchase
 לכל פנייה: => For any question:
@@ -7052,7 +7102,7 @@ TeenJobs – עבודות לבני נוער בישראל. מעסיקים מאו�
 או למחוק את החשבון. מה נמחק ומה נשמר כתוב למטה. => or delete your account. What is deleted and what is kept is explained below.
 בהגדרות החשבון אפשר להוריד קובץ עם המידע שלכם, או למחוק את החשבון. מה נמחק ומה נשמר כתוב למטה. => In your account settings you can download a file with your information, or delete your account. What is deleted and what is kept is explained below.
 שום חוק לא מחייב אתכם למסור לנו מידע. זו בחירה שלכם. => No law requires you to give us information. It is your choice.
-בלי שם ואימייל אי אפשר לפתוח חשבון. בלי תאריך לידה ועיר, ומתחת לגיל 16 גם בלי אימייל של הורה, אי אפשר להגיש מועמדות. בלי פרטי עסק ומשרה אי אפשר לפרסם. כל השאר לא חובה. => Without a name and email you cannot open an account. Without a date of birth and a city, and under 16 also a parent's email, you cannot apply. Without business and job details you cannot post. Everything else is optional.
+בלי שם ואימייל אי אפשר לפתוח חשבון. בלי תאריך לידה ועיר, ומתחת לגיל 16 גם בלי אישור של הורה במייל, אי אפשר להגיש מועמדות. בלי פרטי עסק ומשרה אי אפשר לפרסם. כל השאר לא חובה. => Without a name and email you cannot open an account. Without a date of birth and a city, and under 16 also a parent's approval by email, you cannot apply. Without business and job details you cannot post. Everything else is optional.
 המידע משמש להפעלת החשבון, להעברת מועמדות למעסיק שבחרתם, לבדיקת משרות ועסקים, לשמירה על בטיחות, לשליחת עדכונים ולטיפול בתשלומים. => We use the information to run your account, pass your application to the employer you chose, check jobs and businesses, keep people safe, send updates and handle payments.
 יש לכם זכות לראות את המידע עליכם ולבקש לתקן או למחוק אותו (סעיפים 13 ו-14 לחוק הגנת הפרטיות). אפשר גם להתלונן ברשות להגנת הפרטיות. => You have the right to see the information about you and to ask us to correct or delete it (sections 13 and 14 of the Privacy Protection Law). You can also complain to the Privacy Protection Authority.
 מי אחראי על המידע: => Who is responsible for the information:
@@ -7552,13 +7602,29 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 אימייל של הורה (לא חובה) => Parent's email (optional)
 אימייל של הורה (חובה מתחת לגיל 16) => Parent's email (required under 16)
 אימייל של הורה => Parent's email
-מתחת לגיל 16 זה חובה כדי להגיש מועמדות. => Under 16, this is required to apply.
+מתחת לגיל 16 אפשר להגיש מועמדות רק אחרי שההורה מאשר במייל. אם מחליפים כתובת, צריך אישור חדש. => Under 16, you can apply only after your parent approves by email. If you change the address, a new approval is needed.
 מתחת לגיל 16 צריך להוסיף לפרופיל אימייל של הורה לפני שמגישים מועמדות. => Under 16, you need to add a parent's email to your profile before you apply.
 מתחת לגיל 16 צריך להוסיף אימייל של הורה לפני שמגישים. => Under 16, you need to add a parent's email before you apply.
 הוספת אימייל של הורה => Add a parent's email
+הפרופיל נשמר. שלחנו להורה מייל עם כפתור אישור. אחרי שההורה מאשר אפשר להגיש מועמדות. => Profile saved. We sent your parent an email with an approval button. Once they approve, you can apply.
+הפרופיל נשמר, אבל כבר שלחנו היום כמה מיילים להורה. מחר אפשר לשלוח שוב מהאזור האישי. => Profile saved, but we already sent several emails to a parent today. You can send again tomorrow from your account page.
+שלחנו שוב. אם המייל לא הגיע, כדאי לבדוק גם בספאם. => Sent again. If the email has not arrived, check the spam folder too.
+כבר שלחנו היום כמה מיילים להורה. אפשר לשלוח שוב מחר. => We already sent several emails to your parent today. You can send again tomorrow.
+אפשר להגיש רק אחרי שההורה לוחץ על כפתור האישור במייל. => You can apply only after your parent clicks the approval button in the email.
+הקישור כבר לא בתוקף. אפשר לבקש מהילד או מהילדה לשלוח מייל חדש מהאזור האישי. => This link is no longer valid. You can ask your child to send a new email from their account page.
+כבר אישרת. תודה! => You have already approved. Thank you!
+אישור הורה => Parent approval
+אני ההורה ואני מאשר/ת => I am the parent and I approve
+תודה, האישור נשמר. נעדכן אותך במייל כשיהיה זימון לראיון או קבלה לעבודה. => Thank you, your approval was saved. We will email you when there is an interview invitation or a hire.
+מחכים לאישור של ההורה. => Waiting for your parent's approval.
+שלחנו מייל עם כפתור אישור. אחרי הלחיצה אפשר להגיש כאן. => We sent an email with an approval button. Once they click it, you can apply here.
+שליחת המייל להורה שוב => Send the email to my parent again
+שלחנו מייל אל => We sent an email to
+מתחת לגיל 16 אפשר להגיש מועמדות רק אחרי שההורה לוחץ על כפתור האישור במייל. הכתובת לא נכונה? => Under 16, you can apply only after your parent clicks the approval button in the email. Wrong address?
+אפשר לשנות אותה בפרופיל => You can change it in your profile
 מתחת לגיל 16 צריך לכתוב אימייל של הורה. => Under 16, a parent's email is required.
 ההורה ביקש שלא נשלח מיילים לכתובת הזו. דברו עם ההורים, וכתבו כתובת אחרת שהם מסכימים לה. => The parent asked us not to email this address. Talk to your parents and enter another address they agree to.
-לא נשלח לכתובת הזו יותר עדכונים על ראיונות ועל קבלה לעבודה. מתחת לגיל 16 אי אפשר להגיש מועמדויות חדשות בלי אימייל של הורה. => We will stop sending this address updates about interviews and hiring. Under 16, new applications cannot be sent without a parent's email.
+לא נשלח לכתובת הזו יותר עדכונים על ראיונות ועל קבלה לעבודה. מתחת לגיל 16 אי אפשר להגיש מועמדויות חדשות בלי אישור של הורה. => We will stop sending this address updates about interviews and hiring. Under 16, new applications cannot be sent without a parent's approval.
 ההורה יקבל מייל קצר רק כשמזמינים אותך לראיון או כשמתקבלים לעבודה. => Your parent gets a short email only when you are invited to an interview or hired.
 אפשר להסיר בכל רגע. => You can remove it any time.
 האימייל של ההורה אינו תקין (וצריך להיות שונה מהאימייל שלך). => The parent email is not valid (and must be different from your own email).
