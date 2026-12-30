@@ -36,7 +36,7 @@ def test_admin_is_paged_and_light(client, make, mod, monkeypatch):
     es = [make.employer() for _ in range(3)]
     for i in range(60): mod.ex("INSERT INTO employers(user_id,business,city,verified,paid,account_type) VALUES(?,?,?,1,1,'private')", (900000 + i, f"עסקעמוד {i}", "חיפה")); mod.ex("INSERT INTO users(id,email,pw,name) VALUES(?,?,'x','א')", (900000 + i, f"pg{i}@t.t"))
     try:
-        c = client().login(make.user(), admin=True); log = _count(mod, monkeypatch); one = c.get("/admin?ek=private").get_data(as_text=True); assert len(log) < 24
+        c = client().login(make.user(), admin=True); log = _count(mod, monkeypatch); one = c.get("/admin?ek=private").get_data(as_text=True); assert len(log) < 26      # 19.6: ועוד שאילתה אחת לרשימת המשרות שלא עומדות בחוק
         two = c.get("/admin?ek=private&ep=2").get_data(as_text=True); assert one.count('value="delete_emp"') == 50 and "ep=2" in one
         names = lambda h: set(re.findall(r"עסקעמוד \d+", h)); assert names(two) and not names(one) & names(two) and len(names(one) | names(two)) == 60
         for p in ("0", "-4", "999", "x"): assert c.get("/admin?ep=" + p).status_code == 200
