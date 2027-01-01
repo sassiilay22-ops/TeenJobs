@@ -139,7 +139,7 @@ def branch_max(e): return BRANCH_MAX.get(e["branch_count"] or "1", 1) if e and e
 
 # ===================== שכבת נתונים =====================
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, pw TEXT, name TEXT,
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE, pw TEXT, name TEXT,
   age INTEGER, city TEXT, skills TEXT, experience TEXT, bio TEXT);
 CREATE TABLE IF NOT EXISTS employers(user_id INTEGER PRIMARY KEY, business TEXT, city TEXT,
   about TEXT, reg_no TEXT, verified INTEGER DEFAULT 0, ai_note TEXT, ai_ok INTEGER DEFAULT 0);
@@ -173,7 +173,7 @@ CREATE TABLE IF NOT EXISTS stats(d TEXT, k TEXT, n INTEGER DEFAULT 0, PRIMARY KE
 CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY, employer_id INTEGER NOT NULL, name TEXT NOT NULL, city TEXT, address TEXT, phone TEXT,
   active INTEGER DEFAULT 1, created TEXT DEFAULT CURRENT_TIMESTAMP);
 """
-SCHEMA_PG = (SCHEMA.replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
+SCHEMA_PG = (SCHEMA.replace(" AUTOINCREMENT", "").replace("(id INTEGER PRIMARY KEY", "(id SERIAL PRIMARY KEY")
              .replace("TEXT DEFAULT CURRENT_TIMESTAMP", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
              .replace(" REAL", " DOUBLE PRECISION"))
 # אינדקסים לשאילתות הנפוצות (רשימת משרות, משרות של מעסיק, מועמדים, דירוגים, דיווחים). IF NOT EXISTS: בטוח להריץ בכל הפעלה
@@ -246,6 +246,24 @@ EMP_BACKFILL = ["UPDATE employers SET account_type=CASE WHEN LOWER(TRIM(COALESCE
                 "UPDATE employers SET paid=1, paid_tier=NULL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='grandfather_94')",
                 "INSERT INTO settings(k, v) SELECT 'grandfather_94', '1' WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k='grandfather_94')"]
 
+def _sqlite_user_ids(c):
+    # Serialize startup migrations and preserve the installed columns, indexes and triggers.
+    c.execute("BEGIN IMMEDIATE")
+    ddl = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()[0]
+    if "AUTOINCREMENT" not in ddl.upper():
+        extras = c.execute("SELECT sql FROM sqlite_master WHERE tbl_name='users' AND type IN ('index','trigger') AND sql IS NOT NULL").fetchall()
+        columns = ddl[ddl.index("("):]
+        columns, count = re.subn(r"(?i)\bid\s+INTEGER\s+PRIMARY\s+KEY\b", "id INTEGER PRIMARY KEY AUTOINCREMENT", columns, count=1)
+        if not count: raise RuntimeError("Unexpected SQLite users schema")
+        c.execute("CREATE TABLE users_new" + columns)
+        c.execute("INSERT INTO users_new SELECT * FROM users")
+        c.execute("DROP TABLE users")
+        c.execute("ALTER TABLE users_new RENAME TO users")
+        for (sql,) in extras: c.execute(sql)
+        # IDs may already have been recycled. Retire all credentials from the old schema.
+        c.execute("DELETE FROM settings WHERE k='db_gen'")
+    c.execute("INSERT OR IGNORE INTO settings(k,v) VALUES('db_gen',?)", (secrets.token_hex(16),))
+
 def init_db():
     if PG:
         # כל הפקודות נשלחות יחד בפנייה אחת. קודם כל אחת הייתה הלוך-חזור נפרד למסד (בערך 60), וזה האט כל עלייה של השרת
@@ -264,6 +282,7 @@ def init_db():
         c.commit(); c.close()
     else:
         c = sqlite3.connect(DB); c.executescript(SCHEMA)
+        _sqlite_user_ids(c)
         for _t, _col in (("jobs", "approved INTEGER DEFAULT 1"), ("jobs", "phone TEXT"), ("jobs", "address TEXT"),("jobs", "ai_verdict TEXT"), ("jobs", "ai_note TEXT"), ("employers", "ai_note TEXT"), ("employers", "ai_ok INTEGER DEFAULT 0"), ("users", "banned INTEGER DEFAULT 0"), ("employers", "paid INTEGER DEFAULT 1")) + tuple(EMP_COLS):
             try: c.execute("ALTER TABLE %s ADD COLUMN %s" % (_t, _col))
             except sqlite3.OperationalError: pass
@@ -433,6 +452,11 @@ def _db_gen():
     except Exception as err:
         print("⚠ קריאת דור המסד נכשלה:", err); return ""
 DB_GEN = _db_gen()
+if not PG and not DB_GEN: raise RuntimeError("Missing SQLite database generation")
+
+def _account_salt(purpose):
+    return purpose if PG else purpose + "-" + DB_GEN
+
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
 APP_VER = "19.7"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
@@ -2758,7 +2782,7 @@ def resend():
 
 # ---------- איפוס סיסמה (קישור חתום, תקף לשעה, חד-פעמי) ----------
 def _signer():
-    return URLSafeTimedSerializer(app.secret_key, salt="pw-reset")
+    return URLSafeTimedSerializer(app.secret_key, salt=_account_salt("pw-reset"))
 
 @app.route("/forgot", methods=["GET", "POST"])
 def forgot():
@@ -3106,7 +3130,7 @@ def apply(jid):
 # ===================== התראות על משרות חדשות =====================
 # בני נוער בוחרים עיר ו/או תחום, ומקבלים מייל כשמשרה מתאימה עולה לאתר. ריק = הכול. עד 5 התראות למשתמש.
 ALERT_MAX = 5
-def _alert_ser(): return URLSafeTimedSerializer(app.secret_key, salt="alerts-off")
+def _alert_ser(): return URLSafeTimedSerializer(app.secret_key, salt=_account_salt("alerts-off"))
 def alert_ok_city(c): return c if c in CITY_URL else ""
 def alert_ok_type(t): return t if t in TYPE_URL else ""
 
@@ -4378,7 +4402,7 @@ def job_filled(jid):
         out.append((r["email"], f"{BRAND} – המשרה אוישה: {j['title']}", f"היי {r['name'] or ''},\nהמעסיק מצא עובד/ת למשרה \"{j['title']}\", ולכן המועמדות שלך נסגרה. זה לא אומר שום דבר עליך.\nמשרות שפתוחות עכשיו: {site()}/jobs"))
     mail_many(out); flash("המשרה נסגרה, ומי שחיכה לתשובה מקבל על זה מייל."); return redirect(f"/employer/job/{jid}/applicants")
 
-def _parent_ser(): return URLSafeTimedSerializer(app.secret_key, salt="parent-stop")
+def _parent_ser(): return URLSafeTimedSerializer(app.secret_key, salt=_account_salt("parent-stop"))
 
 @app.route("/parent/stop/<tok>", methods=["GET", "POST"])
 def parent_stop(tok):
