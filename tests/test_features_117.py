@@ -120,7 +120,7 @@ def test_form_fields_have_accessible_names(client):
 
 
 def test_brand_palette_and_tj_logo(client, mod):
-    for c in ("#020B10", "#8FE8C8", "#0B5E52", "#EEF5F1", "#4569F5"): assert c in mod.CSS, c      # 16.1: צבעי המפה, והלוגו הכחול
-    assert "#6B1D2E" not in mod.CSS and "#FBF5EC" not in mod.CSS
+    for c in ("#0B0905", "#DDA51F", "#755200", "#F6F2E8", "#4569F5"): assert c in mod.CSS, c      # 16.1: צבעי המפה, והלוגו הכחול
+    assert "#8FE8C8" not in mod.CSS and "#6B1D2E" not in mod.CSS and "#FBF5EC" not in mod.CSS
     b = client().get("/").get_data(as_text=True)
     assert '<span class="mark" aria-hidden="true">TJ</span>' in b and "logo-96" not in mod.CSS

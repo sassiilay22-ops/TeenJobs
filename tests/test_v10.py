@@ -80,7 +80,7 @@ def test_pwa(client, mod):
     assert "/me" not in js and "/chat" not in js                                                     # לא שומר דפים אישיים
     assert c.get("/offline").status_code == 200
     home = c.get("/").get_data(as_text=True) + mod.SITE_JS
-    assert 'rel="manifest"' in home and "serviceWorker" in home and 'id="tc" content="#020B10"' in home and data["theme_color"] == "#020B10"      # שורת המצב בצבע התפריט
+    assert 'rel="manifest"' in home and "serviceWorker" in home and 'id="tc" content="#0B0905"' in home and data["theme_color"] == "#0B0905"      # שורת המצב בצבע התפריט
 
 
 def test_header_stays_on_scroll(client):

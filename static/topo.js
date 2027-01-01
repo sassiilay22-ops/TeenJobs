@@ -19,9 +19,9 @@ A=N+`void main(){float e=E((gl_FragCoord.xy-2.)*8.),k=floor(e*32.)/32.;o=vec4(k,
 L=`void main(){vec2 q=vec2(gl_FragCoord.x,r.y-gl_FragCoord.y)/d;float e=G(q);
 float l=e*5.2,k=floor(l+.5),px=abs(l-k)/max(length(vec2(dFdx(l),dFdy(l))),1e-5)/d;
 float up=clamp((k+2.)/6.5,0.,1.),band=clamp((floor(l)+3.)/8.,0.,1.);
-vec3 bg=mix(vec3(.004,.024,.039),vec3(.024,.115,.108),band);
-vec3 ln=mix(vec3(.12,.46,.46),vec3(.50,.87,.71),up);
-bg=mix(bg,mix(vec3(.905,.95,.93),vec3(.957,.98,.968),1.-band),lt);ln=mix(ln,mix(vec3(.66,.82,.77),vec3(.22,.58,.51),up),lt);
+vec3 bg=mix(vec3(.035,.029,.016),vec3(.105,.085,.036),band);
+vec3 ln=mix(vec3(.40,.30,.09),vec3(.84,.64,.19),up);
+bg=mix(bg,mix(vec3(.945,.925,.875),vec3(.98,.968,.935),1.-band),lt);ln=mix(ln,mix(vec3(.85,.78,.62),vec3(.72,.54,.14),up),lt);
 vec3 col=mix(bg,ln,(1.-smoothstep(.55,1.5,px))*mix(.8,1.,up));
 col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)*.014;o=vec4(col,1.);}`,
 B=`#version 300 es

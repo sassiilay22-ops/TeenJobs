@@ -436,7 +436,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "19.9"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "20.0"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -1291,7 +1291,7 @@ def _maintenance():
             {"Cache-Control": "no-store", "Retry-After": "86400", "X-Maintenance": "1", "X-Robots-Tag": "noindex" if not bot else "noarchive"})
 
 MAINT_HTML = """<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>האתר בשיפוץ | TeenJobs</title><style>@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-hebrew.woff2?v=1) format('woff2');unicode-range:U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-latin.woff2?v=1) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#020B10 url(/static/topo.webp?v=1) center/cover;color:#E9F5F0;font:400 17px/1.65 Rubik,'Segoe UI',Arial,sans-serif;padding:28px}main{max-width:620px;padding:36px;background:#020D12}h1{margin:0 0 16px;font-size:clamp(2.5rem,9vw,4.5rem);font-weight:600;letter-spacing:-.045em;line-height:1}p{margin:0 0 10px;color:#C4D8D2}small{display:block;margin-top:26px;color:#A3BDB8}a{display:inline-block;margin-top:12px;padding:13px 26px;border-radius:6px;background:#8FE8C8;color:#04211D;font-weight:600;text-decoration:none}</style></head>
+<title>האתר בשיפוץ | TeenJobs</title><style>@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-hebrew.woff2?v=1) format('woff2');unicode-range:U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-latin.woff2?v=1) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#0B0905 url(/static/topo.webp?v=2) center/cover;color:#F6F1E4;font:400 17px/1.65 Rubik,'Segoe UI',Arial,sans-serif;padding:28px}main{max-width:620px;padding:36px;background:#0D0B06}h1{margin:0 0 16px;font-size:clamp(2.5rem,9vw,4.5rem);font-weight:600;letter-spacing:-.045em;line-height:1}p{margin:0 0 10px;color:#D8CFBA}small{display:block;margin-top:26px;color:#BCB199}a{display:inline-block;margin-top:12px;padding:13px 26px;border-radius:6px;background:#DDA51F;color:#1C1503;font-weight:600;text-decoration:none}</style></head>
 <body><main><h1>האתר בשיפוץ</h1>
 <p>אנחנו משדרגים את TeenJobs ונחזור לפעול בתחילת ינואר.<br>המשרות והחשבונות שלכם שמורים, ושום דבר לא נמחק.</p>
 <small dir="ltr">TeenJobs is under maintenance. We'll be back in early January.</small></main></body></html>"""
@@ -1789,19 +1789,17 @@ from flask import got_request_exception
 got_request_exception.connect(_on_error, app)
 
 # ===================== נתיבים: כללי =====================
+HOME_ROLES = ("בריסטה", "דוג ווקר", "בייביסיטר", "עבודה בגלידרייה", "עבודה בקופה", "הדרכה בקייטנה")      # מה שכתוב על התג בדף הבית
 @app.route("/")
 @page_cache
 def home():
     latest = qc(LIST_SQL + "ORDER BY j.id DESC LIMIT 10")          # משרות אמיתיות בלבד: 4 במסך הפתיחה, השאר ברצועה מתחת
     st = dict(qc("""SELECT (SELECT COUNT(*) FROM jobs WHERE active=1 AND approved=1) jobs, (SELECT COUNT(*) FROM employers) biz,
                   (SELECT COUNT(*) FROM users) users, (SELECT COUNT(DISTINCT job_id) FROM apps WHERE status=?) filled""", (STATUSES[3],), True))   # שאילתה אחת במקום 4
-    cats, towns = {}, {c: 0 for c in HOME_TOWNS}      # שאילתה אחת לשניהם: כמה משרות בכל תחום, וכמה בכל עיר (למפה)
-    for r in qc("SELECT jtype, city, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype, city"):
-        cats[r["jtype"]] = cats.get(r["jtype"], 0) + r["c"]; towns[r["city"]] = towns.get(r["city"], 0) + r["c"]
-    spots = [k for k in map_groups(towns) if k["y"] < 318]      # במסך הפתיחה רואים את הצפון והמרכז. הארץ כולה בדף המפה
+    cats = {r["jtype"]: r["c"] for r in qc("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
     ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": BRAND, "alternateName": ["Teen Jobs", "טין ג'ובס"], "url": site() + "/", "inLanguage": "he"},
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/", "logo": site() + "/static/icon-512.png"}]
-    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, spots=spots, IL_PATH=IL_PATH, ld=ld, guides=guide_items(), YOUTH=YOUTH_HOURLY, MIN=MIN_WAGE)
+    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ROLES=HOME_ROLES, ld=ld, guides=guide_items(), YOUTH=YOUTH_HOURLY, MIN=MIN_WAGE)
 
 @app.route("/assistant", methods=["GET", "POST"])
 def career_assistant():
@@ -1930,7 +1928,6 @@ _IL = """33.09 35.10|33.10 35.20|33.09 35.33|33.06 35.40|33.09 35.50|33.28 35.56
 def map_xy(lat, lon): return round((lon - 34.22) * 140.7 + 74, 1), round((33.42 - lat) * 165 + 14, 1)
 IL_PATH = "M" + "L".join("%s %s" % map_xy(*map(float, p.split())) for p in _IL.split("|")) + "Z"
 
-HOME_TOWNS = ("תל אביב-יפו", "ירושלים", "חיפה", "נתניה", "אשדוד", "טבריה", "נהריה")      # שמות שמופיעים במפה של דף הבית גם כשאין שם משרות
 def map_groups(counts):
     """ערים קרובות מתאחדות לעיגול אחד, כדי שאפשר יהיה ללחוץ עליו גם בטלפון. מחזיר [{x, y, n, cities, name, lx, la}]."""
     out = []
@@ -2342,30 +2339,30 @@ def mail_html(subject, text):
             m = re.match(r"(.*?)\s*:?\s*(https?://\S+)\s*$", ln)
             if m:      # שורה שמסתיימת בקישור → כפתור
                 label = (m.group(1).strip(" :") or ("לכניסה" if rtl else "Open"))
-                rows.append(f'<tr><td align="center" style="padding:14px 0 6px"><a href="{escape(m.group(2))}" style="display:inline-block;background:#8FE8C8;color:#04211D;'
+                rows.append(f'<tr><td align="center" style="padding:14px 0 6px"><a href="{escape(m.group(2))}" style="display:inline-block;background:#DDA51F;color:#1C1503;'
                             f'text-decoration:none;font-weight:700;font-size:16px;padding:13px 26px;border-radius:6px">{escape(label)}</a></td></tr>')
                 continue
             code = re.search(r"(?<!\d)(\d{6})(?!\d)", ln) if re.search("קוד|code", ln, re.I) else None
             if code:   # קוד אימות → תיבה גדולה
-                rows.append(f'<tr><td style="padding:6px 0;font-size:16px;color:#04211D">{escape(ln[:code.start()].strip(" :"))}</td></tr>'
-                            f'<tr><td align="center" style="padding:10px 0 14px"><div style="display:inline-block;background:#E3F6EF;border-radius:8px;'
-                            f'padding:12px 26px;font-size:34px;font-weight:900;letter-spacing:10px;color:#04211D;direction:ltr">{code.group(1)}</div></td></tr>')
+                rows.append(f'<tr><td style="padding:6px 0;font-size:16px;color:#1C1503">{escape(ln[:code.start()].strip(" :"))}</td></tr>'
+                            f'<tr><td align="center" style="padding:10px 0 14px"><div style="display:inline-block;background:#F8EBC8;border-radius:8px;'
+                            f'padding:12px 26px;font-size:34px;font-weight:900;letter-spacing:10px;color:#1C1503;direction:ltr">{code.group(1)}</div></td></tr>')
                 continue
             k = re.match(r"([^:]{1,22}):\s+(.+)", ln)
-            body = (f'<b style="color:#04211D">{escape(k.group(1))}:</b> {escape(k.group(2))}' if k else escape(ln))
-            rows.append(f'<tr><td style="padding:4px 0;font-size:16px;line-height:1.6;color:#23403B">{body}</td></tr>')
+            body = (f'<b style="color:#1C1503">{escape(k.group(1))}:</b> {escape(k.group(2))}' if k else escape(ln))
+            rows.append(f'<tr><td style="padding:4px 0;font-size:16px;line-height:1.6;color:#3D3520">{body}</td></tr>')
         rows.append('<tr><td style="height:10px;line-height:10px">&nbsp;</td></tr>')
-    logo = (f'<img src="{base}/static/icon-192.png?v=7" width="44" height="44" alt="" style="display:block;border-radius:8px">' if base else "")
+    logo = (f'<img src="{base}/static/icon-192.png?v=8" width="44" height="44" alt="" style="display:block;border-radius:8px">' if base else "")
     foot = (f"המייל נשלח מ-{BRAND}, כי הכתובת הזו נמסרה כאימייל של הורה." if "/parent/stop/" in text else f"המייל נשלח מ-{BRAND}, בגלל פעולה או חשבון עם הכתובת הזו.") if rtl else f"This email was sent by {BRAND} because of an action or account with this address."
     return f"""<!doctype html><html dir="{dr}" lang="{'he' if rtl else 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(subject)}</title></head>
-<body style="margin:0;padding:0;background:#EAF1EE"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EAF1EE"><tr><td align="center" style="padding:28px 12px">
+<body style="margin:0;padding:0;background:#F3EEE2"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F3EEE2"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;font-family:Arial,Helvetica,sans-serif;direction:{dr};text-align:{al}">
-<tr><td style="background:#020B10;border-radius:10px 10px 0 0;padding:18px 24px">
-<table role="presentation" cellpadding="0" cellspacing="0" style="direction:{dr}"><tr><td>{logo}</td><td style="padding:0 12px;font-size:21px;font-weight:700;color:#E9F5F0">{escape(BRAND)}</td></tr></table></td></tr>
+<tr><td style="background:#0B0905;border-radius:10px 10px 0 0;padding:18px 24px">
+<table role="presentation" cellpadding="0" cellspacing="0" style="direction:{dr}"><tr><td>{logo}</td><td style="padding:0 12px;font-size:21px;font-weight:700;color:#F6F1E4">{escape(BRAND)}</td></tr></table></td></tr>
 <tr><td style="background:#ffffff;border-radius:0 0 10px 10px;padding:26px 24px 18px">
-<div style="font-size:21px;font-weight:900;color:#04211D;margin:0 0 14px">{escape(subject.replace(BRAND + " – ", "").replace(BRAND + " - ", ""))}</div>
+<div style="font-size:21px;font-weight:900;color:#1C1503;margin:0 0 14px">{escape(subject.replace(BRAND + " – ", "").replace(BRAND + " - ", ""))}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{"".join(rows)}</table></td></tr>
-<tr><td style="padding:16px 8px;font-size:12px;color:#5B716B;text-align:center">{escape(foot)}{f'<br><a href="{base}" style="color:#5B716B">{base.replace("https://", "")}</a>' if base else ''}</td></tr>
+<tr><td style="padding:16px 8px;font-size:12px;color:#756C56;text-align:center">{escape(foot)}{f'<br><a href="{base}" style="color:#756C56">{base.replace("https://", "")}</a>' if base else ''}</td></tr>
 </table></td></tr></table></body></html>"""
 
 _ML = threading.local()      # drop=True: אין טעם לנסות שוב (למשל כתובת שלא קיימת)
@@ -5427,10 +5424,10 @@ T["qr"] = """{% extends 'base' %}{% block c %}<div class="card narrow qr"><h1> �
 
 
 T["base"] = """<!doctype html><html lang="{{ 'en' if lang=='en' else 'he' }}" dir="{{ 'ltr' if lang=='en' else 'rtl' }}" data-theme="dark"{{ ' data-lost' if lost }}><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" id="tc" content="#020B10"><meta name="description" content="{{ desc if rawd else desc|tr }}"><meta name="robots" content="{{ 'noindex,follow' if noindex else 'index,follow,max-snippet:-1' }}"><link rel="canonical" href="{{ canon }}">{% if GSV %}<meta name="google-site-verification" content="{{ GSV }}">{% endif %}
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" id="tc" content="#0B0905"><meta name="description" content="{{ desc if rawd else desc|tr }}"><meta name="robots" content="{{ 'noindex,follow' if noindex else 'index,follow,max-snippet:-1' }}"><link rel="canonical" href="{{ canon }}">{% if GSV %}<meta name="google-site-verification" content="{{ GSV }}">{% endif %}
 <meta property="og:site_name" content="{{ BRAND }}"><meta property="og:title" content="{{ title if raw else title|tr }}"><meta property="og:description" content="{{ desc if rawd else desc|tr }}"><meta property="og:type" content="website"><meta property="og:url" content="{{ canon }}"><meta property="og:locale" content="{{ 'en_US' if lang=='en' else 'he_IL' }}"><meta name="twitter:card" content="summary_large_image">
 {% if ld %}<script type="application/ld+json">{{ ld|tojson }}</script>{% endif %}{% if lang!='en' %}<link rel="preload" href="/static/rubik-hebrew.woff2?v=1" as="font" type="font/woff2" crossorigin>{% endif %}<link rel="preload" href="/static/rubik-latin.woff2?v=1" as="font" type="font/woff2" crossorigin>
-<link rel="icon" href="/favicon.ico?v=7" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=7"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=7"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=7"><meta property="og:image" content="{{ root }}/static/og.jpg?v=17"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="{{ 'TeenJobs – jobs for teens near home' if lang=='en' else 'TeenJobs – עבודה לנוער ליד הבית' }}"><title>{{ title if raw else title|tr }}</title>
+<link rel="icon" href="/favicon.ico?v=8" sizes="any"><link rel="icon" type="image/png" sizes="48x48" href="/static/icon-48.png?v=8"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png?v=8"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=8"><meta property="og:image" content="{{ root }}/static/og.jpg?v=18"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="{{ 'TeenJobs – jobs for teens near home' if lang=='en' else 'TeenJobs – עבודה לנוער ליד הבית' }}"><title>{{ title if raw else title|tr }}</title>
 <link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/s/app-{{ CSS_V }}.css">
 <script>try{document.documentElement.classList.add('js');var t=localStorage.getItem('th')||'dark';if(t)document.documentElement.dataset.theme=t;}catch(e){}
 try{var A=JSON.parse(localStorage.getItem('a11')||'{}'),H=document.documentElement;if(A.sz>100&&A.sz<=150)H.style.fontSize=A.sz+'%';['hc','ul','rf','mo'].forEach(k=>A[k]&&H.classList.add('a-'+k))}catch(e){}
@@ -5464,7 +5461,7 @@ setTimeout(()=>window.TJ||document.documentElement.classList.remove('js'),5000)<
 <section class="hw-p" id="hwp" aria-label="עזרה באתר" hidden><header><b>עזרה באתר</b><button type="button" class="aw-x" data-hwx aria-label="סגירה"><svg class="i"><use href="#i-x"/></svg></button></header>
 <div class="hw-l" id="hwl" role="log" tabindex="0" aria-label="השיחה"><p class="hw-m">מה מחפשים? אפשר לשאול במילים שלכם, למשל "עבודה בחיפה גיל 16". התשובות אוטומטיות.</p><div class="hw-q">{% for x in (['איך מפרסמים משרה?', 'כמה עולה לפרסם?', 'איפה רואים מועמדים?'] if mode == 'employer' else ['איך מגישים מועמדות?', 'מאיזה גיל אפשר לעבוד?', 'כמה צריך להרוויח?', 'משהו לא מרגיש בסדר']) %}<button type="button" data-hq>{{ x }}</button>{% endfor %}</div></div>
 <form method="post" action="/help-chat" id="hwf"><input name="q" maxlength="200" required autocomplete="off" placeholder="כתבו שאלה" aria-label="כתבו שאלה"><button class="btn" aria-label="שליחה"><svg class="i"><use href="#i-send"/></svg></button></form></section></div>{% endif %}
-<script src="/static/topo.js?v=2" defer></script><script src="/s/app-{{ JS_V }}.js" defer></script></body></html>"""
+<script src="/static/topo.js?v=3" defer></script><script src="/s/app-{{ JS_V }}.js" defer></script></body></html>"""
 
 T["card"] = """<article class="jb"><a class="stretch" href="/job/{{j.id}}" aria-label="{{j.title}}"></a>
 <div class="jb-h"><div class="jb-t"><b dir="auto">{{j.title}}</b><span class="jb-b">{{j.business}}{% if j.cnt %} ({{ '%.1f'|format(j.avg) }}★){% endif %}</span></div><form method="post" action="/fav/{{j.id}}"><button class="heart {{ 'on' if j.id in favs }}" aria-label="שמירה: {{j.title}}" aria-pressed="{{ 'true' if j.id in favs else 'false' }}"><svg class="i"><use href="#i-heart"/></svg></button></form></div>
@@ -5682,12 +5679,14 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 T["home"] = """{% extends 'base' %}{% block c %}
 {% set alljobs = (hero|list) + (rest|list) %}{% set post = '/switch/employer' if me else '/post' %}{% set PER = {'month':'לחודש','job':'לעבודה'} %}
-{# 19.9: מפת הארץ עם מספר המשרות האמיתי בכל עיר. ברקע מפת הגבהים (static/topo.js) #}
+{# 20.0: תג עובד שתלוי על שרוך: כותבים עליו שם ואפשר לנדנד אותו. ברקע מפת הגבהים (static/topo.js) #}
 <section class="lp-hero full" id="top"><div class="lp-top">
 <div class="lp-tx"><h1>העבודה הראשונה שלך <span>מתחילה כאן</span></h1>
 <p><span>הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך</span></p></div>
-<a class="hmp" href="/map" aria-label="{{ 'מפת המשרות'|tr }}"><svg viewBox="25 20 340 330" aria-hidden="true"><path d="{{ IL_PATH }}"/>
-{% for k in spots %}<g{% if k.n %} class="on"{% endif %}><circle cx="{{k.x}}" cy="{{k.y}}" r="{{ k.r if k.n else 3 }}"/>{% if k.n %}<text class="n" x="{{k.x}}" y="{{k.y + 4.5}}">{{k.n}}</text>{% endif %}{% if k.label %}{% set d = (k.r if k.n else 3) + 6 %}<text class="{{ 'r' if k.lx > k.x else 'l' }}" x="{{ k.x + d if k.lx > k.x else k.x - d }}" y="{{k.y + 4.5}}">{{k.label}}</text>{% endif %}</g>{% endfor %}</svg></a>
+<div class="bdg" id="bdg"><div class="bdg-w"><svg class="bdg-l" viewBox="0 0 120 92" aria-hidden="true"><path class="b2" d="M70 11 63 72"/><path class="b1" d="M50 11 57 72"/><path class="b1" d="M50 12a10 8 0 0 1 20 0"/><circle class="pg" cx="60" cy="13" r="7"/><circle class="pi" cx="58" cy="11" r="2.4"/><rect class="mt" x="51" y="68" width="18" height="9" rx="2"/><path class="hk" d="M60 77v6m-5 2a5 5 0 1 0 10 0a5 5 0 0 0-10 0"/></svg>
+<div class="bdg-c"><i></i><div class="bdg-t"><b>{{BRAND}}</b><span>עובד/ת חדש/ה</span></div>
+<label><small>שלום, קוראים לי</small><input id="bdg-n" maxlength="12" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="השם שלך" value="{{ me.name[:12] if me and me.name else '' }}"></label>
+<p aria-hidden="true" data-r='{{ ROLES|map('tr')|list|tojson }}'>{{ ROLES[0]|tr }}</p></div></div></div>
 <form class="lp-sb" action="/jobs" role="search"><label class="fd lp-q"><small>מה מחפשים</small><input name="q" maxlength="80" list="kw" placeholder="תפקיד, תחום או שם עסק" autocomplete="off" enterkeyhint="search"></label>
 <label class="fd"><small>איפה</small>{{ sel('city', CITIES, '', '', 'כל הארץ') }}</label>
 <label class="fd"><small>תחום</small>{{ sel('jtype', TYPES, '', '', 'כל התחומים') }}</label>
@@ -5722,6 +5721,19 @@ T["home"] = """{% extends 'base' %}{% block c %}
 
 <section class="full hm-e"><div class="hm-s"><h2>מחפשים עובדים צעירים?</h2><p><span>כותבים את המשרה, אנחנו בודקים אותה מול חוק עבודת הנוער, ומועמדים מהאזור פונים אליכם ישירות באתר.</span></p><a class="btn lg" href="{{ post }}">פרסום משרה</a>
 {% if not me %}<p class="lp-reg"><span>כדי להגיש מועמדות צריך חשבון. ההרשמה בחינם.</span> <a href="/register?role=teen">הרשמה</a></p>{% endif %}</div></section>
+<script>(()=>{const b=document.getElementById('bdg'),w=b.firstElementChild,c=b.querySelector('.bdg-c'),p=b.querySelector('p'),n=document.getElementById('bdg-n'),R=JSON.parse(p.dataset.r),
+off=()=>{try{const s=localStorage.getItem('mv');if(s)return s=='0'}catch(e){}return matchMedia('(prefers-reduced-motion:reduce)').matches};
+let a=0,v=0,id=0,last=0,drag=null,i=0;
+const put=()=>{w.style.transform=`rotate(${a.toFixed(4)}rad)`},
+tick=t=>{const d=Math.min((t-last)/1000,.032);last=t;if(!drag){v+=(-26*a-1.3*v)*d;a+=v*d}put();if(drag||Math.abs(a)>.0008||Math.abs(v)>.004)id=requestAnimationFrame(tick);else{a=v=0;put();id=0}},
+run=()=>{if(!id){last=performance.now();id=requestAnimationFrame(tick)}},
+ang=e=>{const r=b.getBoundingClientRect();return Math.atan2(r.left+r.width/2-e.clientX,Math.max(60,e.clientY-r.top))};
+c.addEventListener('pointerdown',e=>{if(e.target==n||e.button)return;drag={o:a-ang(e),t:e.timeStamp};c.setPointerCapture(e.pointerId);b.classList.add('dr');run()});
+c.addEventListener('pointermove',e=>{if(!drag)return;const x=Math.max(-1,Math.min(1,drag.o+ang(e))),d=(e.timeStamp-drag.t)/1000;if(d>0)v=Math.max(-5,Math.min(5,(x-a)/d));a=x;drag.t=e.timeStamp});
+for(const k of ['pointerup','pointercancel','lostpointercapture'])c.addEventListener(k,()=>{if(!drag)return;drag=null;b.classList.remove('dr');if(off()){a=v=0;put()}else run()});
+n.addEventListener('keydown',e=>{if(e.key=='Enter')n.blur()});
+if(!off()){a=.13;run()}
+setInterval(()=>{if(off()||document.hidden||drag||document.activeElement==n)return;i=(i+1)%R.length;p.textContent=R[i];v+=.22*(i%2?1:-1);run()},3600)})()</script>
 {% endblock %}"""
 T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><header class="pgh"><div><h1>מדריכים לבני נוער</h1><p class="lead">מה החוק אומר על שכר, גיל, שעות וזכויות לפני העבודה הראשונה. המידע מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p></div></header>
 <section class="lp-g one"><ul>{% for s, x in items %}<li><a href="/guides/{{s}}">{{x.h1}}</a><p>{{x.desc}}</p></li>{% endfor %}</ul></section>
@@ -7601,6 +7613,13 @@ Claude (בדיקת משרות אוטומטית): => Claude (automatic job checks
 מתחת לגיל 16 אפשר להגיש מועמדות רק אחרי שההורה מאשר במייל. אם מחליפים כתובת, צריך אישור חדש. => Under 16, you can apply only after your parent approves by email. If you change the address, a new approval is needed.
 מתחת לגיל 16 צריך להוסיף לפרופיל אימייל של הורה לפני שמגישים מועמדות. => Under 16, you need to add a parent's email to your profile before you apply.
 מתחת לגיל 16 צריך להוסיף אימייל של הורה לפני שמגישים. => Under 16, you need to add a parent's email before you apply.
+בריסטה => Barista
+עבודה בגלידרייה => Ice cream shop
+עבודה בקופה => Cashier
+הדרכה בקייטנה => Camp counselor
+עובד/ת חדש/ה => New employee
+שלום, קוראים לי => Hello, my name is
+השם שלך => Your name
 הוספת אימייל של הורה => Add a parent's email
 הפרופיל נשמר. שלחנו להורה מייל עם כפתור אישור. אחרי שההורה מאשר אפשר להגיש מועמדות. => Profile saved. We sent your parent an email with an approval button. Once they approve, you can apply.
 הפרופיל נשמר, אבל כבר שלחנו היום כמה מיילים להורה. מחר אפשר לשלוח שוב מהאזור האישי. => Profile saved, but we already sent several emails to a parent today. You can send again tomorrow from your account page.
@@ -8106,10 +8125,10 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "site.js"), e
 JS_V = hashlib.sha256(SITE_JS.encode()).hexdigest()[:10]
 MANIFEST = {"name": "TeenJobs – עבודה לנוער", "short_name": "TeenJobs", "description": "משרות לבני נוער בגילאי 14–21, ליד הבית.",
             "start_url": "/?utm_source=pwa", "scope": "/", "display": "standalone", "dir": "rtl", "lang": "he",
-            "background_color": "#020B10", "theme_color": "#020B10",
-            "icons": [{"src": "/static/icon-192.png?v=7", "sizes": "192x192", "type": "image/png"},
-                      {"src": "/static/icon-512.png?v=7", "sizes": "512x512", "type": "image/png"},
-                      {"src": "/static/icon-512.png?v=7", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}
+            "background_color": "#0B0905", "theme_color": "#0B0905",
+            "icons": [{"src": "/static/icon-192.png?v=8", "sizes": "192x192", "type": "image/png"},
+                      {"src": "/static/icon-512.png?v=8", "sizes": "512x512", "type": "image/png"},
+                      {"src": "/static/icon-512.png?v=8", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}
 
 @app.route("/manifest.webmanifest")
 def manifest():
@@ -8117,7 +8136,7 @@ def manifest():
 
 # שומר רק קבצים קבועים (עיצוב, תמונות) ודף "אין חיבור". דפים עם מידע אישי לא נשמרים אף פעם.
 SW_JS = """const C='tj-%s',OFF='/offline',WAKE='/waking',W=new Map();
-self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll([OFF,WAKE,'/static/icon-192.png','/static/topo.webp?v=1','/static/rubik-hebrew.woff2?v=1','/static/rubik-latin.woff2?v=1'])));self.skipWaiting()});
+self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll([OFF,WAKE,'/static/icon-192.png','/static/topo.webp?v=2','/static/rubik-hebrew.woff2?v=1','/static/rubik-latin.woff2?v=1'])));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.registration.navigationPreload&&self.registration.navigationPreload.enable()));self.clients.claim()});
 self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==location.origin)return;
 if(r.mode==='navigate'){
@@ -8136,7 +8155,7 @@ def service_worker():
 @app.route("/offline")
 def offline():
     return ("""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>אין חיבור | TeenJobs</title><style>@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-hebrew.woff2?v=1) format('woff2');unicode-range:U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-latin.woff2?v=1) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#020B10 url(/static/topo.webp?v=1) center/cover;color:#E9F5F0;font:400 17px/1.65 Rubik,'Segoe UI',Arial,sans-serif;padding:28px}main{max-width:620px;padding:36px;background:#020D12}h1{margin:0 0 16px;font-size:clamp(2.5rem,9vw,4.5rem);font-weight:600;letter-spacing:-.045em;line-height:1}p{margin:0 0 10px;color:#C4D8D2}small{display:block;margin-top:26px;color:#A3BDB8}a{display:inline-block;margin-top:12px;padding:13px 26px;border-radius:6px;background:#8FE8C8;color:#04211D;font-weight:600;text-decoration:none}</style></head>
+<title>אין חיבור | TeenJobs</title><style>@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-hebrew.woff2?v=1) format('woff2');unicode-range:U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-latin.woff2?v=1) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#0B0905 url(/static/topo.webp?v=2) center/cover;color:#F6F1E4;font:400 17px/1.65 Rubik,'Segoe UI',Arial,sans-serif;padding:28px}main{max-width:620px;padding:36px;background:#0D0B06}h1{margin:0 0 16px;font-size:clamp(2.5rem,9vw,4.5rem);font-weight:600;letter-spacing:-.045em;line-height:1}p{margin:0 0 10px;color:#D8CFBA}small{display:block;margin-top:26px;color:#BCB199}a{display:inline-block;margin-top:12px;padding:13px 26px;border-radius:6px;background:#DDA51F;color:#1C1503;font-weight:600;text-decoration:none}</style></head>
 <body><main><h1>אין חיבור לאינטרנט</h1><p>בדקו את החיבור ונסו שוב.<br>No internet connection.</p><p><a href="/">נסו שוב</a></p></main></body></html>""",
             200, {"Cache-Control": "public, max-age=3600"})
 
@@ -8144,7 +8163,7 @@ def offline():
 def waking():
     """מסך "רגע, מתעוררים" (נשמר מראש אצל מבקרים חוזרים): בודק כל 2 שניות אם השרת ער, ואז טוען את הדף המבוקש."""
     return ("""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>רגע, מתעוררים | TeenJobs</title><style>@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-hebrew.woff2?v=1) format('woff2');unicode-range:U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-latin.woff2?v=1) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#020B10 url(/static/topo.webp?v=1) center/cover;color:#E9F5F0;font:400 17px/1.65 Rubik,'Segoe UI',Arial,sans-serif;padding:28px}main{max-width:620px;padding:36px;background:#020D12}h1{margin:0 0 16px;font-size:clamp(2.5rem,9vw,4.5rem);font-weight:600;letter-spacing:-.045em;line-height:1}p{margin:0 0 10px;color:#C4D8D2}small{display:block;margin-top:26px;color:#A3BDB8}a{display:inline-block;margin-top:12px;padding:13px 26px;border-radius:6px;background:#8FE8C8;color:#04211D;font-weight:600;text-decoration:none}</style></head>
+<title>רגע, מתעוררים | TeenJobs</title><style>@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-hebrew.woff2?v=1) format('woff2');unicode-range:U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F}@font-face{font-family:Rubik;font-weight:400 800;font-display:swap;src:url(/static/rubik-latin.woff2?v=1) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#0B0905 url(/static/topo.webp?v=2) center/cover;color:#F6F1E4;font:400 17px/1.65 Rubik,'Segoe UI',Arial,sans-serif;padding:28px}main{max-width:620px;padding:36px;background:#0D0B06}h1{margin:0 0 16px;font-size:clamp(2.5rem,9vw,4.5rem);font-weight:600;letter-spacing:-.045em;line-height:1}p{margin:0 0 10px;color:#D8CFBA}small{display:block;margin-top:26px;color:#BCB199}a{display:inline-block;margin-top:12px;padding:13px 26px;border-radius:6px;background:#DDA51F;color:#1C1503;font-weight:600;text-decoration:none}</style></head>
 <body><main><h1>רגע, האתר מתעורר</h1><p>זה לוקח כמה שניות, והדף ייטען לבד.<br>Waking up, one moment.</p></main>
 <script>(()=>{let n=0;const go=()=>fetch('/health',{cache:'no-store'}).then(r=>{if(r.ok)location.reload();else throw 0}).catch(()=>{if(++n<60)setTimeout(go,2000)});setTimeout(go,1500)})()</script></body></html>""",
             200, {"Cache-Control": "public, max-age=3600"})

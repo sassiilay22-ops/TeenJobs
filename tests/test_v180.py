@@ -5,13 +5,11 @@ def _uid(mod, e): return mod.q("SELECT id FROM users WHERE email=?", (e,), True)
 def _html(r): return r.get_data(as_text=True)
 def _jobs(c, qs): return re.findall(r'class="stretch" href="/job/(\d+)"', _html(c.get("/jobs?" + qs)))
 
-def test_home_map_shows_real_jobs(client, make, mod):
-    _, uid = make.employer(); make.job(uid, city="חיפה"); mod._QC.clear() if hasattr(mod, "_QC") else None
-    with mod.app.test_request_context(): g = {k["cities"][0]: k["n"] for k in mod.map_groups({**{c: 0 for c in mod.HOME_TOWNS}, "חיפה": 3, "אילת": 2})}
-    assert all(c in mod.CITY_POS for c in mod.HOME_TOWNS) and g["חיפה"] == 3 and g["ירושלים"] == 0
-    for lang, w in (("he", "חיפה"), ("en", "Haifa")):
-        h = _html(client().lang(lang).get("/")); m = h[h.index('class="hmp"'):]; m = m[:m.index("</a>")]; assert 'href="/map"' in m and w in m and "None" not in m
-    assert "ibex" not in h and 'class="ey' not in h and client().get("/static/ibex-560.webp").status_code == 404      # 19.9: האייל הוסר
+def test_home_badge(client, make):
+    for lang, w in (("he", "שלום, קוראים לי"), ("en", "Hello, my name is")):
+        h = _html(client().lang(lang).get("/")); assert 'id="bdg"' in h and w in h and "ibex" not in h and 'class="hmp"' not in h
+        r = json.loads(re.search(r"data-r='(.*?)'", h)[1]); assert len(r) == 6 and (lang == "he" or r[0] == "Barista")
+    assert 'value="יעל"' in _html(client().login(make.user(name="יעל"), "teen").get("/"))
 
 def test_search_words_wildcards_and_field(client, make, mod):
     _, uid = make.employer(business="גלידת הצפון"); jid = str(make.job(uid, title="מוכר גלידה חרוץ", city="נהריה", jtype=mod.TYPES[4])); c = client(ip="10.180.1.1")
