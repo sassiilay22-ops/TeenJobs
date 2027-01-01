@@ -436,7 +436,7 @@ def _db_gen():
 DB_GEN = _db_gen()
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"))   # תמונות קבועות (למשל תמונת השיתוף)
-APP_VER = "19.8"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
+APP_VER = "19.9"          # מוצג ב-footer. לעדכן בכל סבב שעולה לאתר
 app.jinja_env.globals["APP_VER"] = APP_VER; app.jinja_env.globals["COPY_STATE"] = COPY_STATE
 if PROD and not os.environ.get("SECRET_KEY"): print("⚠ SECRET_KEY לא מוגדר ב-Render. מומלץ להגדיר מפתח אקראי ארוך.")
 def _fallback_key():
@@ -1795,10 +1795,13 @@ def home():
     latest = qc(LIST_SQL + "ORDER BY j.id DESC LIMIT 10")          # משרות אמיתיות בלבד: 4 במסך הפתיחה, השאר ברצועה מתחת
     st = dict(qc("""SELECT (SELECT COUNT(*) FROM jobs WHERE active=1 AND approved=1) jobs, (SELECT COUNT(*) FROM employers) biz,
                   (SELECT COUNT(*) FROM users) users, (SELECT COUNT(DISTINCT job_id) FROM apps WHERE status=?) filled""", (STATUSES[3],), True))   # שאילתה אחת במקום 4
-    cats = {r["jtype"]: r["c"] for r in qc("SELECT jtype, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype")}
+    cats, towns = {}, {c: 0 for c in HOME_TOWNS}      # שאילתה אחת לשניהם: כמה משרות בכל תחום, וכמה בכל עיר (למפה)
+    for r in qc("SELECT jtype, city, COUNT(*) c FROM jobs WHERE active=1 AND approved=1 GROUP BY jtype, city"):
+        cats[r["jtype"]] = cats.get(r["jtype"], 0) + r["c"]; towns[r["city"]] = towns.get(r["city"], 0) + r["c"]
+    spots = [k for k in map_groups(towns) if k["y"] < 318]      # במסך הפתיחה רואים את הצפון והמרכז. הארץ כולה בדף המפה
     ld = [{"@context": "https://schema.org", "@type": "WebSite", "name": BRAND, "alternateName": ["Teen Jobs", "טין ג'ובס"], "url": site() + "/", "inLanguage": "he"},
           {"@context": "https://schema.org", "@type": "Organization", "name": BRAND, "url": site() + "/", "logo": site() + "/static/icon-512.png"}]
-    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, ld=ld, guides=guide_items(), YOUTH=YOUTH_HOURLY, MIN=MIN_WAGE)
+    return render_template("home", hero=latest[:4], rest=latest[4:], st=st, cats=cats, spots=spots, IL_PATH=IL_PATH, ld=ld, guides=guide_items(), YOUTH=YOUTH_HOURLY, MIN=MIN_WAGE)
 
 @app.route("/assistant", methods=["GET", "POST"])
 def career_assistant():
@@ -1927,6 +1930,7 @@ _IL = """33.09 35.10|33.10 35.20|33.09 35.33|33.06 35.40|33.09 35.50|33.28 35.56
 def map_xy(lat, lon): return round((lon - 34.22) * 140.7 + 74, 1), round((33.42 - lat) * 165 + 14, 1)
 IL_PATH = "M" + "L".join("%s %s" % map_xy(*map(float, p.split())) for p in _IL.split("|")) + "Z"
 
+HOME_TOWNS = ("תל אביב-יפו", "ירושלים", "חיפה", "נתניה", "אשדוד", "טבריה", "נהריה")      # שמות שמופיעים במפה של דף הבית גם כשאין שם משרות
 def map_groups(counts):
     """ערים קרובות מתאחדות לעיגול אחד, כדי שאפשר יהיה ללחוץ עליו גם בטלפון. מחזיר [{x, y, n, cities, name, lx, la}]."""
     out = []
@@ -5678,11 +5682,12 @@ T["legal"] = """{% extends 'base' %}{% block c %}<div class="doc">
 
 T["home"] = """{% extends 'base' %}{% block c %}
 {% set alljobs = (hero|list) + (rest|list) %}{% set post = '/switch/employer' if me else '/post' %}{% set PER = {'month':'לחודש','job':'לעבודה'} %}
-{# 18.0: גדי יעל שהעיניים שלו עוקבות אחרי הסמן. ברקע מפת הגבהים (static/topo.js) #}
+{# 19.9: מפת הארץ עם מספר המשרות האמיתי בכל עיר. ברקע מפת הגבהים (static/topo.js) #}
 <section class="lp-hero full" id="top"><div class="lp-top">
 <div class="lp-tx"><h1>העבודה הראשונה שלך <span>מתחילה כאן</span></h1>
 <p><span>הזדמנויות חדשות, עבודות שמתאימות לגיל שלך והצעד הראשון לעצמאות שלך</span></p></div>
-<div class="ibw"><div class="ibx" id="ibx" role="img" aria-label="גדי יעל פרוותי שמחזיק סיכת מפה ומביט לעבר הסמן"><img src="/static/ibex-560.webp?v=1" srcset="/static/ibex-560.webp?v=1 560w, /static/ibex-1040.webp?v=1 1040w" sizes="(max-width:900px) 300px, 500px" width="1040" height="1094" alt="" fetchpriority="high"><i class="ey"><b></b></i><i class="ey r"><b></b></i></div></div>
+<a class="hmp" href="/map" aria-label="{{ 'מפת המשרות'|tr }}"><svg viewBox="25 20 340 330" aria-hidden="true"><path d="{{ IL_PATH }}"/>
+{% for k in spots %}<g{% if k.n %} class="on"{% endif %}><circle cx="{{k.x}}" cy="{{k.y}}" r="{{ k.r if k.n else 3 }}"/>{% if k.n %}<text class="n" x="{{k.x}}" y="{{k.y + 4.5}}">{{k.n}}</text>{% endif %}{% if k.label %}{% set d = (k.r if k.n else 3) + 6 %}<text class="{{ 'r' if k.lx > k.x else 'l' }}" x="{{ k.x + d if k.lx > k.x else k.x - d }}" y="{{k.y + 4.5}}">{{k.label}}</text>{% endif %}</g>{% endfor %}</svg></a>
 <form class="lp-sb" action="/jobs" role="search"><label class="fd lp-q"><small>מה מחפשים</small><input name="q" maxlength="80" list="kw" placeholder="תפקיד, תחום או שם עסק" autocomplete="off" enterkeyhint="search"></label>
 <label class="fd"><small>איפה</small>{{ sel('city', CITIES, '', '', 'כל הארץ') }}</label>
 <label class="fd"><small>תחום</small>{{ sel('jtype', TYPES, '', '', 'כל התחומים') }}</label>
@@ -5717,14 +5722,6 @@ T["home"] = """{% extends 'base' %}{% block c %}
 
 <section class="full hm-e"><div class="hm-s"><h2>מחפשים עובדים צעירים?</h2><p><span>כותבים את המשרה, אנחנו בודקים אותה מול חוק עבודת הנוער, ומועמדים מהאזור פונים אליכם ישירות באתר.</span></p><a class="btn lg" href="{{ post }}">פרסום משרה</a>
 {% if not me %}<p class="lp-reg"><span>כדי להגיש מועמדות צריך חשבון. ההרשמה בחינם.</span> <a href="/register?role=teen">הרשמה</a></p>{% endif %}</div></section>
-<script>(()=>{const x=document.getElementById('ibx'),ps=x.querySelectorAll('.ey b'),still=()=>localStorage.getItem('mv')=='0'||(localStorage.getItem('mv')!='1'&&matchMedia('(prefers-reduced-motion:reduce)').matches);let t=0,idle,mx,my;
-const look=(cx,cy)=>{if(localStorage.getItem('mv')=='0')return;ps.forEach(p=>{const r=p.parentNode.getBoundingClientRect(),dx=cx-r.left-r.width/2,dy=cy-r.top-r.height/2,d=Math.hypot(dx,dy)||1,k=Math.min(1,d/220);p.style.transform=`translate(${(dx/d*k*38).toFixed(1)}%,${(dy/d*k*42).toFixed(1)}%)`})};
-const at=e=>{mx=e.clientX;my=e.clientY;clearTimeout(idle);if(!t)t=requestAnimationFrame(()=>{t=0;look(mx,my)})};
-addEventListener('pointermove',at,{passive:true});addEventListener('pointerdown',at,{passive:true});
-document.querySelectorAll('.lp-sb input,.lp-sb select').forEach(f=>f.addEventListener('focus',()=>{const r=f.getBoundingClientRect();look(r.left+r.width/2,r.top+r.height/2)}));
-const blink=()=>{if(!document.hidden&&!still()){x.classList.add('bl');setTimeout(()=>x.classList.remove('bl'),150)}setTimeout(blink,2600+Math.random()*3800)};setTimeout(blink,1800);
-const wander=()=>{if(!still()&&!document.hidden&&mx===undefined){const r=x.getBoundingClientRect();look(r.left+r.width*(Math.random()*3-1),r.top+r.height*(Math.random()*1.6-.2))}idle=setTimeout(wander,1800+Math.random()*2200)};
-if(matchMedia('(hover:none)').matches){wander();addEventListener('pointerup',()=>{setTimeout(()=>{mx=undefined;clearTimeout(idle);wander()},1500)},{passive:true})}else{const r=document.querySelector('.lp-tx h1').getBoundingClientRect();look(r.left+r.width/2,r.top+r.height/2)}})()</script>
 {% endblock %}"""
 T["guides"] = """{% extends 'base' %}{% block c %}<div class="doc gdoc"><header class="pgh"><div><h1>מדריכים לבני נוער</h1><p class="lead">מה החוק אומר על שכר, גיל, שעות וזכויות לפני העבודה הראשונה. המידע מבוסס על חוק עבודת הנוער ועל אתר "כל זכות".</p></div></header>
 <section class="lp-g one"><ul>{% for s, x in items %}<li><a href="/guides/{{s}}">{{x.h1}}</a><p>{{x.desc}}</p></li>{% endfor %}</ul></section>
@@ -6142,7 +6139,6 @@ Cloudflare: רשת ההגנה ש-Render עובד דרכה. כל כניסה לא�
 שכחתם את הסיסמה ל-TeenJobs? מזינים אימייל ומקבלים קישור לבחירת סיסמה חדשה. => Forgot your TeenJobs password? Enter your email and get a link to choose a new one.
 פרסום משרה לבני נוער בסניף שלכם: תבניות מוכנות, בדיקה מול חוק עבודת הנוער וצ'אט עם המועמדים. => Post a teen job for your branch: ready templates, a check against the youth employment law, and chat with applicants.
 מפרסמים משרה לבני נוער בכמה דקות: ממלאים את הפרטים, והמשרה נבדקת מול חוק עבודת הנוער לפני שהיא עולה. => Post a job for teens in a few minutes: fill in the details, and the job is checked against the youth employment law before it goes live.
-גדי יעל פרוותי שמחזיק סיכת מפה ומביט לעבר הסמן => A fluffy baby ibex holding a map pin, looking at your cursor
 לעמוד הקודם => Previous page
 לעמוד הבא => Next page
 עמודי תוצאות => Result pages
