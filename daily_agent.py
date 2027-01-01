@@ -7,6 +7,7 @@
 """
 import sys
 import json
+import posixpath
 import time
 import urllib.request
 import urllib.error
@@ -47,15 +48,36 @@ class PageParser(HTMLParser):
         if self.in_title: self.title += data
 
 
+def _skip(path):
+    path = path.lower()
+    return any(path == s or path.startswith(s + "/") for s in SKIP_PREFIXES) or path.endswith(SKIP_EXTENSIONS)
+
+
+class _CrawlerRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # urllib resolves Location against the current URL before calling this hook.
+        source = urllib.parse.urlsplit(req.full_url)
+        target = urllib.parse.urlsplit(newurl)
+        path = urllib.parse.unquote(target.path) or "/"
+        normalized_path = posixpath.normpath("/" + path.lstrip("/"))
+        if (target.scheme not in ("http", "https") or target.scheme != source.scheme
+                or not target.netloc or target.netloc.lower() != source.netloc.lower()
+                or _skip(path) or _skip(normalized_path)):
+            raise urllib.error.HTTPError(req.full_url, code, "Redirect blocked by crawler URL policy", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def http_fetch(url):
     """מחזיר (קוד, סוג תוכן, גוף, שגיאה)."""
     url = urllib.parse.quote(url, safe=":/?&=%#")          # כתובות בעברית (למשל /jobs/type/בייביסיטר)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xml,*/*"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        opener = urllib.request.build_opener(_CrawlerRedirectHandler())
+        with opener.open(req, timeout=TIMEOUT) as r:
             return r.status, r.headers.get("Content-Type", ""), r.read(1_500_000), None
     except urllib.error.HTTPError as err:
-        return err.code, (err.headers.get("Content-Type", "") if err.headers else ""), b"", str(err)
+        with err:
+            return err.code, (err.headers.get("Content-Type", "") if err.headers else ""), b"", str(err)
     except Exception as err:
         return 0, "", b"", str(err)
 
@@ -82,10 +104,6 @@ class Agent:
         p = urllib.parse.urlsplit(url)
         return p.scheme in ("http", "https") and p.netloc.lower() == self.host
 
-    def _skip(self, path):
-        path = path.lower()
-        return any(path == s or path.startswith(s + "/") for s in SKIP_PREFIXES) or path.endswith(SKIP_EXTENSIONS)
-
     def get(self, path):
         t = time.time()
         status, ctype, body, err = self.fetch(self.site + path)
@@ -111,7 +129,7 @@ class Agent:
             for el in ET.fromstring(body).iter():
                 if el.tag.rsplit("}", 1)[-1] == "loc" and el.text:
                     u = urllib.parse.urljoin(self.site + "/", el.text.strip())
-                    if self._internal(u) and not self._skip(self._path(u)): out.append(self._path(u))
+                    if self._internal(u) and not _skip(self._path(u)): out.append(self._path(u))
                     elif not self._internal(u):
                         self.issue("warning", "מפת האתר מצביעה לכתובת אחרת", el.text.strip()[:120], "/sitemap.xml")
             if not out: self.issue("warning", "מפת האתר ריקה", "לא נמצאו כתובות.", "/sitemap.xml")
@@ -141,7 +159,7 @@ class Agent:
             u = urllib.parse.urljoin(self.site + path, h)
             if self._internal(u):
                 q = self._path(u)
-                if not self._skip(q) and q not in found: found.append(q)
+                if not _skip(q) and q not in found: found.append(q)
         return found
 
     def extra(self):
@@ -155,7 +173,7 @@ class Agent:
         queue, seen = ["/"] + self.read_sitemap(), set()
         while queue and self.pages < MAX_PAGES:
             path = queue.pop(0)
-            if path in seen or self._skip(path): continue
+            if path in seen or _skip(path): continue
             seen.add(path)
             for f in self.scan(path):
                 if f not in seen and f not in queue: queue.append(f)
